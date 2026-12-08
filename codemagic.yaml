@@ -1,0 +1,74 @@
+# Builds the Musicx / YTMusicUltimate IPA on Codemagic, the same way as
+# .github/workflows/main.yml.
+#
+# Setup (once): in Codemagic, open this app → Environment variables, add a
+# variable IPA_URL (a direct link to a decrypted YouTube Music .ipa) in a
+# group named ipa_settings. Then start the "Musicx IPA" workflow.
+# The finished IPA is under the build's Artifacts.
+
+workflows:
+  musicx-ipa:
+    name: Musicx IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - ipa_settings          # IPA_URL
+      vars:
+        DISPLAY_NAME: "YouTube Music"
+        BUNDLE_ID: "com.google.ios.youtubemusic"
+        THEOS_COMMIT: 9bc73406cf80b711ef4d02c15ff1dedc4478a275
+    scripts:
+      - name: Check the IPA link
+        script: |
+          if [ -z "$IPA_URL" ]; then
+            echo "IPA_URL is not set. Add it in Environment variables (group ipa_settings)."
+            exit 1
+          fi
+
+      - name: Install tools
+        script: |
+          brew install make ldid pipx
+          pipx install --force https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+          echo "PATH=$(brew --prefix make)/libexec/gnubin:$HOME/.local/bin:$PATH" >> $CM_ENV
+          echo "THEOS=$HOME/theos" >> $CM_ENV
+
+      - name: Set up Theos and the iOS SDK
+        script: |
+          git clone --quiet https://github.com/theos/theos.git "$THEOS"
+          cd "$THEOS" && git checkout --quiet "$THEOS_COMMIT" && git submodule update --init --recursive --quiet
+          cd "$HOME"
+          git clone --quiet -n --depth=1 --filter=tree:0 https://github.com/theos/sdks.git
+          cd sdks && git sparse-checkout set --no-cone iPhoneOS16.5.sdk && git checkout --quiet
+          mv *.sdk "$THEOS/sdks"
+          cd "$THEOS/include"
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YouTubeHeader.git
+          git clone --quiet --depth=1 https://github.com/PoomSmart/PSHeader.git
+          git clone --quiet --depth=1 https://github.com/PoomSmart/YouTubeMusicHeader.git
+
+      - name: Download YouTube Music
+        script: |
+          curl -L --fail -o "$HOME/ytm.ipa" "$IPA_URL"
+          type=$(file --mime-type -b "$HOME/ytm.ipa")
+          if [ "$type" != "application/zip" ] && [ "$type" != "application/x-ios-app" ]; then
+            echo "The link didn't give an .ipa (got $type). It must be a direct download link."
+            exit 1
+          fi
+          unzip -q "$HOME/ytm.ipa" -d "$HOME/ytmextracted"
+          version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$HOME/ytmextracted/Payload/YouTubeMusic.app/Info.plist")
+          echo "YTM_VERSION=$version" >> $CM_ENV
+
+      - name: Build the tweak
+        script: |
+          cd "$CM_BUILD_DIR"
+          make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless SIDELOADING=1
+          mv packages/*.deb "$HOME/ytmult.deb"
+
+      - name: Inject into the IPA
+        script: |
+          mkdir -p "$CM_BUILD_DIR/output"
+          cyan -i "$HOME/ytm.ipa" -o "$CM_BUILD_DIR/output/Musicx_2.4.1_${YTM_VERSION}.ipa" -uwsf "$HOME/ytmult.deb" \
+               -n "$DISPLAY_NAME" -b "$BUNDLE_ID"
+
+    artifacts:
+      - output/*.ipa
