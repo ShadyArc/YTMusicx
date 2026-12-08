@@ -16,9 +16,6 @@
 @interface YTMAvatarAccountView : UIView
 @end
 
-@interface QTMButton : UIButton
-@end
-
 @interface YTMNavigationBarView : UIView
 @end
 
@@ -71,19 +68,30 @@ static void MXOpenStudio(UIView *from) {
 
 #pragma mark - Top bar button
 
-// The bar is the app's own, so the button goes next to the app's buttons
-// (cast, search) instead of at a fixed spot: inside their stack view if
-// they're in one, otherwise just to the left of the leftmost one. If the
-// layout isn't recognised there's no button; Musicx AI is still in
-// Musicx Settings.
+// The bar belongs to the app, and its right side changes between versions and
+// screens (notifications, cast, search, your picture). So the ✨ button looks at
+// everything tappable on the right half of the bar and sits to the left of all
+// of it, with the same spacing the app uses between its own buttons. It is
+// never put inside the app's own button groups. If there's no room, it hides;
+// Musicx AI is still in Musicx Settings.
 
 static const NSInteger kMXTopButtonTag = 0x4D584149; // "MXAI"
 
-static void MXCollectButtons(UIView *view, NSMutableArray<UIView *> *out) {
+static BOOL MXIsShown(UIView *v, UIView *root) {
+    for (UIView *x = v; x && x != root; x = x.superview)
+        if (x.hidden || x.alpha < 0.01) return NO;
+    return YES;
+}
+
+// Tappable things: controls (buttons of any class) and small views with tap gestures.
+static void MXCollectTappables(UIView *view, NSMutableArray<UIView *> *out) {
     for (UIView *v in view.subviews) {
-        if (v.tag == kMXTopButtonTag) continue;
-        if ([v isKindOfClass:%c(QTMButton)]) { [out addObject:v]; continue; }
-        MXCollectButtons(v, out);
+        if (v.tag == kMXTopButtonTag || v.hidden || v.alpha < 0.01) continue;
+        CGSize s = v.bounds.size;
+        BOOL small = s.width > 4 && s.height > 4 && s.width <= 90 && s.height <= 90;
+        if ([v isKindOfClass:[UIControl class]] && small) { [out addObject:v]; continue; }
+        if (small && v.gestureRecognizers.count && v.userInteractionEnabled) { [out addObject:v]; continue; }
+        MXCollectTappables(v, out);
     }
 }
 
@@ -96,63 +104,71 @@ static void MXCollectButtons(UIView *view, NSMutableArray<UIView *> *out) {
 }
 @end
 
-static UIButton *MXMakeTopButton(CGSize size) {
+static UIButton *MXMakeTopButton(void) {
     MXTopButton *b = [MXTopButton buttonWithType:UIButtonTypeCustom];
     b.tag = kMXTopButtonTag;
     [b setImage:[MXDream sparklesWithPointSize:19 canvas:CGSizeMake(28, 28)] forState:UIControlStateNormal];
     b.adjustsImageWhenHighlighted = YES;
     b.accessibilityLabel = @"Musicx AI";
     b.accessibilityHint = @"Make a playlist from a vibe";
-    b.frame = CGRectMake(0, 0, size.width, size.height);
     [b addTarget:b action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
     return b;
+}
+
+static void MXPlaceTopButton(UIView *bar) {
+    UIView *existing = [bar viewWithTag:kMXTopButtonTag];
+    if (MXPrefBool(MXHideTopButtonKey)) { [existing removeFromSuperview]; return; }
+
+    // Everything tappable on the right half of the bar, in the bar's coordinates.
+    NSMutableArray<UIView *> *found = [NSMutableArray array];
+    MXCollectTappables(bar, found);
+    CGFloat half = bar.bounds.size.width / 2;
+    NSMutableArray<NSValue *> *frames = [NSMutableArray array];
+    for (UIView *v in found) {
+        if (!MXIsShown(v, bar)) continue;
+        CGRect f = [v convertRect:v.bounds toView:bar];
+        if (CGRectGetMidX(f) < half || CGRectGetMaxY(f) < 0 || CGRectGetMinY(f) > bar.bounds.size.height) continue;
+        [frames addObject:[NSValue valueWithCGRect:f]];
+    }
+    if (!frames.count) { [existing removeFromSuperview]; return; }
+    [frames sortUsingComparator:^NSComparisonResult(NSValue *a, NSValue *b) {
+        return [@(CGRectGetMinX(a.CGRectValue)) compare:@(CGRectGetMinX(b.CGRectValue))];
+    }];
+    CGRect leftmost = frames.firstObject.CGRectValue;
+
+    // The app's own spacing between neighbours, if it has two side by side.
+    CGFloat gap = CGFLOAT_MAX;
+    for (NSUInteger i = 1; i < frames.count; i++) {
+        CGFloat d = CGRectGetMinX(frames[i].CGRectValue) - CGRectGetMaxX(frames[i - 1].CGRectValue);
+        if (d >= 0 && d < gap) gap = d;
+    }
+    if (gap == CGFLOAT_MAX) gap = 8;
+    gap = MAX(gap, 4);
+
+    CGFloat side = MIN(MAX(leftmost.size.height, 36), 48);
+    CGRect frame = CGRectMake(CGRectGetMinX(leftmost) - gap - side, CGRectGetMidY(leftmost) - side / 2, side, side);
+
+    UIButton *b = (UIButton *)existing;
+    if (b && b.superview != bar) { [b removeFromSuperview]; b = nil; }
+    if (!b) { b = MXMakeTopButton(); [bar addSubview:b]; }
+    b.frame = frame;
+    [bar bringSubviewToFront:b];
+    // No room (a long title or a crowded bar): don't cover anything.
+    b.hidden = CGRectGetMinX(frame) < half * 0.5;
 }
 
 %hook YTMNavigationBarView
 - (void)layoutSubviews {
     %orig;
-    UIView *existing = [self viewWithTag:kMXTopButtonTag];
-    if (MXPrefBool(MXHideTopButtonKey)) { [existing removeFromSuperview]; return; }
-
-    // The app's visible buttons on the right half of the bar.
-    NSMutableArray<UIView *> *buttons = [NSMutableArray array];
-    MXCollectButtons(self, buttons);
-    UIView *anchor = nil;
-    CGFloat anchorX = CGFLOAT_MAX;
-    for (UIView *b in buttons) {
-        if (b.hidden || b.alpha < 0.01 || CGRectIsEmpty(b.bounds)) continue;
-        CGRect f = [b convertRect:b.bounds toView:self];
-        if (CGRectGetMidX(f) < self.bounds.size.width / 2) continue;
-        if (f.origin.x < anchorX) { anchorX = f.origin.x; anchor = b; }
-    }
-    if (!anchor) return;
-    UIView *container = anchor.superview;
-
-    if ([container isKindOfClass:[UIStackView class]]) {
-        UIStackView *stack = (UIStackView *)container;
-        if (existing && existing.superview != stack) { [existing removeFromSuperview]; existing = nil; }
-        if (!existing) {
-            UIButton *b = MXMakeTopButton(anchor.bounds.size);
-            [b.widthAnchor constraintEqualToConstant:anchor.bounds.size.width].active = YES;
-            NSUInteger i = [stack.arrangedSubviews indexOfObject:anchor];
-            [stack insertArrangedSubview:b atIndex:i == NSNotFound ? 0 : i];
-        }
-        return;
-    }
-
-    if (existing && existing.superview != container) { [existing removeFromSuperview]; existing = nil; }
-    UIView *b = existing ?: MXMakeTopButton(anchor.bounds.size);
-    if (!existing) [container addSubview:b];
-    // Same gap as between the app's own buttons, if there are two side by side.
-    CGFloat gap = 0, best = CGFLOAT_MAX;
-    for (UIView *o in buttons) {
-        if (o == anchor || o.superview != container || o.hidden) continue;
-        CGFloat d = CGRectGetMinX(o.frame) - CGRectGetMaxX(anchor.frame);
-        if (d >= 0 && d < best) { best = d; gap = d; }
-    }
-    CGSize size = anchor.frame.size;
-    b.frame = CGRectMake(CGRectGetMinX(anchor.frame) - gap - size.width, CGRectGetMinY(anchor.frame), size.width, size.height);
-    b.hidden = CGRectGetMinX(b.frame) < 0;
+    MXPlaceTopButton(self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    // Some of the app's buttons (like notifications) show up a moment later.
+    __weak UIView *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (weakSelf.window) MXPlaceTopButton(weakSelf);
+    });
 }
 %end
 
