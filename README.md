@@ -28,6 +28,14 @@ The best fork of <a href="https://github.com/dayanch96/YTMusicUltimate">YTMusicU
 <p align="center">
    <a href="#so-what-is-maxmusic">More info about MaxMusic</a>
 
+## AI Playlist
+
+Open your account menu (tap your profile picture) and choose **AI Playlist**. Describe what you want, for example "chill English songs from my liked songs" or "EDM from my history for the gym", and the AI picks songs from your Liked Songs and listening history. Untick anything that doesn't fit, then save it to your YouTube Music library as a private playlist.
+
+After you save, rate the playlist and add a note if you like ("too slow", "no Hindi songs"). The AI keeps a short summary of your taste on your device and uses it for every later playlist, so the picks get better over time. Tap the gear to see what it has learned or to reset it.
+
+It uses Claude, so you need your own Claude API key from [console.anthropic.com](https://console.anthropic.com). The key is stored in the device Keychain and is only sent to Anthropic. Requests are billed to your Anthropic account; you can switch to a cheaper model (Sonnet or Haiku) in the gear menu.
+
 ## Bug reporting
 **In the repo may be some issues, so please report any issue in the [Issues](https://github.com/Mark02-2012/MaxMusic/issues) section.**
 

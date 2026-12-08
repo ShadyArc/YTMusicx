@@ -1,0 +1,307 @@
+#import "YTMUInnerTube.h"
+#import <UIKit/UIKit.h>
+#import <CommonCrypto/CommonDigest.h>
+
+NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
+
+@implementation YTMUTrack
+- (NSDictionary *)dictionaryValue {
+    return @{@"videoId": self.videoId ?: @"", @"title": self.title ?: @"",
+             @"artist": self.artist ?: @"", @"source": self.source ?: @""};
+}
++ (instancetype)trackWithDictionary:(NSDictionary *)dict {
+    YTMUTrack *t = [YTMUTrack new];
+    t.videoId = dict[@"videoId"]; t.title = dict[@"title"];
+    t.artist = dict[@"artist"]; t.source = dict[@"source"];
+    return t;
+}
+@end
+
+static NSString *gBearer = nil;
+static NSObject *gLock = nil;
+
+static NSError *ITError(NSString *message) {
+    return [NSError errorWithDomain:YTMUInnerTubeErrorDomain code:1
+                           userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+@implementation YTMUInnerTube
+
++ (void)initialize {
+    if (self == [YTMUInnerTube class]) gLock = [NSObject new];
+}
+
++ (void)noteAuthorizationHeader:(NSString *)value {
+    if (![value hasPrefix:@"Bearer "]) return;
+    @synchronized (gLock) { gBearer = [value copy]; }
+}
+
++ (NSString *)bearer {
+    @synchronized (gLock) { return gBearer; }
+}
+
++ (BOOL)hasAuthorization {
+    return [self bearer].length > 0 || [self webCookieAuth] != nil;
+}
+
+#pragma mark - Auth fallback: web cookies (SAPISIDHASH)
+
+// Returns @{cookie, authorization} or nil.
++ (NSDictionary *)webCookieAuth {
+    NSURL *url = [NSURL URLWithString:@"https://music.youtube.com"];
+    NSMutableArray *parts = [NSMutableArray array];
+    NSString *sapisid = nil;
+    for (NSHTTPCookie *c in [[NSHTTPCookieStorage sharedHTTPCookieStorage] cookiesForURL:url]) {
+        if (c.name.length && c.value.length) [parts addObject:[NSString stringWithFormat:@"%@=%@", c.name, c.value]];
+        if (!sapisid && ([c.name isEqualToString:@"SAPISID"] || [c.name isEqualToString:@"__Secure-3PAPISID"]))
+            sapisid = c.value;
+    }
+    if (!sapisid.length) return nil;
+
+    NSString *ts = [NSString stringWithFormat:@"%lld", (long long)[[NSDate date] timeIntervalSince1970]];
+    NSString *input = [NSString stringWithFormat:@"%@ %@ https://music.youtube.com", ts, sapisid];
+    const char *cstr = input.UTF8String;
+    unsigned char digest[CC_SHA1_DIGEST_LENGTH];
+    CC_SHA1(cstr, (CC_LONG)strlen(cstr), digest);
+    NSMutableString *hex = [NSMutableString string];
+    for (int i = 0; i < CC_SHA1_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
+    return @{@"cookie": [parts componentsJoinedByString:@"; "],
+             @"authorization": [NSString stringWithFormat:@"SAPISIDHASH %@_%@", ts, hex]};
+}
+
+#pragma mark - Requests
+
++ (NSDictionary *)post:(NSString *)endpoint body:(NSDictionary *)body error:(NSError **)error {
+    NSString *bearer = [self bearer];
+    NSDictionary *web = bearer.length ? nil : [self webCookieAuth];
+    if (!bearer.length && !web) {
+        if (error) *error = ITError(@"Not signed in yet. Play a song or open your Library once so the app refreshes your sign-in, then try again.");
+        return nil;
+    }
+
+    NSString *appVersion = [[NSBundle mainBundle] infoDictionary][@"CFBundleShortVersionString"] ?: @"7.0.0";
+    NSDictionary *client = bearer.length
+        ? @{@"clientName": @"IOS_MUSIC", @"clientVersion": appVersion, @"hl": @"en", @"gl": @"US",
+            @"deviceMake": @"Apple", @"osName": @"iOS", @"osVersion": [UIDevice currentDevice].systemVersion ?: @"16.5"}
+        : @{@"clientName": @"WEB_REMIX", @"clientVersion": @"1.20260707.12.00", @"hl": @"en", @"gl": @"US"};
+
+    NSMutableDictionary *payload = [body mutableCopy];
+    payload[@"context"] = @{@"client": client};
+
+    NSString *base = bearer.length ? @"https://youtubei.googleapis.com/youtubei/v1/" : @"https://music.youtube.com/youtubei/v1/";
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@%@?prettyPrint=false", base, endpoint]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = 25;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    if (bearer.length) {
+        [req setValue:bearer forHTTPHeaderField:@"Authorization"];
+        [req setValue:@"26" forHTTPHeaderField:@"X-YouTube-Client-Name"];
+        [req setValue:appVersion forHTTPHeaderField:@"X-YouTube-Client-Version"];
+    } else {
+        NSString *origin = @"https://music.youtube.com";
+        [req setValue:web[@"cookie"] forHTTPHeaderField:@"Cookie"];
+        [req setValue:web[@"authorization"] forHTTPHeaderField:@"Authorization"];
+        [req setValue:@"0" forHTTPHeaderField:@"X-Goog-AuthUser"];
+        [req setValue:origin forHTTPHeaderField:@"Origin"];
+        [req setValue:origin forHTTPHeaderField:@"X-Origin"];
+        [req setValue:@"67" forHTTPHeaderField:@"X-YouTube-Client-Name"];
+        [req setValue:@"1.20260707.12.00" forHTTPHeaderField:@"X-YouTube-Client-Version"];
+    }
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+
+    __block NSData *data = nil;
+    __block NSHTTPURLResponse *http = nil;
+    __block NSError *netError = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.HTTPCookieStorage = nil;
+    [[[NSURLSession sessionWithConfiguration:cfg] dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        data = d; netError = e;
+        if ([r isKindOfClass:[NSHTTPURLResponse class]]) http = (NSHTTPURLResponse *)r;
+        dispatch_semaphore_signal(sem);
+    }] resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC));
+
+    if (netError || !data) {
+        if (error) *error = netError ?: ITError(@"YouTube Music did not answer.");
+        return nil;
+    }
+    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (http.statusCode == 401 || http.statusCode == 403) {
+        @synchronized (gLock) { gBearer = nil; }
+        if (error) *error = ITError(@"YouTube Music rejected the sign-in (it may have expired). Browse the app for a moment, then try again.");
+        return nil;
+    }
+    if (http.statusCode < 200 || http.statusCode >= 300 || ![json isKindOfClass:[NSDictionary class]]) {
+        if (error) *error = ITError([NSString stringWithFormat:@"YouTube Music request failed (HTTP %ld).", (long)http.statusCode]);
+        return nil;
+    }
+    return json;
+}
+
+#pragma mark - Response parsing
+
+static void YTMUCollectTexts(id node, NSMutableArray<NSString *> *out, int depth) {
+    if (depth > 12) return;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *d = node;
+        // Skip menus and accessibility labels: they hold "Play", "Add to queue", etc.
+        for (NSString *key in d) {
+            if ([key isEqualToString:@"menu"] || [key isEqualToString:@"accessibility"] ||
+                [key isEqualToString:@"accessibilityData"] || [key isEqualToString:@"overlay"] ||
+                [key isEqualToString:@"badges"] || [key isEqualToString:@"thumbnail"]) continue;
+            id v = d[key];
+            if ([key isEqualToString:@"text"] && [v isKindOfClass:[NSString class]]) [out addObject:v];
+            else YTMUCollectTexts(v, out, depth + 1);
+        }
+        // Dictionaries are unordered; for runs/flexColumns order matters, handled by arrays below.
+    } else if ([node isKindOfClass:[NSArray class]]) {
+        for (id v in node) YTMUCollectTexts(v, out, depth + 1);
+    }
+}
+
+static NSString *YTMUFindVideoId(id node, int depth) {
+    if (depth > 10) return nil;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *d = node;
+        id direct = d[@"playlistItemData"][@"videoId"] ?: d[@"watchEndpoint"][@"videoId"] ?: d[@"videoId"];
+        if ([direct isKindOfClass:[NSString class]] && [direct length] == 11) return direct;
+        for (NSString *key in d) {
+            if ([key isEqualToString:@"menu"]) continue;
+            NSString *found = YTMUFindVideoId(d[key], depth + 1);
+            if (found) return found;
+        }
+    } else if ([node isKindOfClass:[NSArray class]]) {
+        for (id v in node) {
+            NSString *found = YTMUFindVideoId(v, depth + 1);
+            if (found) return found;
+        }
+    }
+    return nil;
+}
+
+// Builds one track from a list-item renderer, title first then artist info.
+static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source) {
+    NSString *videoId = YTMUFindVideoId(renderer, 0);
+    if (!videoId) return nil;
+
+    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+    // Prefer the ordered parts when present (web: flexColumns; iOS: title/subtitle).
+    NSArray *ordered = @[@"flexColumns", @"title", @"subtitle", @"byline", @"secondaryText"];
+    BOOL usedOrdered = NO;
+    for (NSString *key in ordered) {
+        if (renderer[key]) { YTMUCollectTexts(renderer[key], texts, 0); usedOrdered = YES; }
+    }
+    if (!usedOrdered) YTMUCollectTexts(renderer, texts, 0);
+
+    NSMutableArray<NSString *> *clean = [NSMutableArray array];
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    for (NSString *raw in texts) {
+        NSString *t = [raw stringByTrimmingCharactersInSet:ws];
+        if (!t.length || [t isEqualToString:@"•"] || [t isEqualToString:@"&"] || [t isEqualToString:@","]) continue;
+        // Durations like 3:45 and view counts add nothing for mood matching.
+        if ([t rangeOfString:@"^\\d{1,2}:\\d{2}(:\\d{2})?$" options:NSRegularExpressionSearch].location != NSNotFound) continue;
+        if (![clean containsObject:t]) [clean addObject:t];
+    }
+    if (!clean.count) return nil;
+
+    YTMUTrack *track = [YTMUTrack new];
+    track.videoId = videoId;
+    track.title = clean.firstObject;
+    track.artist = clean.count > 1 ? [[clean subarrayWithRange:NSMakeRange(1, MIN(clean.count - 1, 3))] componentsJoinedByString:@" · "] : @"";
+    track.source = source;
+    return track;
+}
+
+static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tracks,
+                     NSMutableSet<NSString *> *seen, NSMutableArray<NSString *> *continuations, int depth) {
+    if (depth > 40) return;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *d = node;
+        NSString *token = d[@"continuationCommand"][@"token"] ?: d[@"nextContinuationData"][@"continuation"];
+        if ([token isKindOfClass:[NSString class]] && token.length) [continuations addObject:token];
+
+        for (NSString *key in d) {
+            id v = d[key];
+            if ([key hasSuffix:@"ItemRenderer"] && ![key hasPrefix:@"continuation"] && [v isKindOfClass:[NSDictionary class]]) {
+                YTMUTrack *t = YTMUTrackFromRenderer(v, source);
+                if (t && ![seen containsObject:t.videoId]) {
+                    [seen addObject:t.videoId];
+                    [tracks addObject:t];
+                }
+                continue;
+            }
+            YTMUWalk(v, source, tracks, seen, continuations, depth + 1);
+        }
+    } else if ([node isKindOfClass:[NSArray class]]) {
+        for (id v in node) YTMUWalk(v, source, tracks, seen, continuations, depth + 1);
+    }
+}
+
++ (NSArray<YTMUTrack *> *)browse:(NSString *)browseId source:(NSString *)source
+                        maxTracks:(NSUInteger)maxTracks seen:(NSMutableSet *)seen error:(NSError **)error {
+    NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
+    NSString *continuation = nil;
+    NSMutableSet *usedTokens = [NSMutableSet set];
+
+    for (int page = 0; page < 40 && tracks.count < maxTracks; page++) {
+        NSDictionary *body = continuation ? @{@"continuation": continuation} : @{@"browseId": browseId};
+        NSError *err = nil;
+        NSDictionary *json = [self post:@"browse" body:body error:&err];
+        if (!json) {
+            if (page == 0) { if (error) *error = err; return nil; }
+            break; // keep what we have
+        }
+        NSMutableArray *tokens = [NSMutableArray array];
+        NSUInteger before = tracks.count;
+        YTMUWalk(json, source, tracks, seen, tokens, 0);
+
+        continuation = nil;
+        for (NSString *t in tokens) if (![usedTokens containsObject:t]) { continuation = t; break; }
+        if (!continuation || tracks.count == before) break;
+        [usedTokens addObject:continuation];
+    }
+    if (tracks.count > maxTracks) [tracks removeObjectsInRange:NSMakeRange(maxTracks, tracks.count - maxTracks)];
+    return tracks;
+}
+
++ (NSArray<YTMUTrack *> *)fetchLibrary:(YTMULibrarySource)sources maxTracks:(NSUInteger)maxTracks error:(NSError **)error {
+    NSMutableArray<YTMUTrack *> *all = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSError *lastError = nil;
+
+    if (sources & YTMULibrarySourceLiked) {
+        NSError *e = nil;
+        NSArray *liked = [self browse:@"VLLM" source:@"liked" maxTracks:maxTracks seen:seen error:&e];
+        if (liked) [all addObjectsFromArray:liked]; else lastError = e;
+    }
+    if (sources & YTMULibrarySourceHistory) {
+        NSError *e = nil;
+        NSArray *history = [self browse:@"FEmusic_history" source:@"history" maxTracks:MIN(maxTracks, 500) seen:seen error:&e];
+        if (history) [all addObjectsFromArray:history]; else lastError = e;
+    }
+    if (!all.count) {
+        if (error) *error = lastError ?: ITError(@"No songs found in your liked songs or history.");
+        return nil;
+    }
+    return all;
+}
+
++ (NSString *)createPlaylistWithTitle:(NSString *)title description:(NSString *)description
+                             videoIds:(NSArray<NSString *> *)videoIds error:(NSError **)error {
+    NSDictionary *json = [self post:@"playlist/create" body:@{
+        @"title": title ?: @"AI Playlist",
+        @"description": description ?: @"",
+        @"privacyStatus": @"PRIVATE",
+        @"videoIds": videoIds ?: @[]
+    } error:error];
+    NSString *playlistId = json[@"playlistId"];
+    if (![playlistId isKindOfClass:[NSString class]] || !playlistId.length) {
+        if (json && error) *error = ITError(@"YouTube Music did not return the new playlist.");
+        return nil;
+    }
+    return playlistId;
+}
+
+@end
