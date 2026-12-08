@@ -1,51 +1,55 @@
-#import "YTMUAIFeaturesController.h"
-#import "YTMUAIPlaylistViewController.h"
-#import "YTMUAIClient.h"
-#import "YTMUListenLog.h"
-#import "YTMUTasteMemory.h"
+#import "MXSettingsController.h"
+#import "MXStudioViewController.h"
+#import "MXDreamUI.h"
+#import "MXPrefs.h"
+#import "../AIPlaylist/YTMUAIClient.h"
+#import "../AIPlaylist/YTMUListenLog.h"
+#import "../AIPlaylist/YTMUTasteMemory.h"
+#import "../AIPlaylist/YTMULibrary.h"
 
-typedef NS_ENUM(NSInteger, YTMUAISection) {
-    YTMUAISectionPlaylists,
-    YTMUAISectionAI,
-    YTMUAISectionListening,
-    YTMUAISectionShortcut,
-    YTMUAISectionReset,
-    YTMUAISectionCount
+typedef NS_ENUM(NSInteger, MXSection) {
+    MXSectionAI,
+    MXSectionListening,
+    MXSectionLibrary,
+    MXSectionHome,
+    MXSectionReset,
+    MXSectionCount
 };
 
-static const NSUInteger kRecentShown = 5;
-
-static UIColor *Accent(void) { return [UIColor colorWithRed:230/255.0 green:75/255.0 blue:75/255.0 alpha:1]; }
-
-static BOOL Pref(NSString *key) {
-    return [[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"YTMUltimate"][key] boolValue];
-}
-
-static void SetPref(NSString *key, BOOL value) {
-    NSMutableDictionary *prefs = [NSMutableDictionary dictionaryWithDictionary:[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"YTMUltimate"]];
-    prefs[key] = @(value);
-    [[NSUserDefaults standardUserDefaults] setObject:prefs forKey:@"YTMUltimate"];
-}
-
-@interface YTMUAIFeaturesController () <UITableViewDataSource, UITableViewDelegate>
+@interface MXSettingsController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
-@property (nonatomic, copy) NSArray<NSDictionary *> *recent;
 @end
 
-@implementation YTMUAIFeaturesController
+@implementation MXSettingsController
 
-- (NSString *)title { return @"AI Features"; }
+- (NSString *)title { return @"Musicx Settings"; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
-    // Opened on its own (top-bar button): needs its own close button.
-    if (self.navigationController.viewControllers.firstObject == self)
-        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"xmark"]
-            style:UIBarButtonItemStylePlain target:self action:@selector(close)];
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    self.view.tintColor = MXDream.lavender;
+    self.view.backgroundColor = MXDream.night;
+
+    UINavigationBarAppearance *bar = [UINavigationBarAppearance new];
+    [bar configureWithDefaultBackground];
+    bar.backgroundColor = [MXDream.night colorWithAlphaComponent:0.7];
+    bar.titleTextAttributes = @{NSForegroundColorAttributeName: MXDream.text,
+                                NSFontAttributeName: [MXDream fixedRounded:17 weight:UIFontWeightSemibold]};
+    self.navigationItem.standardAppearance = bar;
+    self.navigationItem.scrollEdgeAppearance = bar;
+
+    if (self.navigationController.viewControllers.firstObject == self) {
+        if (self.fromStudio)
+            self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                                                                   target:self action:@selector(close)];
+        else
+            self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"xmark"]
+                                                                                     style:UIBarButtonItemStylePlain target:self action:@selector(close)];
+    }
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.tableView.backgroundColor = [UIColor clearColor];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     [self.view addSubview:self.tableView];
@@ -55,36 +59,96 @@ static void SetPref(NSString *key, BOOL value) {
         [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
     ]];
+    if (!self.fromStudio) self.tableView.tableHeaderView = [self studioCard];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryProgress)
+                                                 name:YTMULibraryProgressNotification object:nil];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self reload];
+    [self.tableView reloadData];
 }
 
-- (void)reload {
-    NSArray *sessions = [[[YTMUTasteMemory shared] sessions] reverseObjectEnumerator].allObjects;
-    NSMutableArray *recent = [NSMutableArray array];
-    NSMutableSet *seen = [NSMutableSet set];
-    for (NSDictionary *s in sessions) {
-        NSString *prompt = s[@"prompt"];
-        if (![prompt length] || [seen containsObject:[prompt lowercaseString]]) continue;
-        [seen addObject:[prompt lowercaseString]];
-        [recent addObject:s];
-        if (recent.count >= kRecentShown) break;
-    }
-    self.recent = recent;
-    [self.tableView reloadData];
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if ((self.isBeingDismissed || self.navigationController.isBeingDismissed) && self.onClose) self.onClose();
 }
 
 - (void)close {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
-- (void)openCreatorWithPrompt:(NSString *)prompt {
-    YTMUAIPlaylistViewController *vc = [YTMUAIPlaylistViewController new];
-    vc.initialPrompt = prompt;
-    [self.navigationController pushViewController:vc animated:YES];
+// A small piece of the Musicx AI sky, with the way in.
+- (UIView *)studioCard {
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 375, 214)];
+
+    UIView *card = [UIView new];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.layer.cornerRadius = 24;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.clipsToBounds = YES;
+    [header addSubview:card];
+
+    MXDreamBackgroundView *sky = [MXDreamBackgroundView new];
+    sky.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:sky];
+
+    UILabel *overline = [UILabel new];
+    overline.attributedText = [[NSAttributedString alloc] initWithString:@"✦  MUSICX AI" attributes:@{
+        NSFontAttributeName: [MXDream fixedRounded:12 weight:UIFontWeightBold],
+        NSForegroundColorAttributeName: MXDream.secondaryText, NSKernAttributeName: @2.4}];
+    UILabel *title = [UILabel new];
+    title.text = @"Playlists from a vibe";
+    title.font = [MXDream fixedRounded:24 weight:UIFontWeightBold];
+    title.textColor = MXDream.text;
+    UILabel *subtitle = [UILabel new];
+    subtitle.text = @"Describe a mood, a moment or a song you love.";
+    subtitle.font = [MXDream fixedRounded:15 weight:UIFontWeightRegular];
+    subtitle.textColor = MXDream.secondaryText;
+    subtitle.numberOfLines = 2;
+    MXGradientButton *open = [[MXGradientButton alloc] initWithTitle:@"Open Musicx AI" symbol:@"sparkles" height:44];
+    [open addTarget:self action:@selector(openStudio) forControlEvents:UIControlEventTouchUpInside];
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[overline, title, subtitle, open]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentLeading;
+    stack.spacing = 6;
+    [stack setCustomSpacing:16 afterView:subtitle];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:stack];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [card.topAnchor constraintEqualToAnchor:header.topAnchor constant:12],
+        [card.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-6],
+        [card.leadingAnchor constraintEqualToAnchor:header.layoutMarginsGuide.leadingAnchor],
+        [card.trailingAnchor constraintEqualToAnchor:header.layoutMarginsGuide.trailingAnchor],
+        [sky.topAnchor constraintEqualToAnchor:card.topAnchor],
+        [sky.bottomAnchor constraintEqualToAnchor:card.bottomAnchor],
+        [sky.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
+        [sky.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:card.trailingAnchor constant:-20],
+        [stack.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
+    ]];
+    header.preservesSuperviewLayoutMargins = YES;
+    return header;
+}
+
+- (void)openStudio {
+    [MXDream tap];
+    MXStudioViewController *studio = [MXStudioViewController new];
+    studio.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:studio animated:YES completion:nil];
+}
+
+- (void)libraryProgress {
+    if (self.tableView.window)
+        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MXSectionLibrary] withRowAnimation:UITableViewRowAnimationNone];
 }
 
 #pragma mark - Rows
@@ -93,75 +157,58 @@ static void SetPref(NSString *key, BOOL value) {
     return [[YTMUAIClient provider] isEqualToString:YTMUAIProviderClaude] && [YTMUAIClient isConfigured];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return YTMUAISectionCount; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return MXSectionCount; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case YTMUAISectionPlaylists: return 1 + self.recent.count;
-        case YTMUAISectionAI: return [self claudeActive] ? 4 : 3;
-        case YTMUAISectionListening: return [YTMUListenLog isEnabled] ? 6 : 2;
-        case YTMUAISectionShortcut: return 1;
-        case YTMUAISectionReset: return 2;
+        case MXSectionAI: return [self claudeActive] ? 4 : 3;
+        case MXSectionListening: return [YTMUListenLog isEnabled] ? 6 : 2;
+        case MXSectionLibrary: return 1;
+        case MXSectionHome: return 1;
+        case MXSectionReset: return 2;
     }
     return 0;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
-        case YTMUAISectionPlaylists: return self.recent.count ? @"Playlists · tap a recent one to make it again" : @"Playlists";
-        case YTMUAISectionAI: return @"AI";
-        case YTMUAISectionListening: return @"Learning from your listening";
-        case YTMUAISectionShortcut: return @"Shortcut";
+        case MXSectionAI: return @"AI";
+        case MXSectionListening: return @"Learning from your listening";
+        case MXSectionLibrary: return @"Your library";
+        case MXSectionHome: return @"Home screen";
     }
     return nil;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     switch (section) {
-        case YTMUAISectionPlaylists:
-            return @"Describe a mood, or ask for songs like one you love (\"songs like Blinding Lights\"). Songs come from your liked songs, your history and YouTube Music, then you refine and save.";
-        case YTMUAISectionAI:
+        case MXSectionAI:
             return [YTMUAIClient isConfigured]
                 ? [NSString stringWithFormat:@"%@ reads your requests and describes songs. Songs are always picked from your library and YouTube Music, so nothing is made up.%@",
                    [YTMUAIClient providerName],
                    [[YTMUAIClient provider] isEqualToString:YTMUAIProviderGemini] ? @" On Gemini's free tier, Google may use what's sent to improve its products." : @""]
-                : @"Works fully on your phone with no account. Add a free Gemini key for better understanding of loose requests and better knowledge of songs.";
-        case YTMUAISectionListening:
+                : @"Musicx AI works fully on your phone with no account. A free Gemini key makes it understand loose requests better and know more songs.";
+        case MXSectionListening:
             return [YTMUListenLog isEnabled]
                 ? @"Only real listens count as liking a song. Skips (under 30 seconds), quick previews and songs that kept playing while you were away or asleep are not counted."
                 : @"Off: no plays are recorded. History songs are still used, with less weight.";
-        case YTMUAISectionShortcut:
-            return @"A ✨ button in the top bar, next to search and cast, opens this page.";
+        case MXSectionLibrary:
+            return @"Looks up details like tempo, genre and mood for every song in your liked songs and history, so playlists use real data for all of them. Runs while the app is open.";
+        case MXSectionHome:
+            return @"A ✨ button in the top bar, next to cast and search, opens Musicx AI.";
     }
     return nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    cell.backgroundColor = [UIColor colorWithWhite:1 alpha:0.07];
     cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    cell.imageView.tintColor = MXDream.lavender;
     NSInteger row = indexPath.row;
 
     switch (indexPath.section) {
-        case YTMUAISectionPlaylists:
-            if (row == 0) {
-                cell.textLabel.text = @"Create an AI playlist";
-                cell.textLabel.textColor = Accent();
-                cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
-                cell.imageView.image = [UIImage systemImageNamed:@"sparkles"];
-                cell.imageView.tintColor = Accent();
-            } else {
-                NSDictionary *s = self.recent[row - 1];
-                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-                cell.textLabel.text = [s[@"name"] length] ? s[@"name"] : s[@"prompt"];
-                cell.detailTextLabel.text = s[@"prompt"];
-                cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-                cell.imageView.image = [UIImage systemImageNamed:@"clock.arrow.circlepath"];
-                cell.imageView.tintColor = [UIColor secondaryLabelColor];
-            }
-            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            break;
-
-        case YTMUAISectionAI: {
+        case MXSectionAI: {
             NSString *provider = [YTMUAIClient provider];
             if (row == 0) {
                 cell.textLabel.text = @"AI to use";
@@ -186,19 +233,20 @@ static void SetPref(NSString *key, BOOL value) {
             break;
         }
 
-        case YTMUAISectionListening: {
+        case MXSectionListening: {
+            NSInteger last = [self tableView:tableView numberOfRowsInSection:indexPath.section] - 1;
             if (row == 0) {
                 cell.textLabel.text = @"Learn from how I listen";
                 cell.imageView.image = [UIImage systemImageNamed:@"ear"];
                 UISwitch *sw = [UISwitch new];
-                sw.onTintColor = Accent();
+                sw.onTintColor = MXDream.lavender;
                 sw.on = [YTMUListenLog isEnabled];
                 [sw addTarget:self action:@selector(toggleListening:) forControlEvents:UIControlEventValueChanged];
                 cell.accessoryView = sw;
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            } else if (row == [self tableView:tableView numberOfRowsInSection:indexPath.section] - 1) {
+            } else if (row == last) {
                 cell.textLabel.text = @"What it has learned";
-                cell.imageView.image = [UIImage systemImageNamed:@"brain"] ?: [UIImage systemImageNamed:@"lightbulb"];
+                cell.imageView.image = [UIImage systemImageNamed:@"lightbulb"];
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             } else {
                 NSDictionary *t = [[YTMUListenLog shared] totals];
@@ -217,19 +265,34 @@ static void SetPref(NSString *key, BOOL value) {
             break;
         }
 
-        case YTMUAISectionShortcut: {
-            cell.textLabel.text = @"AI button in the top bar";
+        case MXSectionLibrary: {
+            YTMULibrary *library = [YTMULibrary shared];
+            cell.textLabel.text = @"Analyze my whole library now";
+            cell.imageView.image = [UIImage systemImageNamed:@"waveform"];
+            if (library.isAnalyzing) {
+                cell.detailTextLabel.text = library.totalCount
+                    ? [NSString stringWithFormat:@"%lu of %lu", (unsigned long)library.analyzedCount, (unsigned long)library.totalCount]
+                    : @"Starting…";
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            } else if (library.totalCount) {
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu of %lu done", (unsigned long)library.analyzedCount, (unsigned long)library.totalCount];
+            }
+            break;
+        }
+
+        case MXSectionHome: {
+            cell.textLabel.text = @"✨ button in the top bar";
             cell.imageView.image = [UIImage systemImageNamed:@"sparkles"];
             UISwitch *sw = [UISwitch new];
-            sw.onTintColor = Accent();
-            sw.on = !Pref(YTMUAIHideTopButtonKey);
+            sw.onTintColor = MXDream.lavender;
+            sw.on = !MXPrefBool(MXHideTopButtonKey);
             [sw addTarget:self action:@selector(toggleTopButton:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             break;
         }
 
-        case YTMUAISectionReset:
+        case MXSectionReset:
             cell.textLabel.text = row == 0 ? @"Forget learned taste" : @"Clear listening log";
             cell.textLabel.textColor = [UIColor systemRedColor];
             cell.imageView.image = [UIImage systemImageNamed:@"trash"];
@@ -240,27 +303,29 @@ static void SetPref(NSString *key, BOOL value) {
 }
 
 - (BOOL)tableView:(UITableView *)tableView shouldHighlightRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
-    return cell.selectionStyle != UITableViewCellSelectionStyleNone;
+    return [tableView cellForRowAtIndexPath:indexPath].selectionStyle != UITableViewCellSelectionStyleNone;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSInteger row = indexPath.row;
     switch (indexPath.section) {
-        case YTMUAISectionPlaylists:
-            [self openCreatorWithPrompt:row == 0 ? nil : self.recent[row - 1][@"prompt"]];
-            break;
-        case YTMUAISectionAI:
+        case MXSectionAI:
             if (row == 0) [self pickProviderFrom:indexPath];
             else if (row == 1) [self askForKey:YTMUAIProviderGemini];
             else if (row == 2) [self askForKey:YTMUAIProviderClaude];
             else [self pickModelFrom:indexPath];
             break;
-        case YTMUAISectionListening:
+        case MXSectionListening:
             if (row == [self tableView:tableView numberOfRowsInSection:indexPath.section] - 1) [self showLearned];
             break;
-        case YTMUAISectionReset:
+        case MXSectionLibrary:
+            if (![YTMULibrary shared].isAnalyzing) {
+                [[YTMULibrary shared] analyzeInBackground];
+                [self libraryProgress];
+            }
+            break;
+        case MXSectionReset:
             [self confirmReset:row == 0];
             break;
     }
@@ -270,11 +335,11 @@ static void SetPref(NSString *key, BOOL value) {
 
 - (void)toggleListening:(UISwitch *)sw {
     [YTMUListenLog setEnabled:sw.on];
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:YTMUAISectionListening] withRowAnimation:UITableViewRowAnimationAutomatic];
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MXSectionListening] withRowAnimation:UITableViewRowAnimationAutomatic];
 }
 
 - (void)toggleTopButton:(UISwitch *)sw {
-    SetPref(YTMUAIHideTopButtonKey, !sw.on);
+    MXSetPrefBool(MXHideTopButtonKey, !sw.on);
 }
 
 - (void)presentSheet:(UIAlertController *)sheet from:(NSIndexPath *)indexPath {
@@ -299,7 +364,7 @@ static void SetPref(NSString *key, BOOL value) {
             BOOL needsKey = ([pid isEqualToString:YTMUAIProviderGemini] && ![YTMUAIClient geminiKey].length) ||
                             ([pid isEqualToString:YTMUAIProviderClaude] && ![YTMUAIClient claudeKey].length);
             if (needsKey) [self askForKey:pid];
-            else { [YTMUAIClient setProvider:pid]; [self reload]; }
+            else { [YTMUAIClient setProvider:pid]; [self.tableView reloadData]; }
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
@@ -325,13 +390,14 @@ static void SetPref(NSString *key, BOOL value) {
         [a addAction:[UIAlertAction actionWithTitle:@"Remove key" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
             if (gemini) [YTMUAIClient setGeminiKey:nil]; else [YTMUAIClient setClaudeKey:nil];
             if ([[YTMUAIClient provider] isEqualToString:provider]) [YTMUAIClient setProvider:YTMUAIProviderDevice];
-            [self reload];
+            [self.tableView reloadData];
         }]];
+    __weak UIAlertController *weakAlert = a;
     [a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        NSString *key = [a.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSString *key = [weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (!key.length) return;
         if (gemini) [YTMUAIClient setGeminiKey:key]; else [YTMUAIClient setClaudeKey:key];
-        [self reload];
+        [self.tableView reloadData];
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }
@@ -341,7 +407,7 @@ static void SetPref(NSString *key, BOOL value) {
     for (NSDictionary *m in [YTMUAIClient availableModels]) {
         BOOL current = [m[@"id"] isEqualToString:[YTMUAIClient model]];
         [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@%@", current ? @"✓ " : @"", m[@"title"]]
-            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [YTMUAIClient setModel:m[@"id"]]; [self reload]; }]];
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [YTMUAIClient setModel:m[@"id"]]; [self.tableView reloadData]; }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [self presentSheet:sheet from:indexPath];
@@ -371,7 +437,7 @@ static void SetPref(NSString *key, BOOL value) {
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:taste ? @"Forget" : @"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
         if (taste) [[YTMUTasteMemory shared] reset]; else [[YTMUListenLog shared] reset];
-        [self reload];
+        [self.tableView reloadData];
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }

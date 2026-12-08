@@ -1,5 +1,6 @@
 #import "YTMUListenLog.h"
 #import <UIKit/UIKit.h>
+#import "../Musicx/MXPrefs.h"
 
 // Tunables.
 static const double kSkipSeconds = 30;            // shorter than this and moved on = skip
@@ -36,17 +37,13 @@ static const NSUInteger kMaxPlays = 4000;
 static int sEnabled = -1; // -1 = not read yet
 
 + (BOOL)isEnabled {
-    if (sEnabled < 0) {
-        NSDictionary *prefs = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"YTMUltimate"];
-        sEnabled = [prefs[@"aiListenLogOff"] boolValue] ? 0 : 1;
-    }
+    // Asked on every player tick, so read the setting once.
+    if (sEnabled < 0) sEnabled = MXPrefBool(MXListenLogOffKey) ? 0 : 1;
     return sEnabled == 1;
 }
 
 + (void)setEnabled:(BOOL)enabled {
-    NSMutableDictionary *prefs = [NSMutableDictionary dictionaryWithDictionary:[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"YTMUltimate"]];
-    prefs[@"aiListenLogOff"] = @(!enabled);
-    [[NSUserDefaults standardUserDefaults] setObject:prefs forKey:@"YTMUltimate"];
+    MXSetPrefBool(MXListenLogOffKey, !enabled);
     sEnabled = enabled ? 1 : 0;
 }
 

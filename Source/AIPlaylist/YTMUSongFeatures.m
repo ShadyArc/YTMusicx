@@ -140,13 +140,14 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *albumGenres;    // Deezer album id -> genres
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *artistGender;  // normalized artist -> gender or ""
 @property (nonatomic) BOOL dirty;
+@property (nonatomic, strong) NSMutableSet<NSString *> *inFlight; // songs being looked up right now
 @end
 
 @implementation YTMUFeatureStore
 
 + (instancetype)shared {
     static YTMUFeatureStore *s; static dispatch_once_t once;
-    dispatch_once(&once, ^{ s = [YTMUFeatureStore new]; [s load]; });
+    dispatch_once(&once, ^{ s = [YTMUFeatureStore new]; s.inFlight = [NSMutableSet set]; [s load]; });
     return s;
 }
 
@@ -170,16 +171,19 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
 }
 
 - (void)save {
-    NSDictionary *root;
-    @synchronized (self) {
-        if (!self.dirty) return;
-        NSMutableDictionary *songs = [NSMutableDictionary dictionaryWithCapacity:self.features.count];
-        for (NSString *vid in self.features) songs[vid] = [self.features[vid] dictionaryValue];
-        root = @{@"songs": songs, @"albums": [self.albumGenres copy], @"artists": [self.artistGender copy]};
-        self.dirty = NO;
+    // One save at a time, so an older snapshot can't overwrite a newer one.
+    @synchronized ([YTMUFeatureStore class]) {
+        NSDictionary *root;
+        @synchronized (self) {
+            if (!self.dirty) return;
+            NSMutableDictionary *songs = [NSMutableDictionary dictionaryWithCapacity:self.features.count];
+            for (NSString *vid in self.features) songs[vid] = [self.features[vid] dictionaryValue];
+            root = @{@"songs": songs, @"albums": [self.albumGenres copy], @"artists": [self.artistGender copy]};
+            self.dirty = NO;
+        }
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:root format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+        [data writeToFile:[self path] atomically:YES];
     }
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:root format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
-    [data writeToFile:[self path] atomically:YES];
 }
 
 - (YTMUSongFeatures *)featuresFor:(NSString *)videoId {
@@ -495,13 +499,23 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
     for (YTMUSongFeatures *f in todo) {
         [queue addOperationWithBlock:^{
             if (shouldStop && shouldStop()) return;
-            if (!f.metadataDone) [self lookUpMetadata:f];
-            if (!f.lyricsDone) [self lookUpLyrics:f];
-            if (includeGender && !f.genderDone) [self lookUpGender:f];
-            [self recompute:f];
+            // Another run (the background library analysis, or a playlist being
+            // made) may be looking this song up already: leave it to that one.
+            NSString *vid = f.videoId ?: @"";
+            BOOL mine;
+            @synchronized (self) {
+                mine = ![self.inFlight containsObject:vid];
+                if (mine) [self.inFlight addObject:vid];
+            }
+            if (mine) {
+                if (!f.metadataDone) [self lookUpMetadata:f];
+                if (!f.lyricsDone) [self lookUpLyrics:f];
+                if (includeGender && !f.genderDone) [self lookUpGender:f];
+                [self recompute:f];
+                @synchronized (self) { [self.inFlight removeObject:vid]; self.dirty = YES; }
+            }
             NSUInteger n;
             @synchronized (lock) { n = ++done; }
-            @synchronized (self) { self.dirty = YES; }
             if (progress) progress(n, todo.count);
             if (n % 50 == 0) [self save];
         }];

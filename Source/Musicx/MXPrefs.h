@@ -1,0 +1,36 @@
+#import <Foundation/Foundation.h>
+
+// Musicx settings, kept apart from YTMusicUltimate's in their own
+// "Musicx" dictionary in the app's defaults.
+
+static NSString *const MXPrefsDomain = @"Musicx";
+static NSString *const MXHideTopButtonKey = @"hideTopButton";  // the ✨ button in the top bar
+static NSString *const MXListenLogOffKey = @"listenLogOff";     // learning from listening
+// Posted after a Musicx setting changes.
+static NSString *const MXPrefsChangedNotification = @"MusicxPrefsChanged";
+
+static inline NSDictionary *MXPrefs(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSDictionary *prefs = [defaults dictionaryForKey:MXPrefsDomain];
+    if (!prefs) {
+        // First run: carry over the two switches the previous build kept with YTMusicUltimate's.
+        NSDictionary *old = [defaults dictionaryForKey:@"YTMUltimate"];
+        NSMutableDictionary *fresh = [NSMutableDictionary dictionary];
+        if (old[@"hideAIButton"]) fresh[MXHideTopButtonKey] = old[@"hideAIButton"];
+        if (old[@"aiListenLogOff"]) fresh[MXListenLogOffKey] = old[@"aiListenLogOff"];
+        [defaults setObject:fresh forKey:MXPrefsDomain];
+        prefs = fresh;
+    }
+    return prefs;
+}
+
+static inline BOOL MXPrefBool(NSString *key) {
+    return [MXPrefs()[key] boolValue];
+}
+
+static inline void MXSetPrefBool(NSString *key, BOOL value) {
+    NSMutableDictionary *prefs = [MXPrefs() mutableCopy];
+    prefs[key] = @(value);
+    [[NSUserDefaults standardUserDefaults] setObject:prefs forKey:MXPrefsDomain];
+    [[NSNotificationCenter defaultCenter] postNotificationName:MXPrefsChangedNotification object:nil];
+}

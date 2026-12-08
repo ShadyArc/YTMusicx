@@ -2,6 +2,7 @@
 #import "YTMUTasteMemory.h"
 #import "YTMUAIClient.h"
 #import "YTMUListenLog.h"
+#import "../Musicx/MXDreamUI.h"
 
 static const double kRejected = -1000;
 
@@ -189,25 +190,37 @@ static NSString *Norm(NSString *s) {
     return out;
 }
 
-// Finds a seed ("Blinding Lights", "blinding lights by the weeknd", "Daft Punk")
+// Finds a seed ("Blinding Lights", "blinding lights by the weeknd",
+// "Blinding Lights — The Weeknd" as songs are listed in the app, "Daft Punk")
 // in the library first, then on YouTube Music.
 - (YTMUTrack *)resolveSeed:(NSString *)seed {
-    NSString *n = Norm(seed);
-    if (!n.length) return nil;
-    NSString *titlePart = n, *artistPart = nil;
-    NSRange by = [n rangeOfString:@" by "];
-    if (by.location != NSNotFound) { titlePart = [n substringToIndex:by.location]; artistPart = [n substringFromIndex:NSMaxRange(by)]; }
+    NSString *whole = Norm(seed);
+    if (!whole.length) return nil;
+    // Ways to read it: all of it is the title, or title then artist.
+    NSMutableArray<NSArray<NSString *> *> *readings = [NSMutableArray arrayWithObject:@[whole, @""]];
+    NSRange dash = [seed rangeOfString:@" — "];
+    if (dash.location != NSNotFound)
+        [readings addObject:@[Norm([seed substringToIndex:dash.location]), Norm([seed substringFromIndex:NSMaxRange(dash)])]];
+    NSRange by = [whole rangeOfString:@" by " options:NSBackwardsSearch];
+    if (by.location != NSNotFound)
+        [readings addObject:@[[whole substringToIndex:by.location], [whole substringFromIndex:NSMaxRange(by)]]];
+
     YTMUTrack *best = nil; NSInteger bestScore = 0;
     for (YTMUTrack *t in self.library) {
         NSString *title = Norm(t.title), *artist = Norm(t.artist);
-        NSInteger score = 0;
-        if ([title isEqualToString:titlePart]) score = 3;
-        else if (titlePart.length >= 4 && [title hasPrefix:titlePart]) score = 2;
-        if (score && artistPart.length) score += [artist containsString:artistPart] ? 2 : -2;
-        if (score > bestScore) { bestScore = score; best = t; }
+        for (NSArray<NSString *> *reading in readings) {
+            NSString *titlePart = reading[0], *artistPart = reading[1];
+            if (!titlePart.length) continue;
+            NSInteger score = 0;
+            if ([title isEqualToString:titlePart]) score = 3;
+            else if (titlePart.length >= 4 && [title hasPrefix:titlePart]) score = 2;
+            if (score && artistPart.length) score += [artist containsString:artistPart] ? 2 : -2;
+            if (score > bestScore) { bestScore = score; best = t; }
+        }
     }
     if (best && bestScore >= 2) return best;
-    YTMUTrack *found = [YTMUInnerTube searchSongs:seed limit:1 error:nil].firstObject;
+    NSString *search = [seed stringByReplacingOccurrencesOfString:@" — " withString:@" "];
+    YTMUTrack *found = [YTMUInnerTube searchSongs:search limit:1 error:nil].firstObject;
     if (found && !found.source) found.source = @"discovery";
     return found;
 }
@@ -624,14 +637,31 @@ static NSString *Norm(NSString *s) {
     return @{@"title": title, @"description": desc};
 }
 
+// A four-pointed sparkle (✦) centred on c.
+static UIBezierPath *SparklePath(CGPoint c, CGFloat r) {
+    CGFloat k = r * 0.16;
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(c.x, c.y - r)];
+    [p addQuadCurveToPoint:CGPointMake(c.x + r, c.y) controlPoint:CGPointMake(c.x + k, c.y - k)];
+    [p addQuadCurveToPoint:CGPointMake(c.x, c.y + r) controlPoint:CGPointMake(c.x + k, c.y + k)];
+    [p addQuadCurveToPoint:CGPointMake(c.x - r, c.y) controlPoint:CGPointMake(c.x - k, c.y + k)];
+    [p addQuadCurveToPoint:CGPointMake(c.x, c.y - r) controlPoint:CGPointMake(c.x - k, c.y - k)];
+    [p closePath];
+    return p;
+}
+
+// The Musicx look: a night sky lit by glows in the playlist's mood colours,
+// a scatter of stars and sparkles placed from the title (so every playlist
+// gets its own), and the name in big rounded letters.
 + (UIImage *)coverWithTitle:(NSString *)title query:(YTMUVibeQuery *)query {
-    CGFloat size = 1000;
-    double energy = query.energy >= 0 ? query.energy : 0.5, valence = query.valence >= 0 ? query.valence : 0.5;
-    // Warm colours for happy, cool for sad; brighter and more saturated with energy.
-    CGFloat hue1 = fmod(0.62 - 0.55 * valence + 1, 1), hue2 = fmod(hue1 + 0.12 + 0.1 * energy, 1);
-    UIColor *c1 = [UIColor colorWithHue:hue1 saturation:0.45 + 0.4 * energy brightness:0.35 + 0.35 * energy alpha:1];
-    UIColor *c2 = [UIColor colorWithHue:hue2 saturation:0.55 + 0.3 * energy brightness:0.55 + 0.4 * valence alpha:1];
-    NSUInteger seed = title.hash;
+    const CGFloat size = 1000;
+    title = title.length ? title : @"Your Mix";
+    NSArray<UIColor *> *mood = [MXDream moodColorsForEnergy:query.energy valence:query.valence];
+    __block uint64_t s = (uint64_t)title.hash | 1;
+    CGFloat (^rnd)(void) = ^CGFloat {
+        s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+        return (CGFloat)((s >> 11) & 0xFFFFF) / (CGFloat)0x100000;
+    };
 
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
     fmt.scale = 1;
@@ -639,31 +669,84 @@ static NSString *Norm(NSString *s) {
     return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGContextRef cg = ctx.CGContext;
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGGradientRef g = CGGradientCreateWithColors(space, (__bridge CFArrayRef)@[(id)c1.CGColor, (id)c2.CGColor], NULL);
-        CGContextDrawLinearGradient(cg, g, CGPointZero, CGPointMake(size, size), 0);
-        CGGradientRelease(g);
 
-        // Soft circles, placed from the title so each playlist gets its own cover.
-        NSUInteger s = seed;
-        for (int i = 0; i < 6; i++) {
-            s = s * 1103515245 + 12345;
-            CGFloat x = (s >> 8) % 1000, y = (s >> 18) % 1000, rad = 120 + (s >> 4) % 260;
-            UIColor *c = [UIColor colorWithWhite:1 alpha:0.06 + 0.06 * (i % 3)];
-            [c setFill];
+        // Night sky.
+        CGGradientRef sky = CGGradientCreateWithColors(space, (__bridge CFArrayRef)@[(id)MXDream.night.CGColor, (id)MXDream.dusk.CGColor], NULL);
+        CGContextDrawLinearGradient(cg, sky, CGPointMake(0, 0), CGPointMake(size * 0.3, size), 0);
+        CGGradientRelease(sky);
+
+        // Glows in the mood colours.
+        for (NSUInteger i = 0; i < 5; i++) {
+            UIColor *c = mood[i % mood.count];
+            CGPoint center = CGPointMake(size * (0.1 + 0.8 * rnd()), size * (0.05 + 0.75 * rnd()));
+            CGFloat radius = size * (0.38 + 0.3 * rnd());
+            CGFloat strength = i == 4 ? 0.45 : 0.8;
+            NSArray *colors = @[(id)[c colorWithAlphaComponent:strength].CGColor, (id)[c colorWithAlphaComponent:strength * 0.35].CGColor,
+                                (id)[c colorWithAlphaComponent:0].CGColor];
+            CGFloat stops[] = {0, 0.45, 1};
+            CGGradientRef glow = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, stops);
+            CGContextDrawRadialGradient(cg, glow, center, 0, center, radius, 0);
+            CGGradientRelease(glow);
+        }
+
+        // Stars, fainter towards the bottom where the name goes.
+        for (int i = 0; i < 90; i++) {
+            CGFloat x = rnd() * size, y = rnd() * size, rad = 1.2 + 3.2 * rnd() * rnd();
+            CGFloat alpha = (0.25 + 0.65 * rnd()) * (y > size * 0.55 ? 0.4 : 1);
+            [[UIColor colorWithWhite:1 alpha:alpha] setFill];
             CGContextFillEllipseInRect(cg, CGRectMake(x - rad, y - rad, rad * 2, rad * 2));
         }
-        CGColorSpaceRelease(space);
 
+        // A few sparkles, softly glowing, in the upper part.
+        CGContextSaveGState(cg);
+        CGContextSetShadowWithColor(cg, CGSizeZero, 18, [UIColor colorWithWhite:1 alpha:0.85].CGColor);
+        for (int i = 0; i < 4; i++) {
+            CGFloat rad = i == 0 ? 34 + 18 * rnd() : 12 + 16 * rnd();
+            CGPoint c = CGPointMake(size * (0.12 + 0.78 * rnd()), size * (0.16 + 0.36 * rnd()));
+            [[UIColor colorWithWhite:1 alpha:i == 0 ? 0.95 : 0.6 + 0.3 * rnd()] setFill];
+            [SparklePath(c, rad) fill];
+        }
+        CGContextRestoreGState(cg);
+
+        // Darken the bottom a little so the name reads on any colours.
+        NSArray *shade = @[(id)[MXDream.night colorWithAlphaComponent:0].CGColor, (id)[MXDream.night colorWithAlphaComponent:0.6].CGColor];
+        CGGradientRef bottom = CGGradientCreateWithColors(space, (__bridge CFArrayRef)shade, NULL);
+        CGContextDrawLinearGradient(cg, bottom, CGPointMake(0, size * 0.45), CGPointMake(0, size), 0);
+        CGGradientRelease(bottom);
+
+        // Name: as big as fits in three lines.
+        CGFloat margin = 72, width = size - margin * 2;
         NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
         ps.lineBreakMode = NSLineBreakByWordWrapping;
-        NSDictionary *attrs = @{NSFontAttributeName: [UIFont systemFontOfSize:110 weight:UIFontWeightHeavy],
-                                NSForegroundColorAttributeName: [UIColor whiteColor], NSParagraphStyleAttributeName: ps};
-        CGRect box = [title boundingRectWithSize:CGSizeMake(size - 140, size) options:NSStringDrawingUsesLineFragmentOrigin attributes:attrs context:nil];
-        [title drawWithRect:CGRectMake(70, size - 90 - box.size.height, size - 140, box.size.height)
+        ps.lineHeightMultiple = 0.92;
+        NSDictionary *attrs = nil;
+        CGRect box = CGRectZero;
+        for (CGFloat pt = 132; pt >= 56; pt -= 6) {
+            attrs = @{NSFontAttributeName: [MXDream fixedRounded:pt weight:UIFontWeightHeavy],
+                      NSForegroundColorAttributeName: [UIColor whiteColor], NSParagraphStyleAttributeName: ps};
+            box = [title boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin attributes:attrs context:nil];
+            if (box.size.height <= pt * 3.1 && box.size.height <= size * 0.46) break;
+        }
+        CGFloat textTop = size - 96 - ceil(box.size.height);
+        CGContextSaveGState(cg);
+        CGContextSetShadowWithColor(cg, CGSizeMake(0, 8), 34, [MXDream.night colorWithAlphaComponent:0.7].CGColor);
+        [title drawWithRect:CGRectMake(margin, textTop, width, ceil(box.size.height))
                     options:NSStringDrawingUsesLineFragmentOrigin attributes:attrs context:nil];
-        [@"AI PLAYLIST" drawAtPoint:CGPointMake(72, 70) withAttributes:@{
-            NSFontAttributeName: [UIFont systemFontOfSize:34 weight:UIFontWeightBold],
-            NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.75], NSKernAttributeName: @6}];
+        CGContextRestoreGState(cg);
+
+        // A short accent bar above the name, and the label at the top.
+        CGRect bar = CGRectMake(margin + 2, textTop - 44, 96, 10);
+        CGContextSaveGState(cg);
+        [[UIBezierPath bezierPathWithRoundedRect:bar cornerRadius:5] addClip];
+        CGGradientRef accent = CGGradientCreateWithColors(space, (__bridge CFArrayRef)[MXDream accentCGColors], NULL);
+        CGContextDrawLinearGradient(cg, accent, bar.origin, CGPointMake(CGRectGetMaxX(bar), bar.origin.y), 0);
+        CGGradientRelease(accent);
+        CGContextRestoreGState(cg);
+
+        [@"✦  MUSICX AI" drawAtPoint:CGPointMake(margin + 2, 70) withAttributes:@{
+            NSFontAttributeName: [MXDream fixedRounded:32 weight:UIFontWeightBold],
+            NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.82], NSKernAttributeName: @6}];
+        CGColorSpaceRelease(space);
     }];
 }
 

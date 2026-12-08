@@ -5,7 +5,7 @@ static NSString *const YTMUAIProviderDevice = @"device";
 static NSString *const YTMUAIProviderGemini = @"gemini";
 static NSString *const YTMUAIProviderClaude = @"claude";
 
-// Optional AI for AI Playlist: Gemini (free tier) or Claude, when the user adds
+// Optional AI for Musicx AI: Gemini (free tier) or Claude, when the user adds
 // a key. Everything works without one. The AI reads requests, labels songs it
 // knows and names playlists; it never chooses songs.
 // Keys are kept in the Keychain.

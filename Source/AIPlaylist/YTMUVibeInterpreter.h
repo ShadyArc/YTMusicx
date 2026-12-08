@@ -14,8 +14,8 @@
 // from the real library, so nothing can be made up.
 //
 // Works fully on the device (keyword rules plus Apple's sentence embeddings).
-// If a Claude API key is set it asks Claude instead, which understands loose
-// phrasing better, and falls back to the device if that fails.
+// If an AI key is set (Gemini or Claude) it asks that AI instead, which
+// understands loose phrasing better, and falls back to the device if that fails.
 @interface YTMUVibeInterpreter : NSObject
 
 // Blocking.

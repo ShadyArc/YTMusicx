@@ -7,26 +7,28 @@
 // embedding are computed on the device with Apple's NaturalLanguage framework.
 // Unknown numbers are -1 (or 0 for bpm/year).
 @interface YTMUSongFeatures : NSObject
-@property (nonatomic, copy) NSString *videoId;
-@property (nonatomic, copy) NSString *title;
-@property (nonatomic, copy) NSString *artist;        // primary artist
+// Object properties are atomic: lookups running in the background update a
+// song while the playlist engine may be reading it.
+@property (atomic, copy) NSString *videoId;
+@property (atomic, copy) NSString *title;
+@property (atomic, copy) NSString *artist;        // primary artist
 @property (nonatomic) double bpm;                    // 0 = unknown
 @property (nonatomic) double gain;                   // loudness in dB, 0 = unknown
 @property (nonatomic) NSInteger explicitFlag;        // -1 unknown, 0 clean, 1 explicit
 @property (nonatomic) NSInteger year;                // 0 = unknown
-@property (nonatomic, copy) NSArray<NSString *> *genres; // lowercased
-@property (nonatomic, copy) NSString *lyrics;        // short excerpt, may be nil
+@property (atomic, copy) NSArray<NSString *> *genres; // lowercased
+@property (atomic, copy) NSString *lyrics;        // short excerpt, may be nil
 @property (nonatomic) NSInteger instrumental;        // -1 unknown, 0 no, 1 yes
-@property (nonatomic, copy) NSString *vocalGender;   // nil, "female", "male", "group"
-@property (nonatomic, copy) NSString *language;      // ISO code or nil
+@property (atomic, copy) NSString *vocalGender;   // nil, "female", "male", "group"
+@property (atomic, copy) NSString *language;      // ISO code or nil
 @property (nonatomic) double energy;                 // 0...1 estimate
 @property (nonatomic) double valence;                // 0...1 estimate (happiness)
-@property (nonatomic, strong) NSData *embedding;     // normalized float vector
+@property (atomic, strong) NSData *embedding;     // normalized float vector
 @property (nonatomic) BOOL metadataDone, lyricsDone, genderDone;
 // Labels from the optional AI (only for songs it says it knows).
 @property (nonatomic) BOOL aiDone, aiKnown;
 @property (nonatomic) double aiEnergy, aiValence;
-@property (nonatomic, copy) NSArray<NSString *> *aiGenres;
+@property (atomic, copy) NSArray<NSString *> *aiGenres;
 
 - (NSString *)searchableText; // lowercased title, artist, genres
 @end

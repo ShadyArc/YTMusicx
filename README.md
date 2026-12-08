@@ -28,11 +28,14 @@ The best fork of <a href="https://github.com/dayanch96/YTMusicUltimate">YTMusicU
 <p align="center">
    <a href="#so-what-is-maxmusic">More info about MaxMusic</a>
 
-## AI Playlist
+## Musicx AI
 
-Everything AI lives on one page, **AI Features**. Open it with the ✨ button in the top bar (next to cast and search), or from YTMusicUltimate settings → **AI Features**. There you can create a playlist, make a recent one again, choose the AI and add keys, see what's been learned from your listening, turn listening tracking off, hide the top-bar button, and clear what's been learned.
+Musicx is this fork's own set of features, kept apart from YTMusicUltimate: it has its own settings and isn't affected by YTMusicUltimate's on/off switch.
 
-Tap **Create an AI playlist** and describe a vibe, like "chill indie for studying, female vocals, nothing too sad", and you get a playlist built from your own Liked Songs and history, plus a few new finds that match.
+- **Musicx AI** is where you make playlists. Open it with the ✨ button in the top bar (next to cast and search). It's a night-sky screen with drifting glows: type a vibe, or tap **Surprise me**, one of the vibe chips ("Late night drive", "Gym energy", "Songs like…") or a recent request. Choose whether to use your Liked songs, your History or both, then tap **Create my playlist**.
+- While it works, a glowing orb shows each step. The result has a cover, a name (tap to rename), how your request was understood, and the songs with their artwork, BPM and year. Songs from outside your library are marked **✦ NEW**.
+- To refine it, tap a chip (More upbeat, Calmer, Happier, Moodier, New finds, Longer, Shorter) or type a change. Swipe a song left to swap or remove it, or right for more like it. Then **Save to Library** and say how it felt.
+- **Musicx Settings** is in the account menu (tap your profile picture), next to YTMusicUltimate, and also behind the gear in Musicx AI. There you choose the AI and add keys, see and switch off what's learned from your listening, analyze your whole library, show or hide the ✨ button, and clear what's been learned.
 
 How it works:
 
@@ -40,11 +43,11 @@ How it works:
 2. **Two searches at once.** Filters on song details (genre, BPM, explicit flag, release year, language, instrumental or vocalist) and a similarity search that compares your request with each song using Apple's on-device language model. The similarity search catches vibes that filters miss, like "rainy Sunday morning".
 3. **Personal ranking.** Liked songs and songs you really listen to rank higher (see below for how skips and sleep are handled), and so do artists and genres you kept before. Songs you removed rank lower, so two people typing the same thing get different playlists. A share of new finds (about 15% by default) comes from YouTube Music's radio for your best matches.
 4. **Ordered for flow.** Energy and tempo change gradually, the same artist never plays twice in a row, and it follows the shape you asked for.
-5. **Named, with a cover.** You get a title, a description and a generated cover (tap the cover to save it).
+5. **Named, with a cover.** You get a title, a description and a generated cover in the Musicx look (tap the cover to save or share it).
 6. **Refine without starting over.** Type "more upbeat", "less rap", "swap the 3rd song", "remove 2 and 5", "more like the 1st song" or "no Drake", or swipe a song to swap or remove it. Only the songs that no longer fit are changed.
 7. **It learns.** After saving, rate the playlist and optionally add a note. Kept and removed songs adjust what it favours, and notes like "no Hindi songs" become rules for every later playlist.
 
-Song details come from free public services: Deezer (BPM, loudness, year, genre, explicit flag), LRCLIB (lyrics, used on the device for mood and language) and MusicBrainz (whether the artist is a woman, a man or a group). Results are cached on the device. The first playlists take a minute while it looks up the likeliest songs, and the rest of your library is analyzed in the background while the screen is open.
+Song details come from free public services: Deezer (BPM, loudness, year, genre, explicit flag), LRCLIB (lyrics, used on the device for mood and language) and MusicBrainz (whether the artist is a woman, a man or a group). Results are cached on the device. The first playlists take a minute while it looks up the likeliest songs. After that the rest of your library is analyzed in the background while the app is open, or all at once from Musicx Settings → **Analyze my whole library now**.
 
 **Songs like X.** Ask for "songs like Blinding Lights", "more like Daft Punk" or, while refining, "more like the 3rd song". The song is found in your library or on YouTube Music, and the playlist is built around how it sounds and what YouTube Music plays after it. The song itself is left out.
 
@@ -55,9 +58,9 @@ Song details come from free public services: Deezer (BPM, loudness, year, genre,
 - **Previewed**: you jumped around inside the song to check it. Counts for nothing.
 - **Played while you were away**: autoplay ran on with no taps, seeks or pauses for 30 minutes and at least three songs, or the phone was locked at night (11 pm to 7 am) for 20 minutes. Songs before that point that played after your last touch are re-marked too, so falling asleep to music doesn't teach it anything.
 
-History songs it has seen you only skip or sleep through aren't used. Songs from before the tweak was installed are used with a weaker weight, since there's nothing to judge them by. AI Features shows the counts, can turn tracking off and can clear the log.
+History songs it has seen you only skip or sleep through aren't used. Songs from before the tweak was installed are used with a weaker weight, since there's nothing to judge them by. Musicx Settings shows the counts, can turn tracking off and can clear the log.
 
-**Optional AI.** Everything above works on your phone with no account. For better understanding of loose requests and better knowledge of songs, add an AI key in AI Features:
+**Optional AI.** Everything above works on your phone with no account. For better understanding of loose requests and better knowledge of songs, add an AI key in Musicx Settings:
 
 - **Gemini (free):** get a key at [aistudio.google.com](https://aistudio.google.com) with a Google account, no card. The app picks Google's current best free Flash model automatically. On the free tier Google may use what you send (your requests and song titles) to improve its products.
 - **Claude (paid):** an API key from console.anthropic.com. API use is billed separately from Claude Pro and Max subscriptions, which can't be used here.

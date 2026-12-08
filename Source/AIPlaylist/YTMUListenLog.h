@@ -22,7 +22,7 @@
 @interface YTMUListenLog : NSObject
 + (instancetype)shared;
 
-// The user can turn listening tracking off in AI Features. Off: nothing is
+// The user can turn listening tracking off in Musicx Settings. Off: nothing is
 // recorded, and what was recorded is still used until cleared.
 + (BOOL)isEnabled;
 + (void)setEnabled:(BOOL)enabled;

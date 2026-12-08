@@ -3,7 +3,7 @@
 #import "AIPlaylist/YTMUListenLog.h"
 
 // Feeds YTMUListenLog: playback position of the current song, and signs that
-// a person is using the phone. Used by AI Playlist to tell real listens from
+// a person is using the phone. Used by Musicx AI to tell real listens from
 // skips, quick previews and music left playing while asleep.
 
 static void YTMUNoteTime(YTPlayerViewController *player) {
@@ -38,8 +38,8 @@ static void YTMUNoteTime(YTPlayerViewController *player) {
 }
 %end
 
+// Part of Musicx, so it doesn't follow YTMusicUltimate's master switch.
+// Turned off in Musicx Settings (YTMUListenLog then records nothing).
 %ctor {
-    NSDictionary *prefs = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"YTMUltimate"];
-    if (prefs[@"YTMUltimateIsEnabled"] && ![prefs[@"YTMUltimateIsEnabled"] boolValue]) return;
     %init;
 }
