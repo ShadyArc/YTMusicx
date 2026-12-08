@@ -7,12 +7,13 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
 @implementation YTMUTrack
 - (NSDictionary *)dictionaryValue {
     return @{@"videoId": self.videoId ?: @"", @"title": self.title ?: @"",
-             @"artist": self.artist ?: @"", @"source": self.source ?: @""};
+             @"artist": self.artist ?: @"", @"source": self.source ?: @"", @"plays": @(self.playCount)};
 }
 + (instancetype)trackWithDictionary:(NSDictionary *)dict {
     YTMUTrack *t = [YTMUTrack new];
     t.videoId = dict[@"videoId"]; t.title = dict[@"title"];
     t.artist = dict[@"artist"]; t.source = dict[@"source"];
+    t.playCount = [dict[@"plays"] unsignedIntegerValue];
     return t;
 }
 @end
@@ -188,7 +189,7 @@ static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source
 
     NSMutableArray<NSString *> *texts = [NSMutableArray array];
     // Prefer the ordered parts when present (web: flexColumns; iOS: title/subtitle).
-    NSArray *ordered = @[@"flexColumns", @"title", @"subtitle", @"byline", @"secondaryText"];
+    NSArray *ordered = @[@"flexColumns", @"title", @"subtitle", @"byline", @"secondaryText", @"longBylineText"];
     BOOL usedOrdered = NO;
     for (NSString *key in ordered) {
         if (renderer[key]) { YTMUCollectTexts(renderer[key], texts, 0); usedOrdered = YES; }
@@ -200,6 +201,8 @@ static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source
     for (NSString *raw in texts) {
         NSString *t = [raw stringByTrimmingCharactersInSet:ws];
         if (!t.length || [t isEqualToString:@"•"] || [t isEqualToString:@"&"] || [t isEqualToString:@","]) continue;
+        if ([@[@"Song", @"Video", @"Single", @"EP", @"Album", @"Episode"] containsObject:t]) continue;
+        if ([t rangeOfString:@"^[\\d.,]+[KMB]? (plays|views)$" options:NSRegularExpressionSearch].location != NSNotFound) continue;
         // Durations like 3:45 and view counts add nothing for mood matching.
         if ([t rangeOfString:@"^\\d{1,2}:\\d{2}(:\\d{2})?$" options:NSRegularExpressionSearch].location != NSNotFound) continue;
         if (![clean containsObject:t]) [clean addObject:t];
@@ -215,7 +218,7 @@ static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source
 }
 
 static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tracks,
-                     NSMutableSet<NSString *> *seen, NSMutableArray<NSString *> *continuations, int depth) {
+                     NSMutableDictionary<NSString *, YTMUTrack *> *seen, NSMutableArray<NSString *> *continuations, int depth) {
     if (depth > 40) return;
     if ([node isKindOfClass:[NSDictionary class]]) {
         NSDictionary *d = node;
@@ -224,10 +227,18 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
 
         for (NSString *key in d) {
             id v = d[key];
-            if ([key hasSuffix:@"ItemRenderer"] && ![key hasPrefix:@"continuation"] && [v isKindOfClass:[NSDictionary class]]) {
+            BOOL isItem = ([key hasSuffix:@"ItemRenderer"] && ![key hasPrefix:@"continuation"]) ||
+                          [key isEqualToString:@"playlistPanelVideoRenderer"];
+            if (isItem && [v isKindOfClass:[NSDictionary class]]) {
                 YTMUTrack *t = YTMUTrackFromRenderer(v, source);
-                if (t && ![seen containsObject:t.videoId]) {
-                    [seen addObject:t.videoId];
+                if (!t) continue;
+                YTMUTrack *existing = seen[t.videoId];
+                if (existing) {
+                    // Seen again in history: another listen.
+                    if ([source isEqualToString:@"history"]) existing.playCount++;
+                } else {
+                    if ([source isEqualToString:@"history"]) t.playCount = 1;
+                    seen[t.videoId] = t;
                     [tracks addObject:t];
                 }
                 continue;
@@ -240,7 +251,7 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
 }
 
 + (NSArray<YTMUTrack *> *)browse:(NSString *)browseId source:(NSString *)source
-                        maxTracks:(NSUInteger)maxTracks seen:(NSMutableSet *)seen error:(NSError **)error {
+                        maxTracks:(NSUInteger)maxTracks seen:(NSMutableDictionary *)seen error:(NSError **)error {
     NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
     NSString *continuation = nil;
     NSMutableSet *usedTokens = [NSMutableSet set];
@@ -268,7 +279,7 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
 
 + (NSArray<YTMUTrack *> *)fetchLibrary:(YTMULibrarySource)sources maxTracks:(NSUInteger)maxTracks error:(NSError **)error {
     NSMutableArray<YTMUTrack *> *all = [NSMutableArray array];
-    NSMutableSet *seen = [NSMutableSet set];
+    NSMutableDictionary *seen = [NSMutableDictionary dictionary];
     NSError *lastError = nil;
 
     if (sources & YTMULibrarySourceLiked) {
@@ -286,6 +297,19 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
         return nil;
     }
     return all;
+}
+
++ (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error {
+    if (videoId.length != 11) return @[];
+    NSDictionary *json = [self post:@"next" body:@{@"videoId": videoId,
+                                                   @"playlistId": [@"RDAMVM" stringByAppendingString:videoId],
+                                                   @"isAudioOnly": @YES} error:error];
+    if (!json) return nil;
+    NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
+    YTMUWalk(json, @"discovery", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
+    [tracks filterUsingPredicate:[NSPredicate predicateWithFormat:@"videoId != %@", videoId]];
+    if (tracks.count > limit) [tracks removeObjectsInRange:NSMakeRange(limit, tracks.count - limit)];
+    return tracks;
 }
 
 + (NSString *)createPlaylistWithTitle:(NSString *)title description:(NSString *)description

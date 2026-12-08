@@ -1,14 +1,10 @@
 #import <Foundation/Foundation.h>
 #import "YTMUInnerTube.h"
 
-@interface YTMUAIPlaylistResult : NSObject
-@property (nonatomic, copy) NSString *name;
-@property (nonatomic, copy) NSString *playlistDescription;
-@property (nonatomic, copy) NSArray<YTMUTrack *> *tracks;
-@end
-
-// Calls the Claude API (Messages endpoint) over plain HTTPS.
-// The user's API key is kept in the Keychain.
+// Optional: calls the Claude API (Messages endpoint) over plain HTTPS when the
+// user has added an API key. Everything works without it. Claude only reads
+// requests and names playlists; it never chooses songs.
+// The key is kept in the Keychain.
 @interface YTMUAIClient : NSObject
 
 + (NSString *)apiKey;
@@ -19,11 +15,19 @@
 + (void)setModel:(NSString *)model;
 + (NSArray<NSDictionary *> *)availableModels; // @{@"id", @"title"}
 
-// Blocking: run off the main thread.
-+ (YTMUAIPlaylistResult *)generatePlaylistForRequest:(NSString *)request
-                                             library:(NSArray<YTMUTrack *> *)library
-                                        tasteContext:(NSString *)tasteContext
-                                               error:(NSError **)error;
+// Blocking: run off the main thread. Asks for JSON matching schema and
+// returns the parsed object.
++ (NSDictionary *)jsonWithSystem:(NSString *)system
+                            user:(NSString *)user
+                          schema:(NSDictionary *)schema
+                          effort:(NSString *)effort
+                           error:(NSError **)error;
+
+// Title and one-sentence description for a finished playlist.
++ (NSDictionary *)nameForRequest:(NSString *)prompt
+                         summary:(NSString *)summary
+                          tracks:(NSArray<NSString *> *)tracks
+                           error:(NSError **)error;
 
 // Rewrites the taste profile after new feedback. Returns the new profile text.
 + (NSString *)updatedProfileFrom:(NSString *)oldProfile

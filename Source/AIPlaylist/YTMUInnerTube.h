@@ -5,7 +5,8 @@
 @property (nonatomic, copy) NSString *videoId;
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *artist;   // artist / album / extra info, joined
-@property (nonatomic, copy) NSString *source;   // "liked" or "history"
+@property (nonatomic, copy) NSString *source;   // "liked", "history" or "discovery"
+@property (nonatomic) NSUInteger playCount;      // times seen in history
 - (NSDictionary *)dictionaryValue;
 + (instancetype)trackWithDictionary:(NSDictionary *)dict;
 @end
@@ -28,6 +29,10 @@ typedef NS_OPTIONS(NSUInteger, YTMULibrarySource) {
 + (NSArray<YTMUTrack *> *)fetchLibrary:(YTMULibrarySource)sources
                              maxTracks:(NSUInteger)maxTracks
                                  error:(NSError **)error;
+
+// Songs YouTube Music would play after this one (its "radio"). Used for
+// discovery picks outside the user's library.
++ (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error;
 
 // Returns the new playlist's ID.
 + (NSString *)createPlaylistWithTitle:(NSString *)title

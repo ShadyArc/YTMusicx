@@ -5,14 +5,10 @@ static NSString *const kKeychainService = @"com.ytmusicultimate.aiplaylist";
 static NSString *const kKeychainAccount = @"anthropic-api-key";
 static NSString *const kModelDefaultsKey = @"YTMUAIPlaylistModel";
 static NSString *const kDefaultModel = @"claude-opus-5-5";
-static const NSUInteger kMaxPlaylistTracks = 100;
 
 static NSError *AIError(NSString *message) {
     return [NSError errorWithDomain:@"YTMUAIClient" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
 }
-
-@implementation YTMUAIPlaylistResult
-@end
 
 @implementation YTMUAIClient
 
@@ -67,7 +63,7 @@ static NSError *AIError(NSString *message) {
                           effort:(NSString *)effort error:(NSError **)error {
     NSString *key = [self apiKey];
     if (!key.length) {
-        if (error) *error = AIError(@"Add your Claude API key first (gear button, top right).");
+        if (error) *error = AIError(@"No Claude API key set.");
         return nil;
     }
     NSString *model = [self model];
@@ -149,72 +145,22 @@ static NSError *AIError(NSString *message) {
     return result;
 }
 
-#pragma mark - Playlist generation
+#pragma mark - Public helpers
 
-static NSString *const kSystemPrompt =
-    @"You build playlists inside a YouTube Music app. The user describes what they want "
-    @"(a mood, an activity, a genre, a language, an era) and you choose songs from their own "
-    @"library, listed in <library>. Each line is: index | title | artist and album info | source, "
-    @"where source is \"liked\" (their Liked Songs) or \"history\" (recently played).\n\n"
-    @"How to choose:\n"
-    @"- Use only songs from the library, referenced by index. Never invent songs.\n"
-    @"- If the request names a source (\"from my liked songs\", \"from my history\"), use only that source.\n"
-    @"- Judge mood, energy, genre and language from what you know about each song and artist. "
-    @"Leave out songs you are unsure fit; a shorter playlist that fits beats a longer one that does not.\n"
-    @"- Aim for about 25 songs unless the request asks for a number (at most 100).\n"
-    @"- Order the songs so the playlist flows (energy and key changes that make sense together).\n"
-    @"- Use <taste_profile> and <recent_requests> to personalize: favour what the user liked, "
-    @"and avoid songs and styles they removed or disliked for similar requests.\n"
-    @"- Name the playlist in 2 to 5 words, and write a one-sentence description.\n"
-    @"If nothing in the library fits, return an empty list and say why in the description.";
++ (NSDictionary *)jsonWithSystem:(NSString *)system user:(NSString *)user schema:(NSDictionary *)schema
+                          effort:(NSString *)effort error:(NSError **)error {
+    return [self sendWithSystem:@[@{@"type": @"text", @"text": system}] user:user schema:schema effort:effort error:error];
+}
 
-+ (YTMUAIPlaylistResult *)generatePlaylistForRequest:(NSString *)request library:(NSArray<YTMUTrack *> *)library
-                                        tasteContext:(NSString *)tasteContext error:(NSError **)error {
-    NSMutableString *lib = [NSMutableString stringWithString:@"<library>\n"];
-    [library enumerateObjectsUsingBlock:^(YTMUTrack *t, NSUInteger i, BOOL *stop) {
-        [lib appendFormat:@"%lu | %@ | %@ | %@\n", (unsigned long)i, t.title ?: @"", t.artist ?: @"", t.source ?: @""];
-    }];
-    [lib appendString:@"</library>"];
-
-    // The library is the large, stable part: cache it so follow-up requests
-    // in the same session are cheaper and faster.
-    NSArray *system = @[@{@"type": @"text", @"text": kSystemPrompt},
-                        @{@"type": @"text", @"text": lib, @"cache_control": @{@"type": @"ephemeral"}}];
-
-    NSString *user = [NSString stringWithFormat:@"%@\n<request>\n%@\n</request>", tasteContext ?: @"", request];
-
-    NSDictionary *schema = @{
-        @"type": @"object",
-        @"properties": @{
-            @"name": @{@"type": @"string"},
-            @"description": @{@"type": @"string"},
-            @"track_indices": @{@"type": @"array", @"items": @{@"type": @"integer"}}
-        },
-        @"required": @[@"name", @"description", @"track_indices"],
-        @"additionalProperties": @NO
-    };
-
-    NSDictionary *out = [self sendWithSystem:system user:user schema:schema effort:@"medium" error:error];
-    if (!out) return nil;
-
-    NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
-    NSMutableSet *seen = [NSMutableSet set];
-    for (id idx in out[@"track_indices"]) {
-        if (![idx isKindOfClass:[NSNumber class]]) continue;
-        NSInteger i = [idx integerValue];
-        if (i < 0 || i >= (NSInteger)library.count) continue;
-        YTMUTrack *t = library[i];
-        if ([seen containsObject:t.videoId]) continue;
-        [seen addObject:t.videoId];
-        [tracks addObject:t];
-        if (tracks.count >= kMaxPlaylistTracks) break;
-    }
-
-    YTMUAIPlaylistResult *result = [YTMUAIPlaylistResult new];
-    result.name = [out[@"name"] isKindOfClass:[NSString class]] && [out[@"name"] length] ? out[@"name"] : @"AI Playlist";
-    result.playlistDescription = [out[@"description"] isKindOfClass:[NSString class]] ? out[@"description"] : @"";
-    result.tracks = tracks;
-    return result;
++ (NSDictionary *)nameForRequest:(NSString *)prompt summary:(NSString *)summary tracks:(NSArray<NSString *> *)tracks error:(NSError **)error {
+    NSString *system = @"You name playlists. Given the request and some of the songs that were chosen, write a title of 2 to 5 words "
+                       @"that captures the mood (evocative, not generic; no emoji, no quotes) and a description of one short sentence.";
+    NSString *user = [NSString stringWithFormat:@"<request>%@</request>\n<parameters>%@</parameters>\n<songs>\n%@\n</songs>",
+                      prompt, summary, [tracks componentsJoinedByString:@"\n"]];
+    NSDictionary *schema = @{@"type": @"object",
+                             @"properties": @{@"title": @{@"type": @"string"}, @"description": @{@"type": @"string"}},
+                             @"required": @[@"title", @"description"], @"additionalProperties": @NO};
+    return [self jsonWithSystem:system user:user schema:schema effort:@"low" error:error];
 }
 
 #pragma mark - Learning

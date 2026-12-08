@@ -30,11 +30,21 @@ The best fork of <a href="https://github.com/dayanch96/YTMusicUltimate">YTMusicU
 
 ## AI Playlist
 
-Open your account menu (tap your profile picture) and choose **AI Playlist**. Describe what you want, for example "chill English songs from my liked songs" or "EDM from my history for the gym", and the AI picks songs from your Liked Songs and listening history. Untick anything that doesn't fit, then save it to your YouTube Music library as a private playlist.
+Open your account menu (tap your profile picture) and choose **AI Playlist**. Describe a vibe, like "chill indie for studying, female vocals, nothing too sad", and you get a playlist built from your own Liked Songs and history, plus a few new finds that match.
 
-After you save, rate the playlist and add a note if you like ("too slow", "no Hindi songs"). The AI keeps a short summary of your taste on your device and uses it for every later playlist, so the picks get better over time. Tap the gear to see what it has learned or to reset it.
+How it works:
 
-It uses Claude, so you need your own Claude API key from [console.anthropic.com](https://console.anthropic.com). The key is stored in the device Keychain and is only sent to Anthropic. Requests are billed to your Anthropic account; you can switch to a cheaper model (Sonnet or Haiku) in the gear menu.
+1. **Your words become a search.** The request is turned into structure: moods, energy, tempo range, genres, vocals, era, language, things to avoid, length, and the shape of the playlist (steady, build up, slow start and peak, wind down). This runs on your phone. It never picks songs itself, so it can't invent songs that don't exist.
+2. **Two searches at once.** Filters on song details (genre, BPM, explicit flag, release year, language, instrumental or vocalist) and a similarity search that compares your request with each song using Apple's on-device language model. The similarity search catches vibes that filters miss, like "rainy Sunday morning".
+3. **Personal ranking.** Liked and often-played songs rank higher, and so do artists and genres you kept before. Songs you removed rank lower, so two people typing the same thing get different playlists. A share of new finds (about 15% by default) comes from YouTube Music's radio for your best matches.
+4. **Ordered for flow.** Energy and tempo change gradually, the same artist never plays twice in a row, and it follows the shape you asked for.
+5. **Named, with a cover.** You get a title, a description and a generated cover (tap the cover to save it).
+6. **Refine without starting over.** Type "more upbeat", "less rap", "swap the 3rd song" or "no Drake", or swipe a song to swap or remove it. Only the songs that no longer fit are changed.
+7. **It learns.** After saving, rate the playlist and optionally add a note. Kept and removed songs adjust what it favours, and notes like "no Hindi songs" become rules for every later playlist.
+
+Song details come from free public services: Deezer (BPM, loudness, year, genre, explicit flag), LRCLIB (lyrics, used on the device for mood and language) and MusicBrainz (whether the artist is a woman, a man or a group). Results are cached on the device. The first playlists take a minute while it looks up the likeliest songs, and the rest of your library is analyzed in the background while the screen is open.
+
+No account or subscription is needed. A Claude API key is optional (gear menu). With one, Claude interprets looser requests and names playlists, but it still never picks songs. API use is billed separately from Claude Pro and Max subscriptions.
 
 ## Bug reporting
 **In the repo may be some issues, so please report any issue in the [Issues](https://github.com/Mark02-2012/MaxMusic/issues) section.**

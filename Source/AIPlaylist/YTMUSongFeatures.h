@@ -1,0 +1,53 @@
+#import <Foundation/Foundation.h>
+#import "YTMUInnerTube.h"
+
+// Everything the playlist engine knows about one song. Metadata comes from
+// free public services (Deezer for BPM/loudness/year/genre/explicit, LRCLIB
+// for lyrics, MusicBrainz for vocalist gender); the vibe numbers and the
+// embedding are computed on the device with Apple's NaturalLanguage framework.
+// Unknown numbers are -1 (or 0 for bpm/year).
+@interface YTMUSongFeatures : NSObject
+@property (nonatomic, copy) NSString *videoId;
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *artist;        // primary artist
+@property (nonatomic) double bpm;                    // 0 = unknown
+@property (nonatomic) double gain;                   // loudness in dB, 0 = unknown
+@property (nonatomic) NSInteger explicitFlag;        // -1 unknown, 0 clean, 1 explicit
+@property (nonatomic) NSInteger year;                // 0 = unknown
+@property (nonatomic, copy) NSArray<NSString *> *genres; // lowercased
+@property (nonatomic, copy) NSString *lyrics;        // short excerpt, may be nil
+@property (nonatomic) NSInteger instrumental;        // -1 unknown, 0 no, 1 yes
+@property (nonatomic, copy) NSString *vocalGender;   // nil, "female", "male", "group"
+@property (nonatomic, copy) NSString *language;      // ISO code or nil
+@property (nonatomic) double energy;                 // 0...1 estimate
+@property (nonatomic) double valence;                // 0...1 estimate (happiness)
+@property (nonatomic, strong) NSData *embedding;     // normalized float vector
+@property (nonatomic) BOOL metadataDone, lyricsDone, genderDone;
+
+- (NSString *)searchableText; // lowercased title, artist, genres
+@end
+
+@interface YTMUFeatureStore : NSObject
++ (instancetype)shared;
+
+- (YTMUSongFeatures *)featuresFor:(NSString *)videoId;
+
+// Makes sure every track has at least an on-device embedding and estimates.
+// Fast (no network). Returns features in the same order as tracks.
+- (NSArray<YTMUSongFeatures *> *)baseFeaturesFor:(NSArray<YTMUTrack *> *)tracks;
+
+// Looks up metadata and lyrics online for tracks that don't have them yet,
+// then recomputes their estimates. Blocking; stops early when shouldStop
+// returns YES. progress(done, total) is called on a background thread.
+- (void)enrich:(NSArray<YTMUTrack *> *)tracks
+        gender:(BOOL)includeGender
+      progress:(void (^)(NSUInteger done, NSUInteger total))progress
+    shouldStop:(BOOL (^)(void))shouldStop;
+
+- (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks;
+- (void)save;
+
+// Text embedding helpers (on-device sentence embedding, English model).
++ (NSData *)embed:(NSString *)text;
++ (double)cosine:(NSData *)a with:(NSData *)b;
+@end
