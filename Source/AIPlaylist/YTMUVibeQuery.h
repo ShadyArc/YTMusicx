@@ -26,6 +26,11 @@
 @property (nonatomic) NSInteger yearFrom, yearTo;    // 0 = any
 @property (nonatomic) BOOL allowExplicit;
 
+// "songs like X": the songs or artists the user named as references, and
+// (when an AI is set up) artists that sound similar to them.
+@property (nonatomic, copy) NSArray<NSString *> *seeds;
+@property (nonatomic, copy) NSArray<NSString *> *similarArtists;
+
 @property (nonatomic) NSUInteger count;              // songs wanted
 @property (nonatomic, copy) NSString *arc;           // "steady", "build", "peak", "winddown"
 @property (nonatomic) double discovery;              // share of songs from outside the library, 0...0.5

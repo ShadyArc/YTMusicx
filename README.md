@@ -36,15 +36,31 @@ How it works:
 
 1. **Your words become a search.** The request is turned into structure: moods, energy, tempo range, genres, vocals, era, language, things to avoid, length, and the shape of the playlist (steady, build up, slow start and peak, wind down). This runs on your phone. It never picks songs itself, so it can't invent songs that don't exist.
 2. **Two searches at once.** Filters on song details (genre, BPM, explicit flag, release year, language, instrumental or vocalist) and a similarity search that compares your request with each song using Apple's on-device language model. The similarity search catches vibes that filters miss, like "rainy Sunday morning".
-3. **Personal ranking.** Liked and often-played songs rank higher, and so do artists and genres you kept before. Songs you removed rank lower, so two people typing the same thing get different playlists. A share of new finds (about 15% by default) comes from YouTube Music's radio for your best matches.
+3. **Personal ranking.** Liked songs and songs you really listen to rank higher (see below for how skips and sleep are handled), and so do artists and genres you kept before. Songs you removed rank lower, so two people typing the same thing get different playlists. A share of new finds (about 15% by default) comes from YouTube Music's radio for your best matches.
 4. **Ordered for flow.** Energy and tempo change gradually, the same artist never plays twice in a row, and it follows the shape you asked for.
 5. **Named, with a cover.** You get a title, a description and a generated cover (tap the cover to save it).
-6. **Refine without starting over.** Type "more upbeat", "less rap", "swap the 3rd song" or "no Drake", or swipe a song to swap or remove it. Only the songs that no longer fit are changed.
+6. **Refine without starting over.** Type "more upbeat", "less rap", "swap the 3rd song", "remove 2 and 5", "more like the 1st song" or "no Drake", or swipe a song to swap or remove it. Only the songs that no longer fit are changed.
 7. **It learns.** After saving, rate the playlist and optionally add a note. Kept and removed songs adjust what it favours, and notes like "no Hindi songs" become rules for every later playlist.
 
 Song details come from free public services: Deezer (BPM, loudness, year, genre, explicit flag), LRCLIB (lyrics, used on the device for mood and language) and MusicBrainz (whether the artist is a woman, a man or a group). Results are cached on the device. The first playlists take a minute while it looks up the likeliest songs, and the rest of your library is analyzed in the background while the screen is open.
 
-No account or subscription is needed. A Claude API key is optional (gear menu). With one, Claude interprets looser requests and names playlists, but it still never picks songs. API use is billed separately from Claude Pro and Max subscriptions.
+**Songs like X.** Ask for "songs like Blinding Lights", "more like Daft Punk" or, while refining, "more like the 3rd song". The song is found in your library or on YouTube Music, and the playlist is built around how it sounds and what YouTube Music plays after it. The song itself is left out.
+
+**Only real listens count.** YouTube Music's history lists every song that started, so the tweak keeps its own listening log on the device and sorts each play:
+
+- **Listened**: you heard most of it (70% or more) or it played to the end while you were around. Only these, and shorter real listens, count as liking a song.
+- **Skipped**: under 30 seconds. A song you skip three or more times and never finish is left out (unless you liked it), and repeated skips rank it lower.
+- **Previewed**: you jumped around inside the song to check it. Counts for nothing.
+- **Played while you were away**: autoplay ran on with no taps, seeks or pauses for 30 minutes and at least three songs, or the phone was locked at night (11 pm to 7 am) for 20 minutes. Songs before that point that played after your last touch are re-marked too, so falling asleep to music doesn't teach it anything.
+
+History songs it has seen you only skip or sleep through aren't used. Songs from before the tweak was installed are used with a weaker weight, since there's nothing to judge them by. The gear menu shows the counts and can clear the log.
+
+**Optional AI.** Everything above works on your phone with no account. For better understanding of loose requests and better knowledge of songs, add an AI key in the gear menu:
+
+- **Gemini (free):** get a key at [aistudio.google.com](https://aistudio.google.com) with a Google account, no card. The app picks Google's current best free Flash model automatically. On the free tier Google may use what you send (your requests and song titles) to improve its products.
+- **Claude (paid):** an API key from console.anthropic.com. API use is billed separately from Claude Pro and Max subscriptions, which can't be used here.
+
+With a key, the AI turns your request into the search, labels songs it knows (energy, mood, genre) where the free services have gaps, names playlists and keeps a written summary of your taste. It never picks songs: every song comes from your library or YouTube Music, so nothing can be made up.
 
 ## Bug reporting
 **In the repo may be some issues, so please report any issue in the [Issues](https://github.com/Mark02-2012/MaxMusic/issues) section.**

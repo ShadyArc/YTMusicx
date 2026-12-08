@@ -36,7 +36,7 @@
 
 - (NSArray<YTMUPlaylistItem *> *)swapItemAt:(NSUInteger)index in:(NSArray<YTMUPlaylistItem *> *)items;
 
-// Title and description (Claude if a key is set, otherwise on the device).
+// Title and description (the AI if a key is set, otherwise on the device).
 - (NSDictionary *)nameFor:(NSArray<YTMUPlaylistItem *> *)items;
 
 + (UIImage *)coverWithTitle:(NSString *)title query:(YTMUVibeQuery *)query;

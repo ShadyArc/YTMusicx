@@ -1,5 +1,6 @@
 #import "YTMUSongFeatures.h"
 #import <NaturalLanguage/NaturalLanguage.h>
+#import "YTMUAIClient.h"
 
 static NSString *const kUserAgent = @"MaxMusic-AIPlaylist/1.0 (https://github.com/Mark02-2012/MaxMusic)";
 static const NSInteger kFeatureVersion = 1;
@@ -106,6 +107,9 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     if (self.vocalGender) d[@"gender"] = self.vocalGender;
     if (self.language) d[@"lang"] = self.language;
     if (self.embedding) d[@"emb"] = self.embedding;
+    if (self.aiDone) {
+        d[@"ai"] = @{@"known": @(self.aiKnown), @"e": @(self.aiEnergy), @"va": @(self.aiValence), @"g": self.aiGenres ?: @[]};
+    }
     return d;
 }
 
@@ -119,6 +123,11 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     f.energy = [d[@"energy"] doubleValue]; f.valence = [d[@"valence"] doubleValue];
     f.metadataDone = [d[@"md"] boolValue]; f.lyricsDone = [d[@"ly"] boolValue]; f.genderDone = [d[@"gd"] boolValue];
     f.lyrics = d[@"lyrics"]; f.vocalGender = d[@"gender"]; f.language = d[@"lang"]; f.embedding = d[@"emb"];
+    NSDictionary *ai = d[@"ai"];
+    if ([ai isKindOfClass:[NSDictionary class]]) {
+        f.aiDone = YES; f.aiKnown = [ai[@"known"] boolValue];
+        f.aiEnergy = [ai[@"e"] doubleValue]; f.aiValence = [ai[@"va"] doubleValue]; f.aiGenres = ai[@"g"];
+    }
     return f;
 }
 
@@ -283,6 +292,12 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
         if (tag) { vsum += 0.5 * Clamp01((tag.doubleValue + 1) / 2.0); vw += 0.5; }
     }
     f.valence = Clamp01(vsum / vw);
+
+    // The AI's knowledge of the actual song beats estimates from text.
+    if (f.aiKnown) {
+        f.energy = Clamp01(0.7 * f.aiEnergy + 0.3 * f.energy);
+        f.valence = Clamp01(0.7 * f.aiValence + 0.3 * f.valence);
+    }
 }
 
 - (NSArray<YTMUSongFeatures *> *)baseFeaturesFor:(NSArray<YTMUTrack *> *)tracks {
@@ -301,6 +316,68 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
         [out addObject:f];
     }
     return out;
+}
+
+#pragma mark AI labels
+
+- (void)labelWithAI:(NSArray<YTMUTrack *> *)tracks shouldStop:(BOOL (^)(void))shouldStop {
+    if (![YTMUAIClient isConfigured]) return;
+    NSMutableArray<YTMUSongFeatures *> *todo = [NSMutableArray array];
+    for (YTMUSongFeatures *f in [self baseFeaturesFor:tracks]) if (!f.aiDone) [todo addObject:f];
+
+    NSDictionary *item = @{@"type": @"object",
+        @"properties": @{@"i": @{@"type": @"integer"}, @"known": @{@"type": @"boolean"},
+                         @"energy": @{@"type": @"number"}, @"valence": @{@"type": @"number"},
+                         @"genres": @{@"type": @"array", @"items": @{@"type": @"string"}},
+                         @"vocals": @{@"type": @"string", @"enum": @[@"female", @"male", @"group", @"instrumental", @"unknown"]},
+                         @"language": @{@"type": @"string"}},
+        @"required": @[@"i", @"known", @"energy", @"valence", @"genres", @"vocals", @"language"], @"additionalProperties": @NO};
+    NSDictionary *schema = @{@"type": @"object", @"properties": @{@"songs": @{@"type": @"array", @"items": item}},
+                             @"required": @[@"songs"], @"additionalProperties": @NO};
+    NSString *system = @"You label songs for a playlist engine, using what you know about each recording. For each numbered song: "
+        @"known = true only if you actually know this specific song (otherwise false, and give neutral values). "
+        @"energy 0-1 (0 = sleepy/ambient, 1 = intense/club), valence 0-1 (0 = sad/dark, 1 = happy/euphoric), "
+        @"genres = 1-3 lowercase common genre names (e.g. indie, pop, rap, rock, edm, r&b, lofi, jazz, bollywood, k-pop), "
+        @"vocals = the lead voice (female, male, group for mixed bands/duets, instrumental, unknown), "
+        @"language = ISO 639-1 code of the lyrics (or \"\" if none or unsure). Return one entry per song, using its number as i.";
+
+    for (NSUInteger start = 0; start < todo.count; start += 50) {
+        if (shouldStop && shouldStop()) break;
+        NSArray *batch = [todo subarrayWithRange:NSMakeRange(start, MIN(50, todo.count - start))];
+        NSMutableString *list = [NSMutableString string];
+        [batch enumerateObjectsUsingBlock:^(YTMUSongFeatures *f, NSUInteger i, BOOL *stop) {
+            [list appendFormat:@"%lu. %@ — %@\n", (unsigned long)i, f.title ?: @"", f.artist ?: @""];
+        }];
+        NSDictionary *out = [YTMUAIClient jsonWithSystem:system user:list schema:schema effort:@"low" error:nil];
+        if (!out) break; // rate limit or offline: try again next time
+        for (NSDictionary *s in ([out[@"songs"] isKindOfClass:[NSArray class]] ? out[@"songs"] : @[])) {
+            if (![s isKindOfClass:[NSDictionary class]]) continue;
+            NSInteger i = [s[@"i"] integerValue];
+            if (i < 0 || i >= (NSInteger)batch.count) continue;
+            YTMUSongFeatures *f = batch[i];
+            f.aiDone = YES;
+            f.aiKnown = [s[@"known"] boolValue];
+            if (f.aiKnown) {
+                f.aiEnergy = Clamp01([s[@"energy"] doubleValue]);
+                f.aiValence = Clamp01([s[@"valence"] doubleValue]);
+                NSMutableArray *g = [NSMutableArray array];
+                for (id x in ([s[@"genres"] isKindOfClass:[NSArray class]] ? s[@"genres"] : @[])) if ([x isKindOfClass:[NSString class]]) [g addObject:[x lowercaseString]];
+                f.aiGenres = g;
+                // Fill gaps the free metadata services left.
+                NSMutableOrderedSet *all = [NSMutableOrderedSet orderedSetWithArray:f.genres ?: @[]];
+                [all addObjectsFromArray:g];
+                f.genres = all.array;
+                NSString *vocals = s[@"vocals"];
+                if (!f.vocalGender && ([vocals isEqualToString:@"female"] || [vocals isEqualToString:@"male"] || [vocals isEqualToString:@"group"])) f.vocalGender = vocals;
+                if ([vocals isEqualToString:@"instrumental"] && f.instrumental == -1) f.instrumental = 1;
+                NSString *lang = [s[@"language"] isKindOfClass:[NSString class]] ? [s[@"language"] lowercaseString] : @"";
+                if (!f.language && lang.length == 2) f.language = lang;
+            }
+            [self recompute:f];
+        }
+        @synchronized (self) { self.dirty = YES; }
+    }
+    [self save];
 }
 
 - (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks {

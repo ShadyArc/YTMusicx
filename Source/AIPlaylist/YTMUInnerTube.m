@@ -312,6 +312,16 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
     return tracks;
 }
 
++ (NSArray<YTMUTrack *> *)searchSongs:(NSString *)query limit:(NSUInteger)limit error:(NSError **)error {
+    if (!query.length) return @[];
+    NSDictionary *json = [self post:@"search" body:@{@"query": query} error:error];
+    if (!json) return nil;
+    NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
+    YTMUWalk(json, @"discovery", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
+    if (tracks.count > limit) [tracks removeObjectsInRange:NSMakeRange(limit, tracks.count - limit)];
+    return tracks;
+}
+
 + (NSString *)createPlaylistWithTitle:(NSString *)title description:(NSString *)description
                              videoIds:(NSArray<NSString *> *)videoIds error:(NSError **)error {
     NSDictionary *json = [self post:@"playlist/create" body:@{

@@ -194,6 +194,34 @@ static void ApplyCommonPhrases(YTMUVibeQuery *q, NSString *t) {
     if ([t rangeOfString:@"only (my|songs i know|from my)|nothing new|no new (songs|music)" options:NSRegularExpressionSearch].location != NSNotFound) q.discovery = 0;
 }
 
+// "songs like Coldplay", "similar to Blinding Lights by The Weeknd",
+// "in the style of Lana Del Rey and Mazzy Star". Returns the references
+// (original spelling) and the prompt with them taken out.
+static NSArray<NSString *> *ExtractSeeds(NSString *prompt, NSString **remaining) {
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:
+        @"(?:\\b(?:songs?|music|tracks?|stuff|something|anything|playlist|vibes?|artists?|bangers|hits)\\s+(?:that\\s+(?:sounds?|feels?)\\s+)?like|\\bsimilar\\s+to|\\bin\\s+the\\s+style\\s+of|\\bsounds?\\s+like|\\binspired\\s+by|\\bthe\\s+vibe\\s+of|\\bvibes?\\s+like|^\\s*like)\\s+(.+?)(?=,|;|\\.(?:\\s|$)|\\bbut\\b|\\bfor\\b|\\bwith(?:out)?\\b|\\bfrom\\s+(?:my|the)\\b|\\bnothing\\b|\\bno\\b|$)"
+        options:NSRegularExpressionCaseInsensitive error:nil];
+    NSMutableArray *seeds = [NSMutableArray array];
+    NSMutableString *rest = [prompt mutableCopy];
+    NSArray *matches = [re matchesInString:prompt options:0 range:NSMakeRange(0, prompt.length)];
+    for (NSTextCheckingResult *m in matches.reverseObjectEnumerator) {
+        NSString *ref = [prompt substringWithRange:[m rangeAtIndex:1]];
+        for (NSString *part in [ref componentsSeparatedByString:@","]) {
+            for (NSString *p in [part componentsSeparatedByString:@" and "]) {
+                for (NSString *q in [p componentsSeparatedByString:@" or "]) {
+                    NSString *s = [q stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                    s = [s stringByReplacingOccurrencesOfString:@"^(the song|the artist|songs by|music by)\\s+" withString:@""
+                                                        options:NSRegularExpressionSearch | NSCaseInsensitiveSearch range:NSMakeRange(0, s.length)];
+                    if (s.length >= 2 && s.length <= 80) [seeds insertObject:s atIndex:0];
+                }
+            }
+        }
+        [rest replaceCharactersInRange:m.range withString:@" "];
+    }
+    if (remaining) *remaining = rest;
+    return seeds.count > 3 ? [seeds subarrayWithRange:NSMakeRange(0, 3)] : seeds;
+}
+
 @implementation YTMUVibeInterpreter
 
 + (NSArray<NSString *> *)genreSynonyms:(NSString *)genre {
@@ -206,7 +234,10 @@ static void ApplyCommonPhrases(YTMUVibeQuery *q, NSString *t) {
     YTMUVibeQuery *q = [YTMUVibeQuery defaultQuery];
     q.prompt = prompt;
     q.sources = sources ?: 3;
-    NSString *t = [NSString stringWithFormat:@" %@ ", prompt.lowercaseString];
+    NSString *withoutSeeds = prompt;
+    q.seeds = ExtractSeeds(prompt, &withoutSeeds);
+    if (q.seeds.count) q.discovery = 0.4; // "like X" wants music beyond what you already have
+    NSString *t = [NSString stringWithFormat:@" %@ ", withoutSeeds.lowercaseString];
 
     NSArray *negated = NegatedPhrases(t);
     NSString *positive = RemovePhrases(t, negated);
@@ -272,7 +303,7 @@ static void ApplyCommonPhrases(YTMUVibeQuery *q, NSString *t) {
                                                          withString:@" " options:NSRegularExpressionSearch range:NSMakeRange(0, positive.length)];
     vibe = [[vibe componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]].count
         ? [[[vibe componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]] componentsJoinedByString:@" "]
-        : prompt;
+        : (q.seeds.count ? @"" : prompt);
     if (moods.count) vibe = [NSString stringWithFormat:@"%@ %@", [moods componentsJoinedByString:@" "], vibe];
     q.vibeText = vibe;
     return q;
@@ -346,6 +377,22 @@ static NSArray<NSNumber *> *Positions(NSString *t, NSUInteger count) {
         else if (lang) { q.languages = Add(q.languages, lang); q.excludeLanguages = Remove(q.excludeLanguages, lang); [said addObject:@"language changed"]; }
     }
 
+    // "more like the 3rd song", "more like Daft Punk"
+    NSTextCheckingResult *like = [[NSRegularExpression regularExpressionWithPattern:@"\\bmore (?:songs? |stuff |music )?like (.+?)(?=,|\\.|$|\\bbut\\b)" options:NSRegularExpressionCaseInsensitive error:nil]
+                                  firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
+    if (like) {
+        NSString *ref = [[text substringWithRange:[like rangeAtIndex:1]] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        NSArray *pos = Positions(ref.lowercaseString, titles.count);
+        if (pos.count) ref = titles[[pos.firstObject unsignedIntegerValue]];
+        else if ([ref.lowercaseString rangeOfString:@"^(this|that|it)( one| song)?$" options:NSRegularExpressionSearch].location != NSNotFound) ref = nil;
+        if (ref.length) {
+            q.seeds = [@[ref] arrayByAddingObjectsFromArray:q.seeds.count >= 3 ? [q.seeds subarrayWithRange:NSMakeRange(0, 2)] : q.seeds];
+            q.discovery = MAX(q.discovery, 0.3);
+            [said addObject:[NSString stringWithFormat:@"more like %@", ref]];
+            positional = NO; r.swapPositions = @[]; r.removePositions = @[];
+        }
+    }
+
     // Length.
     if ([t rangeOfString:@"longer|more songs|add more|extend" options:NSRegularExpressionSearch].location != NSNotFound) { q.count = MIN(100, q.count + 10); [said addObject:@"longer"]; }
     if ([t rangeOfString:@"shorter|fewer songs|less songs|trim it" options:NSRegularExpressionSearch].location != NSNotFound) { q.count = MAX(5, (NSInteger)q.count - 10); [said addObject:@"shorter"]; }
@@ -375,7 +422,7 @@ static NSArray<NSNumber *> *Positions(NSString *t, NSUInteger count) {
     return r;
 }
 
-#pragma mark - Claude (optional)
+#pragma mark - AI (optional: Gemini or Claude)
 
 static NSDictionary *QuerySchema(void) {
     NSDictionary *str = @{@"type": @"string"}, *num = @{@"type": @"number"}, *intg = @{@"type": @"integer"};
@@ -386,6 +433,7 @@ static NSDictionary *QuerySchema(void) {
                             @"vocals": @{@"type": @"string", @"enum": @[@"any", @"female", @"male", @"instrumental"]},
                             @"year_from": intg, @"year_to": intg, @"allow_explicit": @{@"type": @"boolean"}, @"count": intg,
                             @"arc": @{@"type": @"string", @"enum": @[@"steady", @"build", @"peak", @"winddown"]},
+                            @"seeds": strs, @"similar_artists": strs,
                             @"discovery": num, @"sources": @{@"type": @"string", @"enum": @[@"liked", @"history", @"both"]}};
     return @{@"type": @"object", @"properties": props, @"required": props.allKeys, @"additionalProperties": @NO};
 }
@@ -405,6 +453,9 @@ static NSString *const kInterpretPrompt =
     @"- count: number of songs (default 25; about 16 per hour). arc: steady, build, peak (slow start, peak, cool down) or winddown.\n"
     @"- discovery: share of songs from outside the user's library, 0 to 0.5 (default 0.15; higher if they ask for new music, 0 if only their songs).\n"
     @"- sources: liked, history or both, from what the request says (default both).\n"
+    @"- seeds: songs or artists the user names as references (\"songs like X\", \"similar to Y by Z\"), written as \"Title by Artist\" "
+    @"or just the artist; empty if none. When there are seeds, raise discovery to about 0.4 unless they want only their own songs.\n"
+    @"- similar_artists: if there are seeds, up to 15 real artists that sound like them (not the seed artists themselves); otherwise empty.\n"
     @"Use the taste profile only to fill gaps the request leaves open.";
 
 static NSUInteger SourcesFrom(NSString *s, NSUInteger def) {
@@ -416,7 +467,7 @@ static NSUInteger SourcesFrom(NSString *s, NSUInteger def) {
 
 + (YTMUVibeQuery *)interpret:(NSString *)prompt sources:(NSUInteger)sources tasteProfile:(NSString *)profile usedAI:(BOOL *)usedAI {
     if (usedAI) *usedAI = NO;
-    if ([YTMUAIClient apiKey].length) {
+    if ([YTMUAIClient isConfigured]) {
         NSString *user = [NSString stringWithFormat:@"<taste_profile>%@</taste_profile>\n<request>%@</request>", profile.length ? profile : @"(none)", prompt];
         NSDictionary *out = [YTMUAIClient jsonWithSystem:kInterpretPrompt user:user schema:QuerySchema() effort:@"low" error:nil];
         if (out) {
@@ -434,7 +485,7 @@ static NSUInteger SourcesFrom(NSString *s, NSUInteger def) {
 
 + (YTMURefinement *)refine:(YTMUVibeQuery *)query with:(NSString *)text currentTitles:(NSArray<NSString *> *)titles usedAI:(BOOL *)usedAI {
     if (usedAI) *usedAI = NO;
-    if ([YTMUAIClient apiKey].length) {
+    if ([YTMUAIClient isConfigured]) {
         NSMutableString *list = [NSMutableString string];
         [titles enumerateObjectsUsingBlock:^(NSString *t, NSUInteger i, BOOL *stop) { [list appendFormat:@"%lu. %@\n", (unsigned long)i + 1, t]; }];
         NSMutableDictionary *current = [[query dictionaryValue] mutableCopy];

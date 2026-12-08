@@ -1,16 +1,27 @@
 #import <Foundation/Foundation.h>
 #import "YTMUInnerTube.h"
 
-// Optional: calls the Claude API (Messages endpoint) over plain HTTPS when the
-// user has added an API key. Everything works without it. Claude only reads
-// requests and names playlists; it never chooses songs.
-// The key is kept in the Keychain.
+static NSString *const YTMUAIProviderDevice = @"device";
+static NSString *const YTMUAIProviderGemini = @"gemini";
+static NSString *const YTMUAIProviderClaude = @"claude";
+
+// Optional AI for AI Playlist: Gemini (free tier) or Claude, when the user adds
+// a key. Everything works without one. The AI reads requests, labels songs it
+// knows and names playlists; it never chooses songs.
+// Keys are kept in the Keychain.
 @interface YTMUAIClient : NSObject
 
-+ (NSString *)apiKey;
-+ (void)setApiKey:(NSString *)key;
++ (NSString *)geminiKey;
++ (void)setGeminiKey:(NSString *)key;   // also makes Gemini the active provider
++ (NSString *)claudeKey;
++ (void)setClaudeKey:(NSString *)key;   // also makes Claude the active provider
 
-// Model ID, e.g. claude-opus-5-5 (default), claude-sonnet-5-5, claude-haiku-5-5.
++ (NSString *)provider;                 // YTMUAIProvider*
++ (void)setProvider:(NSString *)provider;
++ (BOOL)isConfigured;                   // a provider with a key is active
++ (NSString *)providerName;             // "Gemini", "Claude" or "your phone"
+
+// Claude model ID, e.g. claude-opus-5-5 (default), claude-sonnet-5-5, claude-haiku-5-5.
 + (NSString *)model;
 + (void)setModel:(NSString *)model;
 + (NSArray<NSDictionary *> *)availableModels; // @{@"id", @"title"}

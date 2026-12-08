@@ -23,6 +23,10 @@
 @property (nonatomic) double valence;                // 0...1 estimate (happiness)
 @property (nonatomic, strong) NSData *embedding;     // normalized float vector
 @property (nonatomic) BOOL metadataDone, lyricsDone, genderDone;
+// Labels from the optional AI (only for songs it says it knows).
+@property (nonatomic) BOOL aiDone, aiKnown;
+@property (nonatomic) double aiEnergy, aiValence;
+@property (nonatomic, copy) NSArray<NSString *> *aiGenres;
 
 - (NSString *)searchableText; // lowercased title, artist, genres
 @end
@@ -43,6 +47,10 @@
         gender:(BOOL)includeGender
       progress:(void (^)(NSUInteger done, NSUInteger total))progress
     shouldStop:(BOOL (^)(void))shouldStop;
+
+// Asks the optional AI (Gemini/Claude) to label songs it knows: energy, mood,
+// genres, vocals, language. Batched and cached. No-op without an AI key.
+- (void)labelWithAI:(NSArray<YTMUTrack *> *)tracks shouldStop:(BOOL (^)(void))shouldStop;
 
 - (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks;
 - (void)save;

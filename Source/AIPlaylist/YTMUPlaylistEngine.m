@@ -1,6 +1,7 @@
 #import "YTMUPlaylistEngine.h"
 #import "YTMUTasteMemory.h"
 #import "YTMUAIClient.h"
+#import "YTMUListenLog.h"
 
 static const double kRejected = -1000;
 
@@ -24,6 +25,11 @@ static BOOL SameArtist(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
 @property (nonatomic, strong) NSData *queryVector;
 @property (nonatomic, strong) NSMutableArray<YTMUPlaylistItem *> *candidates; // library + discovery, scored
 @property (nonatomic, strong) NSMutableSet<NSString *> *discoveryFetchedFor;
+// "Songs like X": the resolved seed songs, their artists and what YouTube Music plays after them.
+@property (nonatomic, strong) NSArray<YTMUPlaylistItem *> *seedItems;
+@property (nonatomic, strong) NSSet<NSString *> *seedIds, *seedArtists;
+@property (nonatomic, strong) NSMutableSet<NSString *> *radioArtists;
+@property (nonatomic, copy) NSArray<NSString *> *preparedSeeds;
 @end
 
 @implementation YTMUPlaylistEngine
@@ -33,6 +39,8 @@ static BOOL SameArtist(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
         _library = library;
         _candidates = [NSMutableArray array];
         _discoveryFetchedFor = [NSMutableSet set];
+        _radioArtists = [NSMutableSet set];
+        _seedItems = @[]; _seedIds = [NSSet set]; _seedArtists = [NSSet set];
     }
     return self;
 }
@@ -67,6 +75,10 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     if (q.maxEnergy >= 0 && f.energy > q.maxEnergy + 0.15) return NO;
     if (f.bpm > 0 && ((q.minTempo > 0 && f.bpm < q.minTempo - 10) || (q.maxTempo > 0 && f.bpm > q.maxTempo + 10))) return NO;
     if ([[YTMUTasteMemory shared] affinityForTrack:it.track.videoId] <= -0.85) return NO; // removed many times
+    if ([self.seedIds containsObject:it.track.videoId]) return NO; // "like X" means other songs than X
+    // Skipped again and again and never listened through: not a song they like.
+    YTMUListenStats *ls = [[YTMUListenLog shared] statsFor:it.track.videoId];
+    if (ls && ls.skips >= 3 && ls.full == 0 && ![it.track.source isEqualToString:@"liked"]) return NO;
     return YES;
 }
 
@@ -113,11 +125,27 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
         // Personal: what this listener likes, so the same words give different people different lists.
         double personal = 0;
         if ([it.track.source isEqualToString:@"liked"]) personal += 0.12;
-        if (it.track.playCount) personal += 0.04 * log2(1 + it.track.playCount);
+        // Listening: only real listens count. Skips count against, previews and
+        // plays while nobody was there (asleep, autoplay running on) count for nothing.
+        YTMUListenStats *ls = [[YTMUListenLog shared] statsFor:it.track.videoId];
+        if (ls) {
+            personal += 0.07 * log2(1 + ls.full) + 0.02 * MIN(3, ls.partial);
+            if (ls.skips > ls.full) personal -= 0.1 * MIN(3, ls.skips - ls.full);
+        } else if (it.track.playCount) {
+            // Only YouTube's history (no way to tell skips from listens): a weaker signal.
+            personal += 0.02 * log2(1 + it.track.playCount);
+        }
         personal += 0.35 * [memory affinityForTrack:it.track.videoId];
         personal += 0.20 * [memory affinityForArtist:f.artist];
         double ga = 0; for (NSString *g in f.genres) ga += [memory affinityForGenre:g];
         if (f.genres.count) personal += 0.10 * ga / f.genres.count;
+
+        // "Songs like X": artists the AI named as similar, and the ones YouTube Music plays after X.
+        NSString *artistKey = f.artist.lowercaseString ?: @"";
+        if (artistKey.length) {
+            for (NSString *a in q.similarArtists) if (a.length && [artistKey containsString:a.lowercaseString]) { extra += 0.25; break; }
+            if ([self.radioArtists containsObject:artistKey]) extra += 0.1;
+        }
 
         it.score = 0.40 * sim + 0.30 * fitScore + extra + personal;
     }
@@ -135,8 +163,12 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
 
 - (BOOL)inSources:(YTMUTrack *)t {
     NSUInteger s = self.query.sources;
-    return ((s & YTMULibrarySourceLiked) && [t.source isEqualToString:@"liked"]) ||
-           ((s & YTMULibrarySourceHistory) && ([t.source isEqualToString:@"history"] || t.playCount > 0));
+    if ((s & YTMULibrarySourceLiked) && [t.source isEqualToString:@"liked"]) return YES;
+    if (!(s & YTMULibrarySourceHistory) || !([t.source isEqualToString:@"history"] || t.playCount > 0)) return NO;
+    // History counts only if it was really listened to. Songs this tweak never saw
+    // play (before it was installed) are kept, since there's nothing to judge them by.
+    YTMUListenStats *ls = [[YTMUListenLog shared] statsFor:t.videoId];
+    return !ls || ls.attended > 0;
 }
 
 - (void)setQueryAndVector:(YTMUVibeQuery *)query {
@@ -144,6 +176,122 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     BOOL newText = ![query.vibeText isEqualToString:self.query.vibeText] || !self.queryVector;
     self.query = query;
     if (newText) self.queryVector = [YTMUFeatureStore embed:query.vibeText.length ? query.vibeText : query.prompt];
+    if (self.seedItems.count && [self.preparedSeeds isEqualToArray:query.seeds ?: @[]]) [self blendSeedsIntoQuery];
+}
+
+#pragma mark - Songs like X
+
+static NSString *Norm(NSString *s) {
+    NSString *l = [s.lowercaseString stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:nil];
+    NSMutableString *out = [NSMutableString string];
+    for (NSString *w in [l componentsSeparatedByCharactersInSet:[[NSCharacterSet alphanumericCharacterSet] invertedSet]])
+        if (w.length) { if (out.length) [out appendString:@" "]; [out appendString:w]; }
+    return out;
+}
+
+// Finds a seed ("Blinding Lights", "blinding lights by the weeknd", "Daft Punk")
+// in the library first, then on YouTube Music.
+- (YTMUTrack *)resolveSeed:(NSString *)seed {
+    NSString *n = Norm(seed);
+    if (!n.length) return nil;
+    NSString *titlePart = n, *artistPart = nil;
+    NSRange by = [n rangeOfString:@" by "];
+    if (by.location != NSNotFound) { titlePart = [n substringToIndex:by.location]; artistPart = [n substringFromIndex:NSMaxRange(by)]; }
+    YTMUTrack *best = nil; NSInteger bestScore = 0;
+    for (YTMUTrack *t in self.library) {
+        NSString *title = Norm(t.title), *artist = Norm(t.artist);
+        NSInteger score = 0;
+        if ([title isEqualToString:titlePart]) score = 3;
+        else if (titlePart.length >= 4 && [title hasPrefix:titlePart]) score = 2;
+        if (score && artistPart.length) score += [artist containsString:artistPart] ? 2 : -2;
+        if (score > bestScore) { bestScore = score; best = t; }
+    }
+    if (best && bestScore >= 2) return best;
+    YTMUTrack *found = [YTMUInnerTube searchSongs:seed limit:1 error:nil].firstObject;
+    if (found && !found.source) found.source = @"discovery";
+    return found;
+}
+
+// Resolves the seeds, looks them up and makes the request vector point at them.
+- (void)prepareSeeds:(void (^)(NSString *))status {
+    NSArray *seeds = self.query.seeds ?: @[];
+    if ([self.preparedSeeds isEqualToArray:seeds]) return;
+    self.preparedSeeds = seeds;
+    self.seedItems = @[]; self.seedIds = [NSSet set]; self.seedArtists = [NSSet set];
+    [self.radioArtists removeAllObjects];
+    if (!seeds.count) { self.queryVector = [YTMUFeatureStore embed:self.query.vibeText.length ? self.query.vibeText : self.query.prompt]; return; }
+
+    if (status) status(@"Looking up the songs you mentioned…");
+    NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
+    for (NSString *s in seeds) {
+        YTMUTrack *t = [self resolveSeed:s];
+        if (t.videoId.length && ![[tracks valueForKey:@"videoId"] containsObject:t.videoId]) [tracks addObject:t];
+        if (tracks.count >= 5) break;
+    }
+    if (!tracks.count) return;
+    [[YTMUFeatureStore shared] enrich:tracks gender:NO progress:nil shouldStop:^BOOL { return NO; }];
+    if ([YTMUAIClient isConfigured]) [[YTMUFeatureStore shared] labelWithAI:tracks shouldStop:^BOOL { return NO; }];
+
+    NSArray *features = [[YTMUFeatureStore shared] baseFeaturesFor:tracks];
+    NSMutableArray *items = [NSMutableArray array];
+    NSMutableSet *ids = [NSMutableSet set], *artists = [NSMutableSet set];
+    for (NSUInteger i = 0; i < tracks.count; i++) {
+        YTMUPlaylistItem *it = [YTMUPlaylistItem new];
+        it.track = tracks[i]; it.features = features[i];
+        [items addObject:it];
+        [ids addObject:tracks[i].videoId];
+        if ([features[i] artist].length) [artists addObject:[features[i] artist].lowercaseString];
+    }
+    self.seedItems = items; self.seedIds = ids; self.seedArtists = artists;
+
+    // What YouTube Music plays after the seeds tells us which artists sit near them.
+    for (YTMUPlaylistItem *it in items)
+        for (YTMUTrack *t in [YTMUInnerTube radioForVideoId:it.track.videoId limit:25 error:nil] ?: @[]) {
+            NSString *a = [[t.artist componentsSeparatedByString:@" · "].firstObject lowercaseString];
+            if (a.length) [self.radioArtists addObject:a];
+        }
+    [self blendSeedsIntoQuery];
+}
+
+// Request vector = mostly the seeds, a little of the words. Unset mood targets
+// default to the seeds' own.
+- (void)blendSeedsIntoQuery {
+    NSArray<YTMUPlaylistItem *> *seeds = self.seedItems;
+    if (!seeds.count) return;
+    NSData *text = [YTMUFeatureStore embed:self.query.vibeText.length ? self.query.vibeText : self.query.prompt];
+    NSUInteger dim = 0;
+    for (YTMUPlaylistItem *it in seeds) if (it.features.embedding.length) { dim = it.features.embedding.length / sizeof(float); break; }
+    if (dim) {
+        float *v = calloc(dim, sizeof(float));
+        NSUInteger used = 0;
+        for (YTMUPlaylistItem *it in seeds) {
+            if (it.features.embedding.length != dim * sizeof(float)) continue;
+            const float *e = it.features.embedding.bytes;
+            for (NSUInteger k = 0; k < dim; k++) v[k] += e[k];
+            used++;
+        }
+        double textWeight = text.length == dim * sizeof(float) ? 0.3 : 0;
+        const float *t = text.bytes;
+        double norm = 0;
+        for (NSUInteger k = 0; k < dim; k++) {
+            v[k] = (float)((1 - textWeight) * v[k] / MAX(1, used) + (textWeight ? textWeight * t[k] : 0));
+            norm += v[k] * v[k];
+        }
+        norm = sqrt(norm);
+        if (norm > 0) for (NSUInteger k = 0; k < dim; k++) v[k] /= norm;
+        self.queryVector = [NSData dataWithBytes:v length:dim * sizeof(float)];
+        free(v);
+    }
+    YTMUVibeQuery *q = self.query;
+    double e = 0, va = 0;
+    NSMutableOrderedSet *genres = [NSMutableOrderedSet orderedSet];
+    for (YTMUPlaylistItem *it in seeds) {
+        e += it.features.energy; va += it.features.valence;
+        for (NSString *g in it.features.genres) if (genres.count < 4) [genres addObject:g];
+    }
+    if (q.energy < 0) q.energy = e / seeds.count;
+    if (q.valence < 0) q.valence = va / seeds.count;
+    if (!q.genres.count && genres.count) q.genres = genres.array;
 }
 
 - (void)enrichTop:(NSUInteger)k status:(void (^)(NSString *))status label:(NSString *)label seconds:(NSTimeInterval)seconds {
@@ -165,6 +313,8 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
 
     // Seeds: the best library matches, one per artist.
     NSMutableArray<YTMUPlaylistItem *> *seeds = [NSMutableArray array];
+    for (YTMUPlaylistItem *it in self.seedItems)
+        if (seeds.count < 3 && ![self.discoveryFetchedFor containsObject:it.track.videoId]) [seeds addObject:it];
     for (YTMUPlaylistItem *it in [self ranked]) {
         if (it.discovery || [self.discoveryFetchedFor containsObject:it.track.videoId]) continue;
         BOOL dup = NO; for (YTMUPlaylistItem *s in seeds) if (SameArtist(s, it)) dup = YES;
@@ -199,14 +349,35 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     NSMutableArray *tracks = [NSMutableArray array];
     for (YTMUPlaylistItem *it in best) [tracks addObject:it.track];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:30];
+    if ([YTMUAIClient isConfigured]) {
+        if (status) status(@"Asking the AI about the new finds…");
+        [[YTMUFeatureStore shared] labelWithAI:tracks shouldStop:^BOOL { return [deadline timeIntervalSinceNow] < 0; }];
+    }
     BOOL gender = [self.query.vocals isEqualToString:@"female"] || [self.query.vocals isEqualToString:@"male"];
     [[YTMUFeatureStore shared] enrich:tracks gender:gender progress:^(NSUInteger done, NSUInteger total) {
         if (status && total) status([NSString stringWithFormat:@"Checking new finds (%lu/%lu)…", (unsigned long)done, (unsigned long)total]);
     } shouldStop:^BOOL { return [deadline timeIntervalSinceNow] < 0; }];
+    [self score:self.candidates];
+}
+
+// With an AI key: have it label the likely songs (mood, energy, genre) where
+// it knows them. The AI only describes songs; it never picks them.
+- (void)labelTop:(NSUInteger)k status:(void (^)(NSString *))status {
+    if (![YTMUAIClient isConfigured]) return;
+    NSArray *top = [self ranked];
+    if (top.count > k) top = [top subarrayWithRange:NSMakeRange(0, k)];
+    NSMutableArray *tracks = [NSMutableArray array];
+    for (YTMUPlaylistItem *it in top) if (!it.features.aiDone) [tracks addObject:it.track];
+    if (!tracks.count) return;
+    if (status) status([NSString stringWithFormat:@"Asking %@ about %lu songs…", [YTMUAIClient providerName], (unsigned long)tracks.count]);
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:45];
+    [[YTMUFeatureStore shared] labelWithAI:tracks shouldStop:^BOOL { return [deadline timeIntervalSinceNow] < 0; }];
+    [self score:self.candidates];
 }
 
 - (NSArray<YTMUPlaylistItem *> *)buildFor:(YTMUVibeQuery *)query status:(void (^)(NSString *))status {
     [self setQueryAndVector:query];
+    [self prepareSeeds:status];
 
     NSMutableArray *pool = [NSMutableArray array];
     for (YTMUTrack *t in self.library) if ([self inSources:t]) [pool addObject:t];
@@ -224,6 +395,7 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     // Real metadata (BPM, year, genre, lyrics…) for the most likely songs.
     [self enrichTop:MAX(120, query.count * 5) status:status label:@"Looking up song details" seconds:60];
     [self score:self.candidates];
+    [self labelTop:MAX(120, query.count * 4) status:status];
 
     [self addDiscovery:status];
     if (status) status(@"Ordering the playlist…");
@@ -249,7 +421,8 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
                 if (!it.discovery && chosen.count - discoveryTaken >= count - wantDiscovery) continue;
             }
             NSString *a = it.features.artist.lowercaseString ?: @"";
-            if (a.length && [artistCount[a] unsignedIntegerValue] >= perArtist) continue;
+            NSUInteger cap = [self.seedArtists containsObject:a] ? MIN(2, perArtist) : perArtist;
+            if (a.length && [artistCount[a] unsignedIntegerValue] >= cap) continue;
             [chosen addObject:it];
             if (a.length) artistCount[a] = @([artistCount[a] unsignedIntegerValue] + 1);
             if (it.discovery) discoveryTaken++;
@@ -356,9 +529,15 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
         NSUInteger oldSources = self.query.sources;
         NSString *oldVocals = self.query.vocals;
         [self setQueryAndVector:r.query];
+        BOOL seedsChanged = ![self.preparedSeeds isEqualToArray:r.query.seeds ?: @[]];
         if (oldSources != r.query.sources) {
             // Different pool: rebuild, but this is rare.
             return [self buildFor:r.query status:status];
+        }
+        if (seedsChanged) {
+            [self prepareSeeds:status];
+            [self score:self.candidates];
+            [self addDiscovery:status]; // radio of the new seed
         }
         [self score:self.candidates];
         if (![oldVocals isEqualToString:r.query.vocals]) {
@@ -409,7 +588,7 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     NSUInteger fromLibrary = [items filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"discovery == NO"]].count;
     NSString *source = items.count - fromLibrary ? [NSString stringWithFormat:@"%lu of yours, %lu new finds", (unsigned long)fromLibrary, (unsigned long)(items.count - fromLibrary)]
                                                  : @"all from your library";
-    if ([YTMUAIClient apiKey].length) {
+    if ([YTMUAIClient isConfigured]) {
         NSMutableArray *sample = [NSMutableArray array];
         for (YTMUPlaylistItem *it in items) { [sample addObject:[it label]]; if (sample.count >= 12) break; }
         NSDictionary *named = [YTMUAIClient nameForRequest:q.prompt summary:[q summary] tracks:sample error:nil];

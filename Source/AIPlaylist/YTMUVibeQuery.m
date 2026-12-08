@@ -11,6 +11,7 @@
     q.genres = @[]; q.excludeGenres = @[]; q.excludeTerms = @[]; q.excludeArtists = @[];
     q.languages = @[]; q.excludeLanguages = @[];
     q.vocals = @"any"; q.yearFrom = 0; q.yearTo = 0; q.allowExplicit = YES;
+    q.seeds = @[]; q.similarArtists = @[];
     q.count = 25; q.arc = @"steady"; q.discovery = 0.15;
     q.sources = YTMULibrarySourceLiked | YTMULibrarySourceHistory;
     return q;
@@ -29,6 +30,7 @@
              @"exclude_terms": self.excludeTerms ?: @[], @"exclude_artists": self.excludeArtists ?: @[],
              @"languages": self.languages ?: @[], @"exclude_languages": self.excludeLanguages ?: @[],
              @"vocals": self.vocals ?: @"any", @"year_from": @(self.yearFrom), @"year_to": @(self.yearTo),
+             @"seeds": self.seeds ?: @[], @"similar_artists": self.similarArtists ?: @[],
              @"allow_explicit": @(self.allowExplicit), @"count": @(self.count), @"arc": self.arc ?: @"steady",
              @"discovery": @(self.discovery), @"sources": @(self.sources)};
 }
@@ -61,6 +63,11 @@ static NSString *Str(id v, NSString *def) { return [v isKindOfClass:[NSString cl
     q.languages = StrArr(d[@"languages"]);
     q.excludeLanguages = StrArr(d[@"exclude_languages"]);
     q.vocals = Str(d[@"vocals"], @"any").lowercaseString;
+    // Keep the user's spelling for seeds (they are searched for).
+    NSMutableArray *seeds = [NSMutableArray array];
+    for (id s in ([d[@"seeds"] isKindOfClass:[NSArray class]] ? d[@"seeds"] : @[])) if ([s isKindOfClass:[NSString class]] && [s length]) [seeds addObject:s];
+    q.seeds = seeds;
+    q.similarArtists = StrArr(d[@"similar_artists"]);
     q.yearFrom = (NSInteger)Num(d[@"year_from"], 0);
     q.yearTo = (NSInteger)Num(d[@"year_to"], 0);
     q.allowExplicit = [d[@"allow_explicit"] isKindOfClass:[NSNumber class]] ? [d[@"allow_explicit"] boolValue] : YES;
@@ -80,6 +87,7 @@ static NSString *Level(double v, NSArray<NSString *> *words) {
 
 - (NSString *)summary {
     NSMutableArray *parts = [NSMutableArray array];
+    if (self.seeds.count) [parts addObject:[@"like " stringByAppendingString:[self.seeds componentsJoinedByString:@", "]]];
     if (self.moods.count) [parts addObject:[[self.moods subarrayWithRange:NSMakeRange(0, MIN(3, self.moods.count))] componentsJoinedByString:@", "]];
     NSString *e = Level(self.energy, @[@"very calm", @"low energy", @"medium energy", @"upbeat", @"high energy"]);
     if (e) [parts addObject:e];

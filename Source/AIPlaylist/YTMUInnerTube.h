@@ -34,6 +34,9 @@ typedef NS_OPTIONS(NSUInteger, YTMULibrarySource) {
 // discovery picks outside the user's library.
 + (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error;
 
+// YouTube Music search, songs first. Used to find "songs like X" references.
++ (NSArray<YTMUTrack *> *)searchSongs:(NSString *)query limit:(NSUInteger)limit error:(NSError **)error;
+
 // Returns the new playlist's ID.
 + (NSString *)createPlaylistWithTitle:(NSString *)title
                           description:(NSString *)description

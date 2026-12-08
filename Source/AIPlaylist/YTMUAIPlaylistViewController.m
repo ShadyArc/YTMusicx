@@ -1,5 +1,6 @@
 #import "YTMUAIPlaylistViewController.h"
 #import "YTMUAIClient.h"
+#import "YTMUListenLog.h"
 #import "YTMUInnerTube.h"
 #import "YTMUTasteMemory.h"
 #import "YTMUPlaylistEngine.h"
@@ -327,7 +328,7 @@ static const NSUInteger kMaxLibraryTracks = 2500;
             self.playlistTitle = name[@"title"];
             self.playlistDescription = name[@"description"];
             self.cover = cover;
-            self.understoodBy = usedAI ? @"by Claude" : @"on your phone";
+            self.understoodBy = usedAI ? [@"by " stringByAppendingString:[YTMUAIClient providerName]] : @"on your phone";
             self.lastChange = nil;
             [self setStatus:items.count ? @"Swipe a song to swap or remove it, or type a change above the list." : @"Nothing in your library fit that. Try a broader request." busy:NO];
             [self showResults];
@@ -483,9 +484,9 @@ static const NSUInteger kMaxLibraryTracks = 2500;
     // "no Hindi songs", "never Drake" become rules for every later playlist.
     if (note.length) [memory addStandingRulesFrom:[YTMUVibeInterpreter localInterpret:note sources:3]];
 
-    // With a Claude key, also keep a written summary of the user's taste.
+    // With an AI key, also keep a written summary of the user's taste.
     NSDictionary *s = [memory sessionWithId:sessionId];
-    if ([YTMUAIClient apiKey].length && s) {
+    if ([YTMUAIClient isConfigured] && s) {
         NSString *feedback = [NSString stringWithFormat:@"Asked for: %@\nKept: %@\nRemoved: %@\nRating: %@\nNote: %@",
             s[@"prompt"], [s[@"kept"] componentsJoinedByString:@"; "],
             [s[@"removed"] count] ? [s[@"removed"] componentsJoinedByString:@"; "] : @"none",
@@ -501,15 +502,42 @@ static const NSUInteger kMaxLibraryTracks = 2500;
 #pragma mark - Settings
 
 - (void)showSettings {
-    BOOL hasKey = [YTMUAIClient apiKey].length > 0;
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"AI Playlist"
-        message:hasKey ? @"Using Claude to understand requests." : @"Running fully on your phone. A Claude API key is optional."
-        preferredStyle:UIAlertControllerStyleActionSheet];
+    NSString *provider = [YTMUAIClient provider];
+    BOOL claude = [provider isEqualToString:YTMUAIProviderClaude] && [YTMUAIClient isConfigured];
+    NSString *message = [YTMUAIClient isConfigured]
+        ? [NSString stringWithFormat:@"Using %@ to understand requests and describe songs. Songs are always picked from your library and YouTube Music, never made up.", [YTMUAIClient providerName]]
+        : @"Running fully on your phone. A free Gemini key makes it understand looser requests and know songs better.";
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"AI Playlist" message:message preferredStyle:UIAlertControllerStyleActionSheet];
     [sheet addAction:[UIAlertAction actionWithTitle:@"What it has learned" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self showProfile]; }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Analyze my whole library now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self analyzeNow]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:hasKey ? @"Claude API key" : @"Add a Claude API key (optional)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self askForApiKey]; }]];
-    if (hasKey) [sheet addAction:[UIAlertAction actionWithTitle:@"Claude model" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self pickModel]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Forget my taste" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self confirmReset]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"AI: which one to use" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self pickProvider]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:[YTMUAIClient geminiKey].length ? @"Gemini API key" : @"Add a free Gemini API key" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self askForKey:YTMUAIProviderGemini]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:[YTMUAIClient claudeKey].length ? @"Claude API key" : @"Add a Claude API key (paid)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self askForKey:YTMUAIProviderClaude]; }]];
+    if (claude) [sheet addAction:[UIAlertAction actionWithTitle:@"Claude model" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self pickModel]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Forget…" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self confirmReset]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)pickProvider {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Which AI?"
+        message:@"The AI only reads your request and describes songs. Picking songs and ordering them always happens on your phone."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    NSString *current = [YTMUAIClient provider];
+    NSArray *options = @[@[YTMUAIProviderDevice, @"Phone only (no account, private)"],
+                         @[YTMUAIProviderGemini, @"Gemini (free key)"],
+                         @[YTMUAIProviderClaude, @"Claude (paid API key)"]];
+    for (NSArray *o in options) {
+        NSString *pid = o[0];
+        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@%@", [current isEqualToString:pid] ? @"✓ " : @"", o[1]]
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            BOOL needsKey = ([pid isEqualToString:YTMUAIProviderGemini] && ![YTMUAIClient geminiKey].length) ||
+                            ([pid isEqualToString:YTMUAIProviderClaude] && ![YTMUAIClient claudeKey].length);
+            if (needsKey) [self askForKey:pid];
+            else [YTMUAIClient setProvider:pid];
+        }]];
+    }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
     [self presentViewController:sheet animated:YES completion:nil];
@@ -530,21 +558,28 @@ static const NSUInteger kMaxLibraryTracks = 2500;
     });
 }
 
-- (void)askForApiKey {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Claude API key (optional)"
-        message:@"Not needed: AI Playlist works fully on your phone. A key from console.anthropic.com lets Claude understand looser requests and name playlists. API use is billed by Anthropic separately from Claude Pro or Max subscriptions. The key stays in this device's Keychain."
-        preferredStyle:UIAlertControllerStyleAlert];
+- (void)askForKey:(NSString *)provider {
+    BOOL gemini = [provider isEqualToString:YTMUAIProviderGemini];
+    NSString *title = gemini ? @"Gemini API key (free)" : @"Claude API key (optional)";
+    NSString *message = gemini
+        ? @"Get a free key at aistudio.google.com (sign in with Google, then \"Get API key\"). No card needed. On the free tier Google may use what you send (your requests and song titles) to improve its products. The key stays in this device's Keychain."
+        : @"A key from console.anthropic.com. API use is billed by Anthropic separately from Claude Pro or Max subscriptions. The key stays in this device's Keychain.";
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
-        f.placeholder = @"sk-ant-…";
+        f.placeholder = gemini ? @"AIza…" : @"sk-ant-…";
         f.secureTextEntry = YES;
         f.autocorrectionType = UITextAutocorrectionTypeNo;
         f.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        f.text = [YTMUAIClient apiKey];
+        f.text = gemini ? [YTMUAIClient geminiKey] : [YTMUAIClient claudeKey];
     }];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Remove key" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { [YTMUAIClient setApiKey:nil]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Remove key" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        if (gemini) [YTMUAIClient setGeminiKey:nil]; else [YTMUAIClient setClaudeKey:nil];
+        if ([[YTMUAIClient provider] isEqualToString:provider]) [YTMUAIClient setProvider:YTMUAIProviderDevice];
+    }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        [YTMUAIClient setApiKey:a.textFields.firstObject.text];
+        NSString *key = [a.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (gemini) [YTMUAIClient setGeminiKey:key]; else [YTMUAIClient setClaudeKey:key];
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }
@@ -572,18 +607,31 @@ static const NSUInteger kMaxLibraryTracks = 2500;
         (unsigned long)[[YTMUFeatureStore shared] enrichedCountFor:self.library], (unsigned long)self.library.count] : @"";
     NSString *text = parts.count ? [parts componentsJoinedByString:@"\n\n"] : @"Nothing yet. Save and rate a few playlists, and swipe away songs that don't fit.";
     text = [text stringByAppendingFormat:@"\n\n%lu playlists remembered.%@", (unsigned long)memory.sessions.count, library];
+    NSDictionary *t = [[YTMUListenLog shared] totals];
+    NSInteger heard = [t[@"full"] integerValue] + [t[@"partial"] integerValue];
+    NSInteger ignored = [t[@"skip"] integerValue] + [t[@"sampled"] integerValue] + [t[@"unattended"] integerValue];
+    if (heard + ignored > 0)
+        text = [text stringByAppendingFormat:@"\n\nListening: %ld real listens counted. Not counted as liking: %@ skips, %@ quick previews, %@ played while you were away or asleep.",
+                (long)heard, t[@"skip"], t[@"sampled"], t[@"unattended"]];
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"What it has learned" message:text preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)confirmReset {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Forget your taste?"
-        message:@"Learned likes, dislikes and rules are cleared. Playlists you saved stay in your library." preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Forget" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Forget what?"
+        message:@"Playlists you saved stay in your library." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Learned taste (likes, dislikes, rules)" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
         [[YTMUTasteMemory shared] reset];
     }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Listening log (skips, full listens)" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        [[YTMUListenLog shared] reset];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Both" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        [[YTMUTasteMemory shared] reset];
+        [[YTMUListenLog shared] reset];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
 

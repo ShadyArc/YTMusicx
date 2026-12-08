@@ -11,7 +11,7 @@
 //  - standing rules: exclusions from feedback notes ("no Hindi songs") that
 //    apply to every later request.
 //  - sessions: the last requests with what was kept, removed and rated.
-//  - profile: a short written summary (only when a Claude key is set).
+//  - profile: a short written summary (only when an AI key is set).
 @interface YTMUTasteMemory : NSObject
 
 + (instancetype)shared;

@@ -2,7 +2,10 @@
 #import <Security/Security.h>
 
 static NSString *const kKeychainService = @"com.ytmusicultimate.aiplaylist";
-static NSString *const kKeychainAccount = @"anthropic-api-key";
+static NSString *const kClaudeAccount = @"anthropic-api-key";
+static NSString *const kGeminiAccount = @"gemini-api-key";
+static NSString *const kProviderDefaultsKey = @"YTMUAIPlaylistProvider";
+static NSString *const kGeminiModelCacheKey = @"YTMUAIPlaylistGeminiModel";
 static NSString *const kModelDefaultsKey = @"YTMUAIPlaylistModel";
 static NSString *const kDefaultModel = @"claude-opus-5-5";
 
@@ -14,14 +17,14 @@ static NSError *AIError(NSString *message) {
 
 #pragma mark - Settings
 
-+ (NSDictionary *)keychainQuery {
++ (NSDictionary *)keychainQuery:(NSString *)account {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
              (__bridge id)kSecAttrService: kKeychainService,
-             (__bridge id)kSecAttrAccount: kKeychainAccount};
+             (__bridge id)kSecAttrAccount: account};
 }
 
-+ (NSString *)apiKey {
-    NSMutableDictionary *q = [[self keychainQuery] mutableCopy];
++ (NSString *)keyFor:(NSString *)account {
+    NSMutableDictionary *q = [[self keychainQuery:account] mutableCopy];
     q[(__bridge id)kSecReturnData] = @YES;
     q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
     CFTypeRef result = NULL;
@@ -30,14 +33,50 @@ static NSError *AIError(NSString *message) {
     return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
 }
 
-+ (void)setApiKey:(NSString *)key {
-    SecItemDelete((__bridge CFDictionaryRef)[self keychainQuery]);
++ (void)setKey:(NSString *)key for:(NSString *)account {
+    SecItemDelete((__bridge CFDictionaryRef)[self keychainQuery:account]);
     key = [key stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!key.length) return;
-    NSMutableDictionary *q = [[self keychainQuery] mutableCopy];
+    NSMutableDictionary *q = [[self keychainQuery:account] mutableCopy];
     q[(__bridge id)kSecValueData] = [key dataUsingEncoding:NSUTF8StringEncoding];
     q[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
     SecItemAdd((__bridge CFDictionaryRef)q, NULL);
+}
+
++ (NSString *)claudeKey { return [self keyFor:kClaudeAccount]; }
++ (NSString *)geminiKey { return [self keyFor:kGeminiAccount]; }
+
++ (void)setClaudeKey:(NSString *)key {
+    [self setKey:key for:kClaudeAccount];
+    if ([self claudeKey].length) [self setProvider:YTMUAIProviderClaude];
+    else if ([[self provider] isEqualToString:YTMUAIProviderClaude]) [self setProvider:[self geminiKey].length ? YTMUAIProviderGemini : YTMUAIProviderDevice];
+}
+
++ (void)setGeminiKey:(NSString *)key {
+    [self setKey:key for:kGeminiAccount];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kGeminiModelCacheKey];
+    if ([self geminiKey].length) [self setProvider:YTMUAIProviderGemini];
+    else if ([[self provider] isEqualToString:YTMUAIProviderGemini]) [self setProvider:[self claudeKey].length ? YTMUAIProviderClaude : YTMUAIProviderDevice];
+}
+
++ (NSString *)provider {
+    NSString *p = [[NSUserDefaults standardUserDefaults] stringForKey:kProviderDefaultsKey];
+    if ([p isEqualToString:YTMUAIProviderGemini] && [self geminiKey].length) return p;
+    if ([p isEqualToString:YTMUAIProviderClaude] && [self claudeKey].length) return p;
+    return YTMUAIProviderDevice;
+}
+
++ (void)setProvider:(NSString *)provider {
+    [[NSUserDefaults standardUserDefaults] setObject:provider forKey:kProviderDefaultsKey];
+}
+
++ (BOOL)isConfigured {
+    return ![[self provider] isEqualToString:YTMUAIProviderDevice];
+}
+
++ (NSString *)providerName {
+    NSString *p = [self provider];
+    return [p isEqualToString:YTMUAIProviderGemini] ? @"Gemini" : [p isEqualToString:YTMUAIProviderClaude] ? @"Claude" : @"your phone";
 }
 
 + (NSArray<NSDictionary *> *)availableModels {
@@ -61,7 +100,7 @@ static NSError *AIError(NSString *message) {
 // (the request always asks for structured JSON output).
 + (NSDictionary *)sendWithSystem:(NSArray *)system user:(NSString *)user schema:(NSDictionary *)schema
                           effort:(NSString *)effort error:(NSError **)error {
-    NSString *key = [self apiKey];
+    NSString *key = [self claudeKey];
     if (!key.length) {
         if (error) *error = AIError(@"No Claude API key set.");
         return nil;
@@ -149,7 +188,141 @@ static NSError *AIError(NSString *message) {
 
 + (NSDictionary *)jsonWithSystem:(NSString *)system user:(NSString *)user schema:(NSDictionary *)schema
                           effort:(NSString *)effort error:(NSError **)error {
-    return [self sendWithSystem:@[@{@"type": @"text", @"text": system}] user:user schema:schema effort:effort error:error];
+    NSString *provider = [self provider];
+    if ([provider isEqualToString:YTMUAIProviderGemini])
+        return [self geminiWithSystem:system user:user schema:schema error:error];
+    if ([provider isEqualToString:YTMUAIProviderClaude])
+        return [self sendWithSystem:@[@{@"type": @"text", @"text": system}] user:user schema:schema effort:effort error:error];
+    if (error) *error = AIError(@"No AI service set up.");
+    return nil;
+}
+
+#pragma mark - Gemini (free tier)
+
+static id HTTPJSON(NSMutableURLRequest *req, NSInteger *status) {
+    __block NSData *data = nil; __block NSInteger code = 0;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 120;
+    [[[NSURLSession sessionWithConfiguration:cfg] dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        data = d;
+        if ([r isKindOfClass:[NSHTTPURLResponse class]]) code = ((NSHTTPURLResponse *)r).statusCode;
+        dispatch_semaphore_signal(sem);
+    }] resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_SEC));
+    if (status) *status = code;
+    return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+}
+
+// Picks the best "Flash" model the key can use, from Google's own model list,
+// so this keeps working as Google renames and retires models. Cached a day.
++ (NSString *)geminiModel {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSDictionary *cached = [d dictionaryForKey:kGeminiModelCacheKey];
+    if ([cached[@"model"] length] && [[NSDate date] timeIntervalSince1970] - [cached[@"at"] doubleValue] < 86400) return cached[@"model"];
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://generativelanguage.googleapis.com/v1beta/models?pageSize=200"]];
+    [req setValue:[self geminiKey] forHTTPHeaderField:@"x-goog-api-key"];
+    NSDictionary *json = HTTPJSON(req, NULL);
+    NSString *best = nil; double bestScore = -1;
+    for (NSDictionary *m in ([json[@"models"] isKindOfClass:[NSArray class]] ? json[@"models"] : @[])) {
+        NSString *name = [m[@"name"] isKindOfClass:[NSString class]] ? [m[@"name"] lowercaseString] : @"";
+        if (![m[@"supportedGenerationMethods"] containsObject:@"generateContent"]) continue;
+        if (![name containsString:@"gemini"] || ![name containsString:@"flash"]) continue;
+        BOOL skip = NO;
+        for (NSString *bad in @[@"image", @"tts", @"live", @"audio", @"embedding", @"8b", @"thinking", @"exp", @"vision"]) if ([name containsString:bad]) skip = YES;
+        if (skip) continue;
+        // Newest version first; full Flash over Flash-Lite; stable over preview.
+        NSTextCheckingResult *v = [[NSRegularExpression regularExpressionWithPattern:@"gemini-(\\d+(?:\\.\\d+)?)" options:0 error:nil]
+                                   firstMatchInString:name options:0 range:NSMakeRange(0, name.length)];
+        double version = v ? [[name substringWithRange:[v rangeAtIndex:1]] doubleValue] : 0;
+        double score = version * 10 + ([name containsString:@"lite"] ? 0 : 3) + ([name containsString:@"preview"] ? 0 : 1);
+        if (score > bestScore) { bestScore = score; best = [m[@"name"] stringByReplacingOccurrencesOfString:@"models/" withString:@""]; }
+    }
+    if (!best) best = @"gemini-2.5-flash";
+    [d setObject:@{@"model": best, @"at": @([[NSDate date] timeIntervalSince1970])} forKey:kGeminiModelCacheKey];
+    return best;
+}
+
+// Gemini's schema format: OpenAPI-style upper-case types, no additionalProperties.
+static id GeminiSchema(id node) {
+    if ([node isKindOfClass:[NSArray class]]) {
+        NSMutableArray *out = [NSMutableArray array];
+        for (id v in node) [out addObject:GeminiSchema(v)];
+        return out;
+    }
+    if (![node isKindOfClass:[NSDictionary class]]) return node;
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSString *k in node) {
+        id v = node[k];
+        if ([k isEqualToString:@"additionalProperties"]) continue;
+        if ([k isEqualToString:@"type"] && [v isKindOfClass:[NSString class]]) out[k] = [v uppercaseString];
+        else if ([k isEqualToString:@"properties"] && [v isKindOfClass:[NSDictionary class]]) {
+            NSMutableDictionary *props = [NSMutableDictionary dictionary];
+            for (NSString *p in v) props[p] = GeminiSchema(v[p]);
+            out[k] = props;
+        } else out[k] = GeminiSchema(v);
+    }
+    return out;
+}
+
++ (NSDictionary *)geminiWithSystem:(NSString *)system user:(NSString *)user schema:(NSDictionary *)schema error:(NSError **)error {
+    NSString *key = [self geminiKey];
+    if (!key.length) { if (error) *error = AIError(@"No Gemini API key set."); return nil; }
+
+    for (int attempt = 0; attempt < 3; attempt++) {
+        BOOL withSchema = attempt == 0;
+        NSString *sys = withSchema ? system : [NSString stringWithFormat:@"%@\n\nReply with only a JSON object matching this JSON Schema:\n%@", system,
+            [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:schema options:0 error:nil] encoding:NSUTF8StringEncoding]];
+        NSMutableDictionary *gen = [@{@"responseMimeType": @"application/json"} mutableCopy];
+        if (withSchema) gen[@"responseSchema"] = GeminiSchema(schema);
+        NSDictionary *body = @{@"systemInstruction": @{@"parts": @[@{@"text": sys}]},
+                               @"contents": @[@{@"role": @"user", @"parts": @[@{@"text": user}]}],
+                               @"generationConfig": gen};
+
+        NSString *model = [self geminiModel];
+        NSString *url = [NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent", model];
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+        req.HTTPMethod = @"POST";
+        req.timeoutInterval = 120;
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        [req setValue:key forHTTPHeaderField:@"x-goog-api-key"];
+        req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+
+        NSInteger status = 0;
+        NSDictionary *json = HTTPJSON(req, &status);
+        if (status == 404) {
+            // Model retired since we cached it: pick again.
+            [[NSUserDefaults standardUserDefaults] removeObjectForKey:kGeminiModelCacheKey];
+            continue;
+        }
+        if (status == 400 && withSchema) continue; // schema not accepted: retry with the schema in the prompt
+        if (status < 200 || status >= 300 || ![json isKindOfClass:[NSDictionary class]]) {
+            NSString *msg = [json isKindOfClass:[NSDictionary class]] ? json[@"error"][@"message"] : nil;
+            if (status == 429) msg = @"Gemini's free limit is used up for now. Try again in a minute (or tomorrow if the daily limit is reached).";
+            else if (status == 401 || status == 403) msg = @"Your Gemini API key was rejected. Check it in settings.";
+            if (error) *error = AIError(msg ?: [NSString stringWithFormat:@"Gemini request failed (HTTP %ld).", (long)status]);
+            return nil;
+        }
+        NSDictionary *cand = [json[@"candidates"] isKindOfClass:[NSArray class]] ? [json[@"candidates"] firstObject] : nil;
+        NSMutableString *text = [NSMutableString string];
+        for (NSDictionary *part in cand[@"content"][@"parts"]) {
+            if ([part[@"thought"] boolValue]) continue;
+            if ([part[@"text"] isKindOfClass:[NSString class]]) [text appendString:part[@"text"]];
+        }
+        // Tolerate a stray ```json fence.
+        NSRange open = [text rangeOfString:@"{"], close = [text rangeOfString:@"}" options:NSBackwardsSearch];
+        NSDictionary *result = nil;
+        if (open.location != NSNotFound && close.location != NSNotFound && close.location > open.location) {
+            NSString *body = [text substringWithRange:NSMakeRange(open.location, close.location - open.location + 1)];
+            result = [NSJSONSerialization JSONObjectWithData:[body dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+        }
+        if ([result isKindOfClass:[NSDictionary class]]) return result;
+        if (error) *error = AIError(@"Gemini's answer could not be read.");
+        return nil;
+    }
+    if (error) *error = AIError(@"Gemini could not be reached.");
+    return nil;
 }
 
 + (NSDictionary *)nameForRequest:(NSString *)prompt summary:(NSString *)summary tracks:(NSArray<NSString *> *)tracks error:(NSError **)error {
