@@ -22,6 +22,11 @@
 @interface YTMUListenLog : NSObject
 + (instancetype)shared;
 
+// The user can turn listening tracking off in AI Features. Off: nothing is
+// recorded, and what was recorded is still used until cleared.
++ (BOOL)isEnabled;
++ (void)setEnabled:(BOOL)enabled;
+
 // From the player hooks.
 - (void)playerAt:(double)position duration:(double)duration videoId:(NSString *)videoId;
 // From the touch hook and similar: the user is present.

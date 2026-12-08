@@ -33,6 +33,23 @@ static const NSUInteger kMaxPlays = 4000;
 
 @implementation YTMUListenLog
 
+static int sEnabled = -1; // -1 = not read yet
+
++ (BOOL)isEnabled {
+    if (sEnabled < 0) {
+        NSDictionary *prefs = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"YTMUltimate"];
+        sEnabled = [prefs[@"aiListenLogOff"] boolValue] ? 0 : 1;
+    }
+    return sEnabled == 1;
+}
+
++ (void)setEnabled:(BOOL)enabled {
+    NSMutableDictionary *prefs = [NSMutableDictionary dictionaryWithDictionary:[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"YTMUltimate"]];
+    prefs[@"aiListenLogOff"] = @(!enabled);
+    [[NSUserDefaults standardUserDefaults] setObject:prefs forKey:@"YTMUltimate"];
+    sEnabled = enabled ? 1 : 0;
+}
+
 + (instancetype)shared {
     static YTMUListenLog *s; static dispatch_once_t once;
     dispatch_once(&once, ^{ s = [YTMUListenLog new]; [s load]; [s observe]; });
@@ -115,7 +132,7 @@ static NSString *Kind(NSDictionary *p) { return [p[@"k"] isKindOfClass:[NSString
 #pragma mark - Player
 
 - (void)playerAt:(double)position duration:(double)duration videoId:(NSString *)videoId {
-    if (videoId.length != 11 || !isfinite(position)) return;
+    if (![YTMUListenLog isEnabled] || videoId.length != 11 || !isfinite(position)) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     @synchronized (self) {
         if (![videoId isEqualToString:self.curId]) {

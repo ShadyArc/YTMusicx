@@ -5,6 +5,7 @@
 #import "YTMUTasteMemory.h"
 #import "YTMUPlaylistEngine.h"
 #import "YTMUVibeInterpreter.h"
+#import "YTMUAIFeaturesController.h"
 
 static const NSUInteger kMaxLibraryTracks = 2500;
 
@@ -40,8 +41,10 @@ static const NSUInteger kMaxLibraryTracks = 2500;
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.removedItems = [NSMutableArray array];
 
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"xmark"]
-        style:UIBarButtonItemStylePlain target:self action:@selector(close)];
+    // Pushed from AI Features: the back button. Opened on its own: a close button.
+    if (self.navigationController.viewControllers.firstObject == self)
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"xmark"]
+            style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]
         style:UIBarButtonItemStylePlain target:self action:@selector(showSettings)];
 
@@ -64,6 +67,10 @@ static const NSUInteger kMaxLibraryTracks = 2500;
 
     [self.view addSubview:self.tableView];
     [self.view addSubview:self.toolbar];
+    if (self.initialPrompt.length) {
+        self.promptView.text = self.initialPrompt;
+        self.placeholderLabel.hidden = YES;
+    }
     [NSLayoutConstraint activateConstraints:@[
         [self.tableView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
@@ -502,45 +509,26 @@ static const NSUInteger kMaxLibraryTracks = 2500;
 #pragma mark - Settings
 
 - (void)showSettings {
-    NSString *provider = [YTMUAIClient provider];
-    BOOL claude = [provider isEqualToString:YTMUAIProviderClaude] && [YTMUAIClient isConfigured];
     NSString *message = [YTMUAIClient isConfigured]
-        ? [NSString stringWithFormat:@"Using %@ to understand requests and describe songs. Songs are always picked from your library and YouTube Music, never made up.", [YTMUAIClient providerName]]
-        : @"Running fully on your phone. A free Gemini key makes it understand looser requests and know songs better.";
+        ? [NSString stringWithFormat:@"Using %@ to understand requests.", [YTMUAIClient providerName]]
+        : @"Running fully on your phone.";
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"AI Playlist" message:message preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"What it has learned" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self showProfile]; }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Analyze my whole library now" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self analyzeNow]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"AI: which one to use" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self pickProvider]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:[YTMUAIClient geminiKey].length ? @"Gemini API key" : @"Add a free Gemini API key" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self askForKey:YTMUAIProviderGemini]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:[YTMUAIClient claudeKey].length ? @"Claude API key" : @"Add a Claude API key (paid)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self askForKey:YTMUAIProviderClaude]; }]];
-    if (claude) [sheet addAction:[UIAlertAction actionWithTitle:@"Claude model" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self pickModel]; }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Forget…" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { [self confirmReset]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"AI settings, keys and what it learned" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self openAIFeatures]; }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
-- (void)pickProvider {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Which AI?"
-        message:@"The AI only reads your request and describes songs. Picking songs and ordering them always happens on your phone."
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    NSString *current = [YTMUAIClient provider];
-    NSArray *options = @[@[YTMUAIProviderDevice, @"Phone only (no account, private)"],
-                         @[YTMUAIProviderGemini, @"Gemini (free key)"],
-                         @[YTMUAIProviderClaude, @"Claude (paid API key)"]];
-    for (NSArray *o in options) {
-        NSString *pid = o[0];
-        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@%@", [current isEqualToString:pid] ? @"✓ " : @"", o[1]]
-            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            BOOL needsKey = ([pid isEqualToString:YTMUAIProviderGemini] && ![YTMUAIClient geminiKey].length) ||
-                            ([pid isEqualToString:YTMUAIProviderClaude] && ![YTMUAIClient claudeKey].length);
-            if (needsKey) [self askForKey:pid];
-            else [YTMUAIClient setProvider:pid];
-        }]];
+- (void)openAIFeatures {
+    // Came from AI Features: go back to it instead of stacking another copy.
+    NSArray *stack = self.navigationController.viewControllers;
+    NSUInteger i = [stack indexOfObject:self];
+    if (i != NSNotFound && i > 0 && [stack[i - 1] isKindOfClass:[YTMUAIFeaturesController class]]) {
+        [self.navigationController popViewControllerAnimated:YES];
+        return;
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
-    [self presentViewController:sheet animated:YES completion:nil];
+    [self.navigationController pushViewController:[YTMUAIFeaturesController new] animated:YES];
 }
 
 - (void)analyzeNow {
@@ -558,87 +546,19 @@ static const NSUInteger kMaxLibraryTracks = 2500;
     });
 }
 
-- (void)askForKey:(NSString *)provider {
-    BOOL gemini = [provider isEqualToString:YTMUAIProviderGemini];
-    NSString *title = gemini ? @"Gemini API key (free)" : @"Claude API key (optional)";
-    NSString *message = gemini
-        ? @"Get a free key at aistudio.google.com (sign in with Google, then \"Get API key\"). No card needed. On the free tier Google may use what you send (your requests and song titles) to improve its products. The key stays in this device's Keychain."
-        : @"A key from console.anthropic.com. API use is billed by Anthropic separately from Claude Pro or Max subscriptions. The key stays in this device's Keychain.";
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
-        f.placeholder = gemini ? @"AIza…" : @"sk-ant-…";
-        f.secureTextEntry = YES;
-        f.autocorrectionType = UITextAutocorrectionTypeNo;
-        f.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        f.text = gemini ? [YTMUAIClient geminiKey] : [YTMUAIClient claudeKey];
-    }];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Remove key" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        if (gemini) [YTMUAIClient setGeminiKey:nil]; else [YTMUAIClient setClaudeKey:nil];
-        if ([[YTMUAIClient provider] isEqualToString:provider]) [YTMUAIClient setProvider:YTMUAIProviderDevice];
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        NSString *key = [a.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (gemini) [YTMUAIClient setGeminiKey:key]; else [YTMUAIClient setClaudeKey:key];
-    }]];
-    [self presentViewController:a animated:YES completion:nil];
-}
-
-- (void)pickModel {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Claude model" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    for (NSDictionary *m in [YTMUAIClient availableModels]) {
-        BOOL current = [m[@"id"] isEqualToString:[YTMUAIClient model]];
-        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@%@", current ? @"✓ " : @"", m[@"title"]]
-            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [YTMUAIClient setModel:m[@"id"]]; }]];
-    }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
-    [self presentViewController:sheet animated:YES completion:nil];
-}
-
-- (void)showProfile {
-    YTMUTasteMemory *memory = [YTMUTasteMemory shared];
-    NSMutableArray *parts = [NSMutableArray array];
-    NSString *aff = [memory topAffinitiesSummary], *rules = [memory standingRulesSummary];
-    if (aff.length) [parts addObject:aff];
-    if (rules.length) [parts addObject:[@"Always: " stringByAppendingString:rules]];
-    if (memory.profile.length) [parts addObject:memory.profile];
-    NSString *library = self.library ? [NSString stringWithFormat:@"\n%lu of %lu library songs analyzed.",
-        (unsigned long)[[YTMUFeatureStore shared] enrichedCountFor:self.library], (unsigned long)self.library.count] : @"";
-    NSString *text = parts.count ? [parts componentsJoinedByString:@"\n\n"] : @"Nothing yet. Save and rate a few playlists, and swipe away songs that don't fit.";
-    text = [text stringByAppendingFormat:@"\n\n%lu playlists remembered.%@", (unsigned long)memory.sessions.count, library];
-    NSDictionary *t = [[YTMUListenLog shared] totals];
-    NSInteger heard = [t[@"full"] integerValue] + [t[@"partial"] integerValue];
-    NSInteger ignored = [t[@"skip"] integerValue] + [t[@"sampled"] integerValue] + [t[@"unattended"] integerValue];
-    if (heard + ignored > 0)
-        text = [text stringByAppendingFormat:@"\n\nListening: %ld real listens counted. Not counted as liking: %@ skips, %@ quick previews, %@ played while you were away or asleep.",
-                (long)heard, t[@"skip"], t[@"sampled"], t[@"unattended"]];
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"What it has learned" message:text preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
-}
-
-- (void)confirmReset {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Forget what?"
-        message:@"Playlists you saved stay in your library." preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Learned taste (likes, dislikes, rules)" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        [[YTMUTasteMemory shared] reset];
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Listening log (skips, full listens)" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        [[YTMUListenLog shared] reset];
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Both" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        [[YTMUTasteMemory shared] reset];
-        [[YTMUListenLog shared] reset];
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:a animated:YES completion:nil];
-}
-
 - (void)close {
     self.closed = YES;
     [[YTMUFeatureStore shared] save];
     [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    // Popped back (not just covered by another screen): stop background work.
+    if (self.isMovingFromParentViewController || self.navigationController == nil) {
+        self.closed = YES;
+        [[YTMUFeatureStore shared] save];
+    }
 }
 
 #pragma mark - Table

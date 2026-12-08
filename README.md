@@ -30,7 +30,9 @@ The best fork of <a href="https://github.com/dayanch96/YTMusicUltimate">YTMusicU
 
 ## AI Playlist
 
-Open your account menu (tap your profile picture) and choose **AI Playlist**. Describe a vibe, like "chill indie for studying, female vocals, nothing too sad", and you get a playlist built from your own Liked Songs and history, plus a few new finds that match.
+Everything AI lives on one page, **AI Features**. Open it with the ✨ button in the top bar (next to cast and search), or from YTMusicUltimate settings → **AI Features**. There you can create a playlist, make a recent one again, choose the AI and add keys, see what's been learned from your listening, turn listening tracking off, hide the top-bar button, and clear what's been learned.
+
+Tap **Create an AI playlist** and describe a vibe, like "chill indie for studying, female vocals, nothing too sad", and you get a playlist built from your own Liked Songs and history, plus a few new finds that match.
 
 How it works:
 
@@ -53,9 +55,9 @@ Song details come from free public services: Deezer (BPM, loudness, year, genre,
 - **Previewed**: you jumped around inside the song to check it. Counts for nothing.
 - **Played while you were away**: autoplay ran on with no taps, seeks or pauses for 30 minutes and at least three songs, or the phone was locked at night (11 pm to 7 am) for 20 minutes. Songs before that point that played after your last touch are re-marked too, so falling asleep to music doesn't teach it anything.
 
-History songs it has seen you only skip or sleep through aren't used. Songs from before the tweak was installed are used with a weaker weight, since there's nothing to judge them by. The gear menu shows the counts and can clear the log.
+History songs it has seen you only skip or sleep through aren't used. Songs from before the tweak was installed are used with a weaker weight, since there's nothing to judge them by. AI Features shows the counts, can turn tracking off and can clear the log.
 
-**Optional AI.** Everything above works on your phone with no account. For better understanding of loose requests and better knowledge of songs, add an AI key in the gear menu:
+**Optional AI.** Everything above works on your phone with no account. For better understanding of loose requests and better knowledge of songs, add an AI key in AI Features:
 
 - **Gemini (free):** get a key at [aistudio.google.com](https://aistudio.google.com) with a Google account, no card. The app picks Google's current best free Flash model automatically. On the free tier Google may use what you send (your requests and song titles) to improve its products.
 - **Claude (paid):** an API key from console.anthropic.com. API use is billed separately from Claude Pro and Max subscriptions, which can't be used here.

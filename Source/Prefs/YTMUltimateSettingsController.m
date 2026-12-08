@@ -1,4 +1,5 @@
 #import "YTMUltimateSettingsController.h"
+#import "../AIPlaylist/YTMUAIFeaturesController.h"
 
 @implementation YTMUltimateSettingsController
 
@@ -46,17 +47,18 @@
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 4;
+    return 5;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return section == 3 ? LOC(@"LINKS") : nil;
+    if (section == 2) return @"AI";
+    return section == 4 ? LOC(@"LINKS") : nil;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) {
         return LOC(@"RESTART_FOOTER");
-    } if (section == 3) {
+    } if (section == 4) {
         NSDictionary *infoDictionary = [[NSBundle mainBundle] infoDictionary];
         NSString *appVersion = infoDictionary[@"CFBundleShortVersionString"];
         return [NSString stringWithFormat:@"\nYouTubeMusic: v%@\nYTMusicUltimate: v%@", appVersion, @(OS_STRINGIFY(TWEAK_VERSION))];
@@ -66,7 +68,7 @@
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section {
-    if (section == 3) {
+    if (section == 4) {
         UITableViewHeaderFooterView *footer = (UITableViewHeaderFooterView *)view;
         footer.textLabel.textAlignment = NSTextAlignmentCenter;
     }
@@ -81,6 +83,8 @@
         case 2:
             return 1;
         case 3:
+            return 1;
+        case 4:
             return 4;
         default:
             return 0;
@@ -141,6 +145,18 @@
     }
 
     if (indexPath.section == 2) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"aiSection"];
+        cell.textLabel.text = @"AI Features";
+        cell.detailTextLabel.text = @"AI playlists, songs like…, AI keys, learning from your listening";
+        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+        cell.detailTextLabel.numberOfLines = 0;
+        cell.imageView.image = [UIImage systemImageNamed:@"sparkles"];
+        cell.imageView.tintColor = [UIColor colorWithRed:230/255.0 green:75/255.0 blue:75/255.0 alpha:1];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
+
+    if (indexPath.section == 3) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"cacheSection"];
 
         cell.textLabel.text = LOC(@"CLEAR_CACHE");
@@ -159,7 +175,7 @@
         return cell;
     }
 
-    if (indexPath.section == 3) {
+    if (indexPath.section == 4) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"linkSection"];
 
         NSArray *settingsData = @[
@@ -223,7 +239,11 @@
         }
     }
 
-    if (indexPath.section == 2 && indexPath.row == 0) {
+    if (indexPath.section == 2) {
+        [self.navigationController pushViewController:[YTMUAIFeaturesController new] animated:YES];
+    }
+
+    if (indexPath.section == 3 && indexPath.row == 0) {
         UIActivityIndicatorView *activityIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
         activityIndicator.color = [UIColor labelColor];
         [activityIndicator startAnimating];
@@ -235,12 +255,12 @@
             [[NSFileManager defaultManager] removeItemAtPath:cachePath error:nil];
 
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:0 inSection:2]] withRowAnimation:UITableViewRowAnimationNone];
+                [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:0 inSection:3]] withRowAnimation:UITableViewRowAnimationNone];
             });
         });
     }
 
-    if (indexPath.section == 3) {
+    if (indexPath.section == 4) {
         NSArray *urls = @[@"https://twitter.com/ginsudev",
                         @"https://twitter.com/dayanch96",
                         @"https://discord.gg/VN9ZSeMhEW",
