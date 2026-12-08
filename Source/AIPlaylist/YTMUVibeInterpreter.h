@@ -33,6 +33,9 @@
 + (YTMUVibeQuery *)localInterpret:(NSString *)prompt sources:(NSUInteger)sources;
 + (YTMURefinement *)localRefine:(YTMUVibeQuery *)query with:(NSString *)text currentTitles:(NSArray<NSString *> *)titles;
 
+// "sinhala" for "si": the name to search YouTube Music with. Nil if unknown.
++ (NSString *)languageName:(NSString *)code;
+
 // Genre words and the metadata genres they match.
 + (NSArray<NSString *> *)genreSynonyms:(NSString *)genre;
 @end

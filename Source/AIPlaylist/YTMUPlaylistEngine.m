@@ -6,6 +6,11 @@
 
 static const double kRejected = -1000;
 
+@interface YTMUPlaylistItem ()
+// Came up when searching YouTube Music for the requested language, so it's in it.
+@property (nonatomic) BOOL fromLanguageSearch;
+@end
+
 @implementation YTMUPlaylistItem
 - (NSString *)label {
     NSString *artist = self.features.artist.length ? self.features.artist : self.track.artist;
@@ -31,6 +36,11 @@ static BOOL SameArtist(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
 @property (nonatomic, strong) NSSet<NSString *> *seedIds, *seedArtists;
 @property (nonatomic, strong) NSMutableSet<NSString *> *radioArtists;
 @property (nonatomic, copy) NSArray<NSString *> *preparedSeeds;
+// Language: what each artist sings in (from songs we're sure about), and
+// whether there are enough sure matches to leave out songs of unknown language.
+@property (nonatomic, strong) NSDictionary<NSString *, NSString *> *artistLanguages;
+@property (nonatomic) BOOL strictLanguage;
+@property (nonatomic, strong) NSMutableSet<NSString *> *languageSearched;
 @end
 
 @implementation YTMUPlaylistEngine
@@ -41,6 +51,7 @@ static BOOL SameArtist(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
         _candidates = [NSMutableArray array];
         _discoveryFetchedFor = [NSMutableSet set];
         _radioArtists = [NSMutableSet set];
+        _languageSearched = [NSMutableSet set];
         _seedItems = @[]; _seedIds = [NSSet set]; _seedArtists = [NSSet set];
     }
     return self;
@@ -52,6 +63,101 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     for (NSString *syn in [YTMUVibeInterpreter genreSynonyms:genre])
         for (NSString *g in songGenres) if ([g containsString:syn]) return YES;
     return NO;
+}
+
+#pragma mark - Language
+
+// The language a title is written in, from its script (Sinhala, Tamil, Hangul…).
+// Latin-script titles say nothing, since many languages are written in English letters.
+static NSString *ScriptLanguage(NSString *text) {
+    static const struct { unichar lo, hi; const char *code; } ranges[] = {
+        {0x0D80, 0x0DFF, "si"}, {0x0B80, 0x0BFF, "ta"}, {0x0D00, 0x0D7F, "ml"}, {0x0C00, 0x0C7F, "te"},
+        {0x0C80, 0x0CFF, "kn"}, {0x0980, 0x09FF, "bn"}, {0x0A00, 0x0A7F, "pa"}, {0x0A80, 0x0AFF, "gu"},
+        {0x0900, 0x097F, "hi"}, {0x0E00, 0x0E7F, "th"}, {0x0E80, 0x0EFF, "lo"}, {0x1000, 0x109F, "my"},
+        {0x1780, 0x17FF, "km"}, {0xAC00, 0xD7AF, "ko"}, {0x1100, 0x11FF, "ko"}, {0x3040, 0x30FF, "ja"},
+        {0x4E00, 0x9FFF, "zh"}, {0x0600, 0x06FF, "ar"}, {0x0590, 0x05FF, "he"}, {0x0370, 0x03FF, "el"},
+        {0x0400, 0x04FF, "ru"},
+    };
+    const NSUInteger n = sizeof(ranges) / sizeof(ranges[0]);
+    NSUInteger counts[sizeof(ranges) / sizeof(ranges[0])] = {0};
+    NSUInteger len = MIN(text.length, (NSUInteger)200);
+    for (NSUInteger i = 0; i < len; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c < 0x0370) continue;
+        for (NSUInteger r = 0; r < n; r++) if (c >= ranges[r].lo && c <= ranges[r].hi) { counts[r]++; break; }
+    }
+    NSUInteger best = NSNotFound, most = 1;
+    for (NSUInteger r = 0; r < n; r++) if (counts[r] > most) { most = counts[r]; best = r; }
+    if (best == NSNotFound) return nil;
+    // Japanese titles mix kana with kanji: any kana means Japanese.
+    NSString *code = @(ranges[best].code);
+    if ([code isEqualToString:@"zh"]) for (NSUInteger r = 0; r < n; r++) if (counts[r] && !strcmp(ranges[r].code, "ja")) return @"ja";
+    return code;
+}
+
+// Same language, allowing for shared scripts (Devanagari, Arabic script).
+static BOOL SameLanguage(NSString *a, NSString *b) {
+    if (!a || !b) return NO;
+    if ([a isEqualToString:b]) return YES;
+    NSSet *devanagari = [NSSet setWithObjects:@"hi", @"mr", @"ne", nil], *arabic = [NSSet setWithObjects:@"ar", @"ur", @"fa", nil];
+    return ([devanagari containsObject:a] && [devanagari containsObject:b]) || ([arabic containsObject:a] && [arabic containsObject:b]);
+}
+
+static BOOL LanguageIn(NSString *lang, NSArray<NSString *> *list) {
+    for (NSString *l in list) if (SameLanguage(lang, l)) return YES;
+    return NO;
+}
+
+// What we know about a song's language, most reliable first. Lyrics detection is
+// last among the song's own signals: lyrics in English letters often fool it.
+- (NSArray<NSString *> *)languageEvidence:(YTMUPlaylistItem *)it {
+    NSMutableArray *out = [NSMutableArray array];
+    NSString *script = ScriptLanguage([NSString stringWithFormat:@"%@ %@", it.track.title ?: @"", it.track.artist ?: @""]);
+    if (script) [out addObject:script];
+    if (it.fromLanguageSearch && self.query.languages.firstObject) [out addObject:self.query.languages.firstObject];
+    if (it.features.language.length) [out addObject:it.features.language];
+    NSString *artistLang = self.artistLanguages[it.features.artist.lowercaseString ?: @""];
+    if (artistLang) [out addObject:artistLang];
+    return out;
+}
+
+// 1 = in a wanted language, -1 = known to be in another one, 0 = unknown.
+- (NSInteger)languageMatch:(YTMUPlaylistItem *)it {
+    NSArray *evidence = [self languageEvidence:it];
+    if (!evidence.count) return 0;
+    for (NSString *l in evidence) if (LanguageIn(l, self.query.languages)) return 1;
+    return -1;
+}
+
+// Before scoring: learn each artist's language from the songs we're sure about,
+// so their other songs (often titled in English letters) count too.
+- (void)prepareLanguages {
+    YTMUVibeQuery *q = self.query;
+    if (!q.languages.count && !q.excludeLanguages.count) { self.artistLanguages = nil; self.strictLanguage = NO; return; }
+    NSMutableDictionary<NSString *, NSCountedSet *> *votes = [NSMutableDictionary dictionary];
+    for (YTMUPlaylistItem *it in self.candidates) {
+        NSString *artist = it.features.artist.lowercaseString;
+        if (!artist.length) continue;
+        NSString *sure = ScriptLanguage([NSString stringWithFormat:@"%@ %@", it.track.title ?: @"", it.track.artist ?: @""]);
+        if (!sure && it.fromLanguageSearch) sure = q.languages.firstObject;
+        if (!sure && it.features.aiKnown && it.features.language.length) sure = it.features.language;
+        if (!sure) continue;
+        if (!votes[artist]) votes[artist] = [NSCountedSet set];
+        [votes[artist] addObject:sure];
+    }
+    NSMutableDictionary *langs = [NSMutableDictionary dictionary];
+    for (NSString *artist in votes) {
+        NSCountedSet *set = votes[artist];
+        NSString *top = nil; NSUInteger most = 0, total = 0;
+        for (NSString *l in set) { NSUInteger c = [set countForObject:l]; total += c; if (c > most) { most = c; top = l; } }
+        if (top && most * 2 > total) langs[artist] = top;
+    }
+    self.artistLanguages = langs;
+
+    // Enough songs surely in the language: leave out the ones we can't tell.
+    NSUInteger sure = 0;
+    if (q.languages.count) for (YTMUPlaylistItem *it in self.candidates) if ([self languageMatch:it] == 1) sure++;
+    self.strictLanguage = q.languages.count && sure >= MAX((NSUInteger)10, q.count);
 }
 
 // Hard filters: things the user ruled out. Unknown values pass (and get a
@@ -67,8 +173,14 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     for (NSString *g in q.excludeGenres) if (GenreMatches(f.genres, g)) return NO;
     if (!q.allowExplicit && f.explicitFlag == 1) return NO;
     if (f.year > 0 && ((q.yearFrom && f.year < q.yearFrom) || (q.yearTo && f.year > q.yearTo))) return NO;
-    if (f.language && q.languages.count && ![q.languages containsObject:f.language]) return NO;
-    if (f.language && [q.excludeLanguages containsObject:f.language]) return NO;
+    if (q.languages.count) {
+        NSInteger m = [self languageMatch:it];
+        if (m < 0 || (m == 0 && self.strictLanguage)) return NO;
+    }
+    if (q.excludeLanguages.count) {
+        NSArray *evidence = [self languageEvidence:it];
+        if (evidence.count && LanguageIn(evidence.firstObject, q.excludeLanguages)) return NO;
+    }
     if ([q.vocals isEqualToString:@"instrumental"] && f.instrumental == 0) return NO;
     if (([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]) && f.vocalGender &&
         ![f.vocalGender isEqualToString:@"group"] && ![f.vocalGender isEqualToString:q.vocals]) return NO;
@@ -87,6 +199,7 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     YTMUVibeQuery *q = self.query;
     YTMUTasteMemory *memory = [YTMUTasteMemory shared];
 
+    [self prepareLanguages];
     // Vector similarity, rescaled within this pool so it's comparable to the other terms.
     NSUInteger n = items.count;
     double *sims = calloc(n ? n : 1, sizeof(double));
@@ -116,7 +229,8 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
                 if (s.length > 2 && [[f searchableText] containsString:s]) { hit = YES; break; }
             extra += hit ? 0.35 : (f.genres.count ? -0.2 : -0.05);
         }
-        if (q.languages.count && !f.language) extra -= 0.08;
+        // The language asked for matters more than anything else about the vibe.
+        if (q.languages.count) extra += [self languageMatch:it] == 1 ? 0.45 : -0.3;
         if (([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]))
             extra += !f.vocalGender ? -0.1 : [f.vocalGender isEqualToString:@"group"] ? -0.15 : 0.1;
         if ([q.vocals isEqualToString:@"instrumental"]) extra += f.instrumental == 1 ? 0.15 : -0.2;
@@ -373,6 +487,62 @@ static NSString *Norm(NSString *s) {
     [self score:self.candidates];
 }
 
+// "Sinhala songs", "Korean ballads": search YouTube Music in that language,
+// since song details rarely say what language a song is in. The results are new
+// finds in the right language, and their artists identify the user's own songs
+// in it too (including ones titled in English letters).
+- (void)addLanguageSearch:(void (^)(NSString *))status {
+    YTMUVibeQuery *q = self.query;
+    if (!q.languages.count) return;
+    NSString *decade = nil;
+    if (q.yearFrom > 0 && (!q.yearTo || q.yearTo - q.yearFrom <= 12)) decade = [NSString stringWithFormat:@"%lds", (long)(q.yearFrom / 10 * 10)];
+    BOOL classic = NO;
+    for (NSString *w in @[@"classic", @"old", @"oldies", @"retro", @"golden", @"evergreen", @"throwback"])
+        if ([q.prompt.lowercaseString containsString:w]) { classic = YES; break; }
+
+    NSMutableOrderedSet<NSString *> *searches = [NSMutableOrderedSet orderedSet];
+    for (NSString *code in [q.languages subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)2, q.languages.count))]) {
+        NSString *name = [YTMUVibeInterpreter languageName:code];
+        if (!name) continue;
+        if (decade) [searches addObject:[NSString stringWithFormat:@"%@ songs %@", name, decade]];
+        if (classic) [searches addObject:[NSString stringWithFormat:@"classic %@ songs", name]];
+        if (q.genres.firstObject) [searches addObject:[NSString stringWithFormat:@"%@ %@ songs", name, q.genres.firstObject]];
+        if (q.moods.firstObject) [searches addObject:[NSString stringWithFormat:@"%@ %@ songs", q.moods.firstObject, name]];
+        [searches addObject:[NSString stringWithFormat:@"%@ songs", name]];
+        [searches addObject:[NSString stringWithFormat:@"best %@ songs", name]];
+    }
+    [searches minusSet:self.languageSearched];
+    if (!searches.count) return;
+
+    NSMutableDictionary<NSString *, YTMUPlaylistItem *> *byId = [NSMutableDictionary dictionary];
+    for (YTMUPlaylistItem *it in self.candidates) byId[it.track.videoId] = it;
+    NSMutableArray<YTMUTrack *> *fresh = [NSMutableArray array];
+    NSUInteger done = 0;
+    for (NSString *search in searches) {
+        if (done++ >= 5) break;
+        [self.languageSearched addObject:search];
+        if (status) status([NSString stringWithFormat:@"Searching YouTube Music for “%@”…", search]);
+        for (YTMUTrack *t in [YTMUInnerTube searchSongs:search limit:25 error:nil] ?: @[]) {
+            if (!t.videoId.length) continue;
+            YTMUPlaylistItem *known = byId[t.videoId];
+            if (known) { known.fromLanguageSearch = YES; continue; } // one of their own: now we know its language
+            if (!t.source) t.source = @"discovery";
+            YTMUPlaylistItem *it = [YTMUPlaylistItem new];
+            it.track = t; it.discovery = YES; it.fromLanguageSearch = YES;
+            byId[t.videoId] = it;
+            [fresh addObject:t];
+        }
+    }
+    if (!fresh.count) { [self score:self.candidates]; return; }
+    NSArray *features = [[YTMUFeatureStore shared] baseFeaturesFor:fresh];
+    for (NSUInteger i = 0; i < fresh.count; i++) {
+        YTMUPlaylistItem *it = byId[fresh[i].videoId];
+        it.features = features[i];
+        [self.candidates addObject:it];
+    }
+    [self score:self.candidates];
+}
+
 // With an AI key: have it label the likely songs (mood, energy, genre) where
 // it knows them. The AI only describes songs; it never picks them.
 - (void)labelTop:(NSUInteger)k status:(void (^)(NSString *))status {
@@ -404,6 +574,7 @@ static NSString *Norm(NSString *s) {
         [self.candidates addObject:it];
     }
     [self score:self.candidates];
+    [self addLanguageSearch:status];
 
     // Real metadata (BPM, year, genre, lyrics…) for the most likely songs.
     [self enrichTop:MAX(120, query.count * 5) status:status label:@"Looking up song details" seconds:60];
@@ -553,6 +724,7 @@ static NSString *Norm(NSString *s) {
             [self addDiscovery:status]; // radio of the new seed
         }
         [self score:self.candidates];
+        [self addLanguageSearch:status]; // "make it Tamil instead": search in that language (no-op if already done)
         if (![oldVocals isEqualToString:r.query.vocals]) {
             [self enrichTop:80 status:status label:@"Checking vocals" seconds:45];
             [self score:self.candidates];

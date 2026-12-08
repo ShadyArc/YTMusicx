@@ -33,11 +33,40 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *Genres(void) {
     return g;
 }
 
+// Language names people type -> ISO 639-1 code. Also words that mean a
+// language's music scene ("baila", "bollywood", "kpop").
 static NSDictionary<NSString *, NSString *> *Languages(void) {
-    return @{@"english": @"en", @"hindi": @"hi", @"spanish": @"es", @"french": @"fr", @"korean": @"ko",
-             @"japanese": @"ja", @"punjabi": @"pa", @"tamil": @"ta", @"telugu": @"te", @"urdu": @"ur",
-             @"arabic": @"ar", @"portuguese": @"pt", @"german": @"de", @"italian": @"it", @"turkish": @"tr",
-             @"russian": @"ru", @"chinese": @"zh", @"bengali": @"bn", @"marathi": @"mr", @"indonesian": @"id"};
+    static NSDictionary *m; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        m = @{@"english": @"en", @"hindi": @"hi", @"spanish": @"es", @"french": @"fr", @"korean": @"ko",
+              @"japanese": @"ja", @"punjabi": @"pa", @"tamil": @"ta", @"telugu": @"te", @"urdu": @"ur",
+              @"arabic": @"ar", @"portuguese": @"pt", @"german": @"de", @"italian": @"it", @"turkish": @"tr",
+              @"russian": @"ru", @"chinese": @"zh", @"mandarin": @"zh", @"cantonese": @"zh", @"bengali": @"bn", @"bangla": @"bn",
+              @"marathi": @"mr", @"indonesian": @"id", @"sinhala": @"si", @"sinhalese": @"si", @"malayalam": @"ml",
+              @"kannada": @"kn", @"gujarati": @"gu", @"nepali": @"ne", @"thai": @"th", @"vietnamese": @"vi",
+              @"filipino": @"tl", @"tagalog": @"tl", @"malay": @"ms", @"persian": @"fa", @"farsi": @"fa",
+              @"hebrew": @"he", @"greek": @"el", @"polish": @"pl", @"dutch": @"nl", @"swedish": @"sv",
+              @"norwegian": @"no", @"danish": @"da", @"finnish": @"fi", @"ukrainian": @"uk", @"romanian": @"ro",
+              @"hungarian": @"hu", @"czech": @"cs", @"swahili": @"sw", @"burmese": @"my", @"khmer": @"km",
+              @"baila": @"si", @"bollywood": @"hi", @"kollywood": @"ta", @"tollywood": @"te", @"mollywood": @"ml",
+              @"kpop": @"ko", @"jpop": @"ja", @"cpop": @"zh", @"opm": @"tl"};
+    });
+    return m;
+}
+
+static NSDictionary<NSString *, NSString *> *LanguageNames(void) {
+    static NSDictionary *m; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        m = @{@"en": @"english", @"hi": @"hindi", @"es": @"spanish", @"fr": @"french", @"ko": @"korean", @"ja": @"japanese",
+              @"pa": @"punjabi", @"ta": @"tamil", @"te": @"telugu", @"ur": @"urdu", @"ar": @"arabic", @"pt": @"portuguese",
+              @"de": @"german", @"it": @"italian", @"tr": @"turkish", @"ru": @"russian", @"zh": @"chinese", @"bn": @"bengali",
+              @"mr": @"marathi", @"id": @"indonesian", @"si": @"sinhala", @"ml": @"malayalam", @"kn": @"kannada",
+              @"gu": @"gujarati", @"ne": @"nepali", @"th": @"thai", @"vi": @"vietnamese", @"tl": @"filipino", @"ms": @"malay",
+              @"fa": @"persian", @"he": @"hebrew", @"el": @"greek", @"pl": @"polish", @"nl": @"dutch", @"sv": @"swedish",
+              @"no": @"norwegian", @"da": @"danish", @"fi": @"finnish", @"uk": @"ukrainian", @"ro": @"romanian",
+              @"hu": @"hungarian", @"cs": @"czech", @"sw": @"swahili", @"my": @"burmese", @"km": @"khmer"};
+    });
+    return m;
 }
 
 // Word -> @[energy, valence, label]. -1 means "no opinion".
@@ -223,6 +252,10 @@ static NSArray<NSString *> *ExtractSeeds(NSString *prompt, NSString **remaining)
 }
 
 @implementation YTMUVibeInterpreter
+
++ (NSString *)languageName:(NSString *)code {
+    return code.length ? LanguageNames()[code.lowercaseString] : nil;
+}
 
 + (NSArray<NSString *> *)genreSynonyms:(NSString *)genre {
     return Genres()[genre] ?: @[genre];
