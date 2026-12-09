@@ -36,6 +36,11 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 @property (atomic, strong) NSData *embedding;     // normalized float vector
 @property (nonatomic) BOOL metadataDone, detailsDone, lyricsDone, genderDone;
 @property (atomic, copy) NSString *deezerId;      // Deezer track, once found
+@property (nonatomic) NSUInteger duration;           // length on YouTube Music in seconds, 0 = unknown
+@property (atomic, copy) NSString *version;       // which recording: "live", "remix", "sped up"…; "" = the usual one
+@property (nonatomic) NSInteger rank;                // Deezer's popularity rank, 0 = unknown
+@property (atomic, copy) NSString *isrc;          // the recording's ISRC from Deezer, nil = unknown
+@property (atomic, copy) NSString *previewURL;    // Deezer's 30-second preview; the link expires, so it isn't saved
 // Labels from the optional AI (only for songs it says it knows).
 @property (nonatomic) BOOL aiDone, aiKnown;
 @property (nonatomic) double aiEnergy, aiValence;
@@ -86,6 +91,14 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
            progress:(void (^)(NSUInteger done, NSUInteger total))progress
          shouldStop:(BOOL (^)(void))shouldStop;
 - (void)labelWithAI:(NSArray<YTMUTrack *> *)tracks shouldStop:(BOOL (^)(void))shouldStop;
+
+// Which Deezer search result is this song, or nil: the same artist, the same
+// recording (version: "live", "remix"… or "" for the usual one; a live or sped-up
+// version is only taken when it's asked for), the same title (a title that starts
+// the same only when none is the same), and, when both lengths are known, a length
+// within max(10 s, 8%).
++ (NSDictionary *)pickDeezerHit:(NSArray *)hits title:(NSString *)title version:(NSString *)version
+                         artist:(NSString *)artist duration:(NSUInteger)duration;
 
 // Songs with everything looked up (YTMULookupAll).
 - (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks;

@@ -7,6 +7,7 @@
 @property (nonatomic, copy) NSString *artist;   // artist / album / extra info, joined
 @property (nonatomic, copy) NSString *source;   // "liked", "history" or "discovery"
 @property (nonatomic) NSUInteger playCount;      // times seen in history
+@property (nonatomic) NSUInteger duration;       // length in seconds, 0 = unknown
 - (NSDictionary *)dictionaryValue;
 + (instancetype)trackWithDictionary:(NSDictionary *)dict;
 @end

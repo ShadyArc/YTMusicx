@@ -39,6 +39,61 @@ static NSString *Normalize(NSString *s) {
     return out;
 }
 
+// A title's decorations, joined: its (…) and […] parts and what follows its last
+// " - ". *base gets the title without them, and without the artist's name in front
+// ("Artist - Song" video titles).
+static NSString *Decorations(NSString *title, NSString *artist, NSString **base) {
+    static NSRegularExpression *groups; static dispatch_once_t once;
+    dispatch_once(&once, ^{ groups = [NSRegularExpression regularExpressionWithPattern:@"[\\(\\[]([^\\)\\]]*)[\\)\\]]" options:0 error:nil]; });
+    NSString *t = title ?: @"";
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    NSMutableString *plain = [NSMutableString string];
+    NSUInteger at = 0;
+    for (NSTextCheckingResult *m in [groups matchesInString:t options:0 range:NSMakeRange(0, t.length)]) {
+        [plain appendString:[t substringWithRange:NSMakeRange(at, m.range.location - at)]];
+        [parts addObject:[t substringWithRange:[m rangeAtIndex:1]]];
+        at = NSMaxRange(m.range);
+    }
+    [plain appendString:[t substringFromIndex:at]];
+    NSString *rest = plain;
+    NSRange first = [rest rangeOfString:@" - "];
+    NSString *who = Normalize(artist);
+    if (first.location != NSNotFound && who.length && [Normalize([rest substringToIndex:first.location]) containsString:who])
+        rest = [rest substringFromIndex:NSMaxRange(first)];
+    NSRange dash = [rest rangeOfString:@" - " options:NSBackwardsSearch];
+    if (dash.location != NSNotFound && dash.location > 0) {
+        [parts addObject:[rest substringFromIndex:NSMaxRange(dash)]];
+        rest = [rest substringToIndex:dash.location];
+    }
+    if (base) *base = [rest stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    return [parts componentsJoinedByString:@" "];
+}
+
+// The words in text that mean another recording of a song, in a fixed order:
+// "live", "remix", "live acoustic"… "" when there are none. "Remastered", "radio
+// edit", "feat." and the like are the same recording, or close enough.
+static NSString *VersionWords(NSString *text) {
+    static NSArray<NSArray *> *words; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray *w = [NSMutableArray array];
+        for (NSArray *pair in @[@[@"live", @"\\blive\\b"], @[@"remix", @"\\bremix"], @[@"acoustic", @"\\bacoustic\\b"],
+                                @[@"sped up", @"\\bspee?d[ -]?up\\b"], @[@"slowed", @"\\bslowed\\b"], @[@"nightcore", @"\\bnightcore\\b"],
+                                @[@"instrumental", @"\\binstrumental\\b"], @[@"karaoke", @"\\bkaraoke\\b"], @[@"cover", @"\\bcover\\b"],
+                                @[@"unplugged", @"\\bunplugged\\b"], @[@"demo", @"\\bdemo\\b"], @[@"reprise", @"\\breprise\\b"],
+                                @[@"orchestral", @"\\borchestra"], @[@"piano", @"\\bpiano\\b"], @[@"lofi", @"\\blo[ -]?fi\\b"],
+                                @[@"8d", @"\\b8d\\b"], @[@"a cappella", @"\\ba ?capp?ella\\b"]]) {
+            NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pair[1] options:NSRegularExpressionCaseInsensitive error:nil];
+            if (re) [w addObject:@[pair[0], re]];
+        }
+        words = w;
+    });
+    if (!text.length) return @"";
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    for (NSArray *w in words)
+        if ([(NSRegularExpression *)w[1] firstMatchInString:text options:0 range:NSMakeRange(0, text.length)]) [found addObject:w[0]];
+    return [found componentsJoinedByString:@" "];
+}
+
 static NSString *EncParam(NSString *s) {
     NSMutableCharacterSet *allowed = [[NSCharacterSet alphanumericCharacterSet] mutableCopy];
     [allowed addCharactersInString:@"-._~"];
@@ -104,6 +159,10 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
         @"energy": @(self.energy), @"valence": @(self.valence),
         @"md": @(self.metadataDone), @"dd": @(self.detailsDone), @"ly": @(self.lyricsDone), @"gd": @(self.genderDone)} mutableCopy];
     if (self.deezerId) d[@"dz"] = self.deezerId;
+    if (self.duration) d[@"dur"] = @(self.duration);
+    if (self.version.length) d[@"ver"] = self.version;
+    if (self.rank) d[@"rk"] = @(self.rank);
+    if (self.isrc) d[@"isrc"] = self.isrc;
     if (self.lyrics) d[@"lyrics"] = self.lyrics;
     if (self.vocalGender) d[@"gender"] = self.vocalGender;
     if (self.language) d[@"lang"] = self.language;
@@ -128,6 +187,11 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     // Earlier builds looked up BPM together with the rest.
     f.detailsDone = d[@"dd"] ? [d[@"dd"] boolValue] : f.metadataDone;
     f.deezerId = [d[@"dz"] isKindOfClass:[NSString class]] ? d[@"dz"] : nil;
+    // Added later: missing in songs saved by earlier builds.
+    f.duration = [d[@"dur"] isKindOfClass:[NSNumber class]] && [d[@"dur"] integerValue] > 0 ? [d[@"dur"] unsignedIntegerValue] : 0;
+    f.version = [d[@"ver"] isKindOfClass:[NSString class]] ? d[@"ver"] : nil; // nil: read again from the title
+    f.rank = [d[@"rk"] isKindOfClass:[NSNumber class]] ? [d[@"rk"] integerValue] : 0;
+    f.isrc = [d[@"isrc"] isKindOfClass:[NSString class]] ? d[@"isrc"] : nil;
     f.lyrics = d[@"lyrics"]; f.vocalGender = d[@"gender"]; f.language = d[@"lang"]; f.embedding = d[@"emb"];
     f.sound = [YTMUSoundLabels labelsWithDictionary:d[@"snd"]]; // nil when missing or from another model
     NSDictionary *ai = d[@"ai"];
@@ -340,8 +404,16 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
             f.videoId = t.videoId;
             f.title = CleanTitle(t.title);
             f.artist = PrimaryArtist(t.artist);
+            f.duration = t.duration;
+            f.version = VersionWords(Decorations(t.title, f.artist, NULL));
             [self recompute:f];
             @synchronized (self) { self.features[t.videoId] = f; self.dirty = YES; }
+        } else {
+            // Saved by an earlier build, or the length wasn't known then.
+            BOOL changed = NO;
+            if (!f.duration && t.duration) { f.duration = t.duration; changed = YES; }
+            if (!f.version) { f.version = VersionWords(Decorations(t.title, f.artist, NULL)); if (f.version.length) changed = YES; }
+            if (changed) @synchronized (self) { self.dirty = YES; }
         }
         [out addObject:f];
     }
@@ -467,20 +539,45 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
 
 // Deezer: release year, album genres and the explicit flag. One search, plus the
 // album (cached, so songs from the same album cost nothing more).
++ (NSDictionary *)pickDeezerHit:(NSArray *)hits title:(NSString *)title version:(NSString *)version
+                         artist:(NSString *)artist duration:(NSUInteger)duration {
+    if (![hits isKindOfClass:[NSArray class]]) return nil;
+    NSString *wantBase = nil;
+    Decorations(title, artist, &wantBase);
+    NSString *wantFull = Normalize(title), *wantTitle = Normalize(wantBase), *wantArtist = Normalize(artist);
+    NSString *wantVersion = VersionWords(version);
+    if (!wantTitle.length) return nil;
+    NSDictionary *best = nil;
+    int bestScore = 0;
+    for (NSDictionary *t in hits) {
+        if (![t isKindOfClass:[NSDictionary class]] || ![t[@"title"] isKindOfClass:[NSString class]]) continue;
+        id a = [t[@"artist"] isKindOfClass:[NSDictionary class]] ? t[@"artist"][@"name"] : nil;
+        NSString *name = [a isKindOfClass:[NSString class]] ? a : @"", *hitArtist = Normalize(name);
+        if (wantArtist.length && !(hitArtist.length && ([hitArtist containsString:wantArtist] || [wantArtist containsString:hitArtist]))) continue;
+        // The same recording: Deezer puts "(Live)" in title_version, or in the title itself.
+        NSString *base = nil, *decor = Decorations(t[@"title"], name, &base);
+        NSString *tv = [t[@"title_version"] isKindOfClass:[NSString class]] ? t[@"title_version"] : @"";
+        if (![VersionWords([NSString stringWithFormat:@"%@ %@", decor, tv]) isEqualToString:wantVersion]) continue;
+        NSInteger seconds = [t[@"duration"] isKindOfClass:[NSNumber class]] ? [t[@"duration"] integerValue] : 0;
+        if (duration && seconds > 0 && fabs((double)seconds - (double)duration) > MAX(10.0, 0.08 * duration)) continue;
+        NSString *hitTitle = Normalize(base);
+        if (!hitTitle.length) continue;
+        int score = [Normalize(t[@"title"]) isEqualToString:wantFull] ? 3 : [hitTitle isEqualToString:wantTitle] ? 2
+                  : ([hitTitle hasPrefix:wantTitle] || [wantTitle hasPrefix:hitTitle]) ? 1 : 0;
+        if (score > bestScore) { best = t; bestScore = score; }
+        if (score == 3) break;
+    }
+    return best;
+}
+
 - (void)lookUpMetadata:(YTMUSongFeatures *)f {
     NSString *q1 = [NSString stringWithFormat:@"artist:\"%@\" track:\"%@\"", f.artist ?: @"", f.title ?: @""];
     NSString *q2 = [NSString stringWithFormat:@"%@ %@", f.artist ?: @"", f.title ?: @""];
     NSDictionary *hit = nil;
-    NSString *wantTitle = Normalize(f.title), *wantArtist = Normalize(f.artist);
     for (NSString *q in @[q1, q2]) {
-        NSDictionary *res = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/search?limit=5&q=%@", EncParam(q)], kDeezerPace, NULL);
-        for (NSDictionary *t in ([res[@"data"] isKindOfClass:[NSArray class]] ? res[@"data"] : @[])) {
-            if (![t isKindOfClass:[NSDictionary class]]) continue;
-            NSString *title = Normalize(t[@"title"]), *artist = Normalize(t[@"artist"][@"name"]);
-            BOOL titleOK = title.length && wantTitle.length && ([title hasPrefix:wantTitle] || [wantTitle hasPrefix:title]);
-            BOOL artistOK = !wantArtist.length || [artist containsString:wantArtist] || [wantArtist containsString:artist];
-            if (titleOK && artistOK) { hit = t; break; }
-        }
+        id res = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/search?limit=10&q=%@", EncParam(q)], kDeezerPace, NULL);
+        hit = [YTMUFeatureStore pickDeezerHit:([res isKindOfClass:[NSDictionary class]] ? res[@"data"] : nil)
+                                        title:f.title version:f.version artist:f.artist duration:f.duration];
         if (hit) break;
     }
     f.metadataDone = YES;
@@ -488,6 +585,8 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
 
     if ([hit[@"explicit_lyrics"] isKindOfClass:[NSNumber class]]) f.explicitFlag = [hit[@"explicit_lyrics"] boolValue] ? 1 : 0;
     if (hit[@"id"]) f.deezerId = [NSString stringWithFormat:@"%@", hit[@"id"]];
+    if ([hit[@"rank"] isKindOfClass:[NSNumber class]]) f.rank = [hit[@"rank"] integerValue];
+    if ([hit[@"preview"] isKindOfClass:[NSString class]] && [hit[@"preview"] length]) f.previewURL = hit[@"preview"];
 
     id albumIdObj = hit[@"album"][@"id"];
     NSString *albumId = albumIdObj ? [NSString stringWithFormat:@"%@", albumIdObj] : nil;
@@ -510,11 +609,16 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
     if (year.integerValue > 0) f.year = year.integerValue;
 }
 
-// Deezer: BPM, loudness and the track's own release date (one more request).
+// Deezer: BPM, loudness, the track's own release date, its ISRC and a fresh
+// preview link (one more request).
 - (void)lookUpDetails:(YTMUSongFeatures *)f {
     if (!f.metadataDone) [self lookUpMetadata:f];
     if (!f.detailsDone && f.deezerId.length) {
-        NSDictionary *track = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/track/%@", f.deezerId], kDeezerPace, NULL);
+        id reply = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/track/%@", f.deezerId], kDeezerPace, NULL);
+        NSDictionary *track = [reply isKindOfClass:[NSDictionary class]] ? reply : nil;
+        if ([track[@"isrc"] isKindOfClass:[NSString class]] && [track[@"isrc"] length]) f.isrc = track[@"isrc"];
+        if ([track[@"rank"] isKindOfClass:[NSNumber class]]) f.rank = [track[@"rank"] integerValue];
+        if ([track[@"preview"] isKindOfClass:[NSString class]] && [track[@"preview"] length]) f.previewURL = track[@"preview"];
         if ([track[@"bpm"] isKindOfClass:[NSNumber class]] && [track[@"bpm"] doubleValue] > 30) f.bpm = [track[@"bpm"] doubleValue];
         if ([track[@"gain"] isKindOfClass:[NSNumber class]]) f.gain = [track[@"gain"] doubleValue];
         NSString *date = [track[@"release_date"] isKindOfClass:[NSString class]] ? track[@"release_date"] : nil;

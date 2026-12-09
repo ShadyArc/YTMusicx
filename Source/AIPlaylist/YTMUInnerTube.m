@@ -6,14 +6,18 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
 
 @implementation YTMUTrack
 - (NSDictionary *)dictionaryValue {
-    return @{@"videoId": self.videoId ?: @"", @"title": self.title ?: @"",
-             @"artist": self.artist ?: @"", @"source": self.source ?: @"", @"plays": @(self.playCount)};
+    NSMutableDictionary *d = [@{@"videoId": self.videoId ?: @"", @"title": self.title ?: @"",
+                                @"artist": self.artist ?: @"", @"source": self.source ?: @"", @"plays": @(self.playCount)} mutableCopy];
+    if (self.duration) d[@"dur"] = @(self.duration);
+    return d;
 }
 + (instancetype)trackWithDictionary:(NSDictionary *)dict {
     YTMUTrack *t = [YTMUTrack new];
     t.videoId = dict[@"videoId"]; t.title = dict[@"title"];
     t.artist = dict[@"artist"]; t.source = dict[@"source"];
     t.playCount = [dict[@"plays"] unsignedIntegerValue];
+    id duration = dict[@"dur"]; // missing in libraries saved by earlier builds
+    if ([duration isKindOfClass:[NSNumber class]] && [duration integerValue] > 0) t.duration = [duration unsignedIntegerValue];
     return t;
 }
 @end
@@ -196,16 +200,23 @@ static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source
         if (renderer[key]) { YTMUCollectTexts(renderer[key], texts, 0); usedOrdered = YES; }
     }
     if (!usedOrdered) YTMUCollectTexts(renderer, texts, 0);
+    // Then the length, when it is kept apart: fixedColumns (web lists), lengthText (up next).
+    else for (NSString *key in @[@"fixedColumns", @"lengthText"]) if (renderer[key]) YTMUCollectTexts(renderer[key], texts, 0);
 
     NSMutableArray<NSString *> *clean = [NSMutableArray array];
+    NSUInteger duration = 0;
     NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
     for (NSString *raw in texts) {
         NSString *t = [raw stringByTrimmingCharactersInSet:ws];
         if (!t.length || [t isEqualToString:@"•"] || [t isEqualToString:@"&"] || [t isEqualToString:@","]) continue;
         if ([@[@"Song", @"Video", @"Single", @"EP", @"Album", @"Episode"] containsObject:t]) continue;
         if ([t rangeOfString:@"^[\\d.,]+[KMB]? (plays|views)$" options:NSRegularExpressionSearch].location != NSNotFound) continue;
-        // Durations like 3:45 and view counts add nothing for mood matching.
-        if ([t rangeOfString:@"^\\d{1,2}:\\d{2}(:\\d{2})?$" options:NSRegularExpressionSearch].location != NSNotFound) continue;
+        // A length like 3:45 or 1:02:03 is kept as the song's length, not as text (a song
+        // called "4:44" comes first, as the title, and stays the title).
+        if (clean.count && [t rangeOfString:@"^\\d{1,2}:\\d{2}(:\\d{2})?$" options:NSRegularExpressionSearch].location != NSNotFound) {
+            if (!duration) for (NSString *part in [t componentsSeparatedByString:@":"]) duration = duration * 60 + (NSUInteger)part.integerValue;
+            continue;
+        }
         if (![clean containsObject:t]) [clean addObject:t];
     }
     if (!clean.count) return nil;
@@ -215,6 +226,7 @@ static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source
     track.title = clean.firstObject;
     track.artist = clean.count > 1 ? [[clean subarrayWithRange:NSMakeRange(1, MIN(clean.count - 1, 3))] componentsJoinedByString:@" · "] : @"";
     track.source = source;
+    track.duration = duration;
     return track;
 }
 
