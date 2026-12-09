@@ -45,7 +45,7 @@ the owner), so how often a song appears really is how often it was played.
 - Since repeats in history are real plays, history play counts can get more
   weight than now (today they're a weak signal next to the listening log).
 
-## 3. Understanding natural, spoken requests (proposed, owner to pick)
+## 3. Understanding natural, spoken requests (agreed: A, B and C)
 
 Start with a test set of about 100 real-world requests and the reading each
 should get, run with the Linux tests, so every change is measured.
@@ -61,10 +61,10 @@ should get, run with the Linux tests, so every change is measured.
   lighter model, stopping at its free limit).
 - **C. Learning from you, on the phone only:** refinements, swaps and saves teach
   it what words mean to this person; their own playlist names become tags.
-- **D. Mic button:** needs checking that the speech permission can be added in a
+- **D. Mic button (not chosen for now):** needs checking that the speech permission can be added in a
   sideloaded build. Keyboard dictation already works.
 
-Recommended order: test set + A, then B.
+Agreed: A, B and C, built in that order, after the test set (it measures each one). D stays out for now.
 
 ## 4. AI usage (owner to choose)
 
