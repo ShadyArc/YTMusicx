@@ -102,37 +102,97 @@ Plan, in layers:
    the ISRC, Deezer's popularity rank (for "hits" vs "deep cuts") and the
    30-second preview link from the same Deezer reply.
 2. **Listen to each song's preview.** Wi-Fi only, analyzed and thrown away, up to
-   about 0.5 MB a song.
-   - On the phone, no key: measured tempo, energy, brightness, major/minor.
-   - With a key: Gemini listens in batches (about 10 clips a request, about 250
-     requests for 2,500 songs, paced under the free limits, once per song) and fills
-     a profile: mood words, energy, positivity, danceability, instruments, vocals
-     (none/female/male/group), language, sub-genre, era, scenes and activities, a
-     few vibe tags.
+   about 0.5 MB a song (about 1.2 GB once for 2,500 songs, then only new songs).
+   - On the phone, no key: the music model in 6a (style, moods, themes,
+     danceability, vocals, a sound fingerprint), plus measured tempo and loudness.
+   - Optional, with a key: Gemini listens in batches (about 10 clips a request,
+     about 250 requests for 2,500 songs, paced under the free limits, once per song)
+     and adds what the model can't hear well: scenes and activities, language, era,
+     its own mood words and a few vibe tags.
 3. **Free labels.** MusicBrainz (original release year, genre tags, artist
    country); YouTube Music's own Moods & genres playlists (curated mood and genre
    labels, read with the sign-in); YouTube Music's lyrics as a second lyrics source
    (language, themes). Last.fm crowd tags are optional, with the person's own free
    key (non-commercial use).
 4. **Combine.** Each field keeps its source and how sure it is; better sources win
-   (tempo: Deezer, then measured; original year: MusicBrainz; mood: listening, then
-   measured, then lyrics). The combined profile becomes the song's description for
-   the similarity search.
+   (tempo: Deezer, then measured; original year: MusicBrainz; style and mood: the
+   music model, with Gemini's words added where it listened, then lyrics). The
+   combined profile becomes the song's description for the similarity search; the
+   sound fingerprint is kept for "sounds like" search.
 5. **Measure it.** YouTube Music's mood playlists double as an answer key (do songs
    from its "Sad" playlists come out sad?), next to the request test set.
 
 New finds while a playlist is being made: no time to listen to everything, so the
 quick sources come first and only the shortlisted songs are listened to.
 
-Later, bigger: an on-device music model for key-free mood and genre (the MTG
-Essentia models are CC BY-NC-SA 4.0, non-commercial), or a small text-to-audio
-model (CLAP family; sizes from 27M parameters; license to check).
-
 Not chosen: third-party feature services (ReccoBeats, SoundStat). They're small
 services that need Spotify IDs or keys, with unknown limits and lifespan.
 
 Before building: check Deezer's terms on analyzing previews, and that the free
 Gemini models on the key accept audio.
+
+### 6a. The music model on the phone (proposed; the license is fine for personal use)
+
+**The model.** MTG's Discogs-EffNet, from the Essentia models (CC BY-NC-SA 4.0:
+free for non-commercial use with credit; a converted copy keeps that license). It's
+an EfficientNet-B0 trained to name 400 Discogs styles. Its inner layer is a
+1,280-number sound fingerprint, and small add-on heads read that fingerprint:
+
+- style: the 400 Discogs styles (keep the top few for each song);
+- mood and theme: the 56 MTG-Jamendo tags (calm, dark, energetic, romantic…);
+- yes/no moods: happy, sad, relaxed, aggressive, party;
+- danceable, sung or instrumental, acoustic or electronic, main instruments.
+
+**How it runs, for each song.**
+
+1. Take the 30-second Deezer preview of the right song. Layer 1's length check
+   comes first: the model labels whatever preview it's given.
+2. Decode it to 16 kHz mono.
+3. Make the mel picture exactly as Essentia does: 512-sample frames every 256
+   samples, 96 mel bands, Essentia's log scaling, and patches of 128 frames (about
+   2 s) every 62 frames (about 1 s), so about 29 patches for 30 s. This is our own
+   code (Accelerate), copied from Essentia's source: only the network converts to
+   Core ML.
+4. Core ML runs the model on the patches. Average them, run the heads, and save the
+   labels and the fingerprint (8-bit, about 1.3 KB) with the song. Throw the audio
+   away. Redo a song only when the model changes.
+
+**Matching with it.** Gemini turns the request into the model's own words (styles,
+moods, themes, danceable, sung or instrumental), each with a weight. A song scores
+by how well its labels line up, plus how close its fingerprint is to the reference
+songs (your top songs from section 2, songs named in the request), plus the
+listening-based ranking. Labels are soft weights, never hard filters.
+
+**Tempo needs no model.** In one outside test, a plain method (Percival's) did
+about as well as Essentia's tempo model (86% against 85% within 2% of the real
+BPM). Measure it with plain code where Deezer has no BPM.
+
+**Known limits.**
+
+- The 56 mood and theme tags are the weakest part: the 2019 benchmark's baseline
+  scored 0.725 ROC-AUC, where 0.5 is guessing. The yes/no heads are stronger
+  (MusiCNN "happy": 0.84 accuracy; sung or instrumental: 0.98).
+- It learned from the Discogs and Jamendo catalogs, so styles that are rare there
+  get rougher labels.
+- A song with no Deezer preview gets no sound labels and keeps the text sources.
+
+**First step when picked: a small test before any app work.**
+
+- Convert the model with coremltools into a format the oldest supported iOS can
+  run (the newer format needs iOS 15).
+- Compare the phone's numbers with Python Essentia on about 10 previews: the same
+  top labels, and scores close.
+- Time it on the phone and note the size (estimated around 20 MB). Then choose
+  between shipping it with the tweak and downloading it on first use.
+- The model files are on essentia.upf.edu, which this cloud session can't reach
+  yet. Allow that host when the test starts.
+- If the EffNet versions of the yes/no heads are missing, run MusiCNN next to it
+  (about 790k parameters, same mel front-end).
+
+**Later, only if the labels fall short.** MAEST (MTG's transformer: the best open
+tagging results in its paper, but bigger), or models that match words to sound
+directly (the CLAP family, from 27M parameters, and CLaMP 3), whose text side is
+large.
 
 ## 7. Analyze the most-played songs first (proposed)
 
