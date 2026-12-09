@@ -428,7 +428,7 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
                 [batch enumerateObjectsUsingBlock:^(YTMUSongFeatures *f, NSUInteger i, BOOL *stop) {
                     [list appendFormat:@"%lu. %@ — %@\n", (unsigned long)i, f.title ?: @"", f.artist ?: @""];
                 }];
-                NSDictionary *out = [YTMUAIClient jsonWithSystem:system user:list schema:schema effort:@"low" error:nil];
+                NSDictionary *out = [YTMUAIClient bulkJSONWithSystem:system user:list schema:schema error:nil];
                 if (out) [self applyAILabels:out to:batch];
                 NSUInteger n; BOOL report;
                 @synchronized (lock) {

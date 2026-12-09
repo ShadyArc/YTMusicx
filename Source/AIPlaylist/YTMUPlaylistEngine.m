@@ -744,11 +744,12 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
             });
         }
     }
-    NSString *model = ai ? [YTMUAIClient modelName] : nil;
     while (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(250 * NSEC_PER_MSEC))) != 0) {
         if (!progress) continue;
         NSUInteger d, t; BOOL asking;
         @synchronized (lock) { d = done; t = total; asking = aiRunning; }
+        // The model describing songs (another takes over when its free limit runs out).
+        NSString *model = asking ? [YTMUAIClient bulkModelName] : nil;
         // Moves with the work done, and with the time, so it never looks stuck.
         double byWork = t ? (double)d / t : 0, byTime = MIN(1.0, -[start timeIntervalSinceNow] / MAX(1.0, seconds));
         NSString *line;

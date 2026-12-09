@@ -190,12 +190,19 @@ typedef NS_ENUM(NSInteger, MXSection) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     switch (section) {
-        case MXSectionAI:
-            return [YTMUAIClient isConfigured]
-                ? [NSString stringWithFormat:@"%@ reads your requests and describes songs. Songs are always picked from your music and YouTube Music, so nothing is made up.%@",
-                   [YTMUAIClient modelName],
-                   [[YTMUAIClient provider] isEqualToString:YTMUAIProviderGemini] ? @" On Gemini's free tier, Google may use what's sent to improve its products." : @""]
-                : @"Musicx AI works fully on your phone with no account. A free Gemini key makes it understand loose requests better and know more songs.";
+        case MXSectionAI: {
+            if (![YTMUAIClient isConfigured])
+                return @"Musicx AI works fully on your phone with no account. A free Gemini key makes it understand loose requests better and know more songs.";
+            NSString *reader = [YTMUAIClient modelName], *describer = [YTMUAIClient bulkModelName], *limit = [YTMUAIClient limitNote];
+            NSString *who = [reader isEqualToString:describer]
+                ? [NSString stringWithFormat:@"%@ reads your requests and describes songs.", reader]
+                : [NSString stringWithFormat:@"%@ reads your requests and %@ describes songs.", reader, describer];
+            NSString *gemini = [[YTMUAIClient provider] isEqualToString:YTMUAIProviderGemini]
+                ? @" Each Gemini model has a small free daily limit; when one runs out, the next takes over. On Gemini's free tier, Google may use what's sent to improve its products."
+                : @"";
+            return [NSString stringWithFormat:@"%@ Songs are always picked from your music and YouTube Music, so nothing is made up.%@%@", who, gemini,
+                    limit ? [NSString stringWithFormat:@"\n\n%@, so your phone works alone until then.", limit] : @""];
+        }
         case MXSectionListening:
             return [YTMUListenLog isEnabled]
                 ? @"Only real listens count as liking a song. Skips (under 30 seconds), quick previews and songs that kept playing while you were away or asleep are not counted."

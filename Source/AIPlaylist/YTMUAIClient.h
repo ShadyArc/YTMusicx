@@ -21,11 +21,21 @@ static NSString *const YTMUAIModelDidChangeNotification = @"YTMUAIModelDidChange
 + (void)setProvider:(NSString *)provider;
 + (BOOL)isConfigured;                   // a provider with a key is active
 + (NSString *)providerName;             // "Gemini", "Claude" or "your phone"
-// The model in use, e.g. "Gemini 2.5 Flash" (the newest Flash model the Gemini
-// key can use, as Google lists them) or "Claude Opus 5.5". Never waits: until
-// the Gemini model has been looked up it says "Gemini" and looks it up in the
-// background, then posts YTMUAIModelDidChangeNotification on the main thread.
+// The model that reads requests, e.g. "Gemini 4 Hydrogen" or "Claude Opus 5.5".
+// On Gemini it's the best model the key can use (from Google's own list:
+// Hydrogen, then the newest Flash, then Flash-Lite) whose free limit isn't used
+// up; when one's is, the next takes over until it's back. Never waits: until
+// the Gemini models have been looked up it says "Gemini" and looks them up in
+// the background, then posts YTMUAIModelDidChangeNotification on the main
+// thread (also posted when a model's free limit runs out).
 + (NSString *)modelName;
+// The model that describes songs and names playlists. On Gemini that's a
+// lighter one (Flash-Lite first), so the best model's few free requests are
+// kept for reading requests; otherwise the same as modelName.
++ (NSString *)bulkModelName;
+// When Gemini's free limit is used up on every model the key can use, says
+// until when, e.g. "Gemini's free limit is used up until 1:30 PM"; else nil.
++ (NSString *)limitNote;
 
 // Claude model ID, e.g. claude-opus-5-5 (default), claude-sonnet-5-5, claude-haiku-5-5.
 + (NSString *)model;
@@ -39,6 +49,11 @@ static NSString *const YTMUAIModelDidChangeNotification = @"YTMUAIModelDidChange
                           schema:(NSDictionary *)schema
                           effort:(NSString *)effort
                            error:(NSError **)error;
+// The same for many small jobs (describing songs), on bulkModelName, low effort.
++ (NSDictionary *)bulkJSONWithSystem:(NSString *)system
+                                user:(NSString *)user
+                              schema:(NSDictionary *)schema
+                               error:(NSError **)error;
 
 // Title and one-sentence description for a finished playlist.
 + (NSDictionary *)nameForRequest:(NSString *)prompt
