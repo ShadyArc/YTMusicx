@@ -3,6 +3,31 @@
 Ideas agreed with the owner, kept here until they're picked to be built. Each one
 gets its own design and plan before any code.
 
+**Being built now:** the music model on the phone (6a), with the right song first
+(6.1) and most-played first (7). Plan: `2026-12-09-music-model.md`.
+
+**Checked against the music model:** what's still worth doing on top of it.
+
+| Item | Verdict | Why |
+|---|---|---|
+| 1. Where songs come from | Keep | Unrelated to sound. New finds can now be listened to before they're added. |
+| 2. Top songs as references | Keep, gets better | "Sounds like your top songs" uses the sound fingerprint, not only artist and genre. Build right after the model. |
+| 3A. Smarter reading, no key | Keep | The model can only match what the request was understood as. |
+| 3B. More from the AI | Keep, smaller | The model describes every song's sound for free, so drop "describe the whole library" (about 63 requests); keep reading requests and putting candidates in order. |
+| 3C. Learning from you | Keep | Unrelated to sound. |
+| 4. AI usage | Less needed | Far fewer AI requests now. B (a link to AI Studio) is enough; A can wait. |
+| 5. 429 errors | Keep, quick | Request reading and naming still use Gemini. |
+| 6.1 Right song first | Doing now | The model labels whatever preview it gets. |
+| 6.2 Gemini listening | Drop | The model covers the sound, with no key and no limits. |
+| 6.2 Measured tempo | Keep, small | Deezer often has no BPM and the model gives no tempo. |
+| 6.2 Measured loudness | Drop | The model's energy covers it. |
+| 6.3 MusicBrainz year, artist country | Keep | The model can't hear when a song came out. |
+| 6.3 YouTube Music mood playlists | As the answer key only | The model gives moods; the playlists measure them (6.5). |
+| 6.3 YouTube Music lyrics | Keep | Language and lyric themes, which the model can't hear. |
+| 6.3 Last.fm tags | Drop | The model's styles and themes cover them. |
+| 6.5 Measure it | Keep | Needed to tune how much the sound counts. |
+| 7. Most-played first | Doing now | Listening takes time, so the songs that matter go first. |
+
 ## 1. Choose exactly where songs come from (agreed)
 
 Today the studio has one picker: Liked / History / Both / Everywhere, and
@@ -105,7 +130,7 @@ Plan, in layers:
    about 0.5 MB a song (about 1.2 GB once for 2,500 songs, then only new songs).
    - On the phone, no key: the music model in 6a (style, moods, themes,
      danceability, vocals, a sound fingerprint), plus measured tempo and loudness.
-   - Optional, with a key: Gemini listens in batches (about 10 clips a request,
+   - Dropped (see the table at the top): Gemini listens in batches (about 10 clips a request,
      about 250 requests for 2,500 songs, paced under the free limits, once per song)
      and adds what the model can't hear well: scenes and activities, language, era,
      its own mood words and a few vibe tags.
@@ -131,7 +156,7 @@ services that need Spotify IDs or keys, with unknown limits and lifespan.
 Before building: check Deezer's terms on analyzing previews, and that the free
 Gemini models on the key accept audio.
 
-### 6a. The music model on the phone (proposed; the license is fine for personal use)
+### 6a. The music model on the phone (being built; the license is fine for personal use)
 
 **The model.** MTG's Discogs-EffNet, from the Essentia models (CC BY-NC-SA 4.0:
 free for non-commercial use with credit; a converted copy keeps that license). It's
