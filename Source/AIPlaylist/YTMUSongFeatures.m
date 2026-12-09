@@ -391,9 +391,13 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
     if (f.gain != 0) { esum += 0.2 * Clamp01((f.gain + 16) / 12.0); wsum += 0.2; }
     if (genreFound) { esum += 0.3 * genreEnergy; wsum += 0.3; }
     if (f.instrumental == 1) { esum += 0.1 * 0.3; wsum += 0.1; }
+    // What the music model heard in the song itself counts most.
+    YTMUSoundLabels *heard = f.sound;
+    double heardEnergy = heard ? heard.energy : -1, heardValence = heard ? heard.valence : -1;
+    if (heardEnergy >= 0) { esum += 1.0 * heardEnergy; wsum += 1.0; }
     f.energy = Clamp01(esum / wsum);
 
-    // Mood: lyric sentiment is the strongest signal when lyrics exist.
+    // Mood: what the model heard, then lyric sentiment when there are lyrics.
     double vsum = 0.35 * Clamp01(textMood) + 0.15 * GenreValencePrior(f.genres), vw = 0.5;
     if (lyrics.length > 80) {
         NLTagger *tagger = [[NLTagger alloc] initWithTagSchemes:@[NLTagSchemeSentimentScore]];
@@ -401,6 +405,7 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
         NLTag tag = [tagger tagAtIndex:0 unit:NLTokenUnitParagraph scheme:NLTagSchemeSentimentScore tokenRange:NULL];
         if (tag) { vsum += 0.5 * Clamp01((tag.doubleValue + 1) / 2.0); vw += 0.5; }
     }
+    if (heardValence >= 0) { vsum += 0.8 * heardValence; vw += 0.8; }
     f.valence = Clamp01(vsum / vw);
 
     // The AI's knowledge of the actual song beats estimates from text.

@@ -168,4 +168,141 @@ static double Tag(NSData *bytes, NSArray<NSString *> *names, NSString *name) {
     return nx > 0 && ny > 0 ? dot / sqrt(nx * ny) : 0;
 }
 
+#pragma mark - Matching
+
+static const double kSure = 0.8;
+
+- (double)energy {
+    double relaxed = [self mood:@"relaxed"], up = 0;
+    int n = 0;
+    for (NSString *k in @[@"aggressive", @"party", @"danceable"]) {
+        double v = [self mood:k];
+        if (v >= 0) { up += v; n++; }
+    }
+    return relaxed < 0 || !n ? -1 : Clamp01(0.5 + 0.5 * (up / n - relaxed));
+}
+
+- (double)valence {
+    double happy = [self mood:@"happy"], sad = [self mood:@"sad"];
+    return happy < 0 || sad < 0 ? -1 : Clamp01(0.5 + 0.5 * (happy - sad));
+}
+
+- (NSInteger)instrumental {
+    double voice = [self mood:@"voice"];
+    return voice < 0 ? -1 : voice >= kSure ? 0 : voice <= 1 - kSure ? 1 : -1;
+}
+
+- (NSString *)singer {
+    double female = [self mood:@"female"];
+    if ([self instrumental] != 0 || female < 0) return nil;
+    return female >= kSure ? @"female" : female <= 1 - kSure ? @"male" : nil;
+}
+
+- (NSArray<NSString *> *)genreWords {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSUInteger i = 0; i < MIN((NSUInteger)3, MIN(self.styles.count, self.styleScores.count)); i++) {
+        if (self.styleScores[i].doubleValue < 0.1) continue;
+        NSArray *parts = [self.styles[i].lowercaseString componentsSeparatedByString:@"---"];
+        NSString *style = parts.lastObject, *family = parts.count > 1 ? parts.firstObject : nil;
+        // "Folk, World, & Country" says nothing by itself: a Bollywood song isn't country.
+        BOOL vague = !family || [family hasPrefix:@"folk, world"];
+        [out addObject:vague ? style : [NSString stringWithFormat:@"%@ / %@", family, style]];
+    }
+    return out;
+}
+
+// What the labels should be for a mood word: the yes/no moods are the model's surest; the
+// mood and theme tags ("t:") are weaker, so they count for less.
+static NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *MoodTargets(void) {
+    static NSDictionary *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSDictionary *happy = @{@"happy": @1, @"sad": @-1, @"t:happy": @0.5, @"t:positive": @0.5};
+        NSDictionary *uplifting = @{@"happy": @1, @"sad": @-0.5, @"t:uplifting": @0.5, @"t:inspiring": @0.5, @"t:hopeful": @0.5};
+        NSDictionary *summer = @{@"happy": @1, @"sad": @-0.5, @"t:summer": @0.5};
+        NSDictionary *sad = @{@"sad": @1, @"happy": @-1, @"t:sad": @0.5, @"t:melancholic": @0.5};
+        NSDictionary *melancholic = @{@"sad": @1, @"happy": @-0.5, @"t:melancholic": @1};
+        NSDictionary *chill = @{@"relaxed": @1, @"aggressive": @-1, @"party": @-0.5, @"t:calm": @0.5, @"t:relaxing": @0.5};
+        NSDictionary *calm = @{@"relaxed": @1, @"aggressive": @-1, @"t:calm": @0.5};
+        NSDictionary *soft = @{@"relaxed": @1, @"aggressive": @-1, @"t:soft": @0.5};
+        NSDictionary *cozy = @{@"relaxed": @1, @"aggressive": @-1, @"acoustic": @0.5, @"t:soft": @0.5};
+        NSDictionary *energetic = @{@"relaxed": @-1, @"danceable": @0.5, @"party": @0.5, @"t:energetic": @0.5, @"t:powerful": @0.5};
+        NSDictionary *workout = @{@"relaxed": @-1, @"danceable": @0.5, @"aggressive": @0.5, @"t:energetic": @0.5, @"t:sport": @0.5, @"t:motivational": @0.5};
+        NSDictionary *angry = @{@"aggressive": @1, @"relaxed": @-1, @"happy": @-0.5, @"t:heavy": @0.5};
+        table = @{@"happy": happy, @"feel-good": happy, @"cheerful": happy, @"joyful": happy,
+                  @"fun": @{@"happy": @0.5, @"party": @0.5, @"t:fun": @1},
+                  @"uplifting": uplifting, @"hopeful": uplifting, @"inspiring": uplifting,
+                  @"upbeat": @{@"happy": @0.5, @"party": @0.5, @"danceable": @0.5, @"relaxed": @-0.5, @"t:upbeat": @0.5},
+                  @"sunny": summer, @"summer": summer, @"beach": summer,
+                  @"sad": sad, @"heartbroken": sad, @"heartbreak": sad, @"melancholic": melancholic, @"melancholy": melancholic,
+                  @"emotional": @{@"sad": @0.5, @"t:emotional": @1},
+                  @"dark": @{@"happy": @-1, @"t:dark": @1},
+                  @"moody": @{@"happy": @-0.5, @"sad": @0.5, @"t:dark": @0.5, @"t:melancholic": @0.5},
+                  @"chill": chill, @"chilled": chill, @"relaxed": chill, @"relaxing": chill, @"laid-back": chill,
+                  @"calm": calm, @"peaceful": calm, @"mellow": soft, @"soft": soft, @"gentle": soft, @"lazy": soft,
+                  @"cozy": cozy, @"café": cozy, @"dinner": cozy,
+                  @"sleepy": @{@"relaxed": @1, @"aggressive": @-1, @"party": @-1, @"danceable": @-0.5, @"t:calm": @0.5, @"t:soft": @0.5},
+                  @"meditative": @{@"relaxed": @1, @"aggressive": @-1, @"voice": @-0.5, @"t:meditative": @1},
+                  @"focused": @{@"relaxed": @0.5, @"aggressive": @-0.5, @"party": @-0.5},
+                  @"energetic": energetic, @"hype": energetic, @"intense": energetic,
+                  @"pumped": workout, @"running": workout, @"workout": workout,
+                  @"party": @{@"party": @1, @"danceable": @1, @"relaxed": @-0.5, @"t:party": @0.5},
+                  @"dance": @{@"danceable": @1, @"party": @0.5, @"relaxed": @-0.5},
+                  @"club": @{@"danceable": @1, @"party": @0.5, @"electronic": @0.5, @"relaxed": @-0.5},
+                  @"angry": angry, @"aggressive": angry, @"heavy": angry,
+                  @"romantic": @{@"aggressive": @-0.5, @"t:romantic": @1, @"t:love": @0.5},
+                  @"sexy": @{@"danceable": @0.5, @"t:sexy": @1},
+                  @"dreamy": @{@"relaxed": @0.5, @"aggressive": @-0.5, @"t:dream": @1},
+                  @"epic": @{@"relaxed": @-0.5, @"t:epic": @1, @"t:dramatic": @0.5, @"t:powerful": @0.5},
+                  @"groovy": @{@"danceable": @1, @"t:groovy": @1},
+                  @"slow": @{@"relaxed": @0.5, @"danceable": @-0.5, @"t:slow": @1},
+                  @"acoustic": @{@"acoustic": @1, @"electronic": @-1}};
+    });
+    return table;
+}
+
++ (NSDictionary<NSString *, NSNumber *> *)targetsForWords:(NSArray<NSString *> *)words {
+    NSDictionary *table = MoodTargets();
+    NSMutableDictionary<NSString *, NSNumber *> *out = [NSMutableDictionary dictionary];
+    void (^add)(NSDictionary *) = ^(NSDictionary *targets) {
+        for (NSString *k in targets) out[k] = @([out[k] doubleValue] + [targets[k] doubleValue]);
+    };
+    for (id word in words) {
+        if (![word isKindOfClass:[NSString class]]) continue;
+        NSString *w = [word lowercaseString];
+        if (table[w]) { add(table[w]); continue; }
+        for (NSString *part in [w componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" -/"]])
+            if (part.length && table[part]) add(table[part]);
+    }
+    return out;
+}
+
+// Where a tag stands among the song's tags: 1 for its strongest, -1 for its weakest; NAN unknown.
+static double Standing(NSData *bytes, NSArray<NSString *> *names, NSString *name) {
+    NSUInteger i = [names indexOfObject:name], n = names.count;
+    if (i == NSNotFound || bytes.length != n || n < 2) return NAN;
+    const uint8_t *b = bytes.bytes;
+    NSUInteger above = 0;
+    for (NSUInteger k = 0; k < n; k++) if (b[k] > b[i]) above++;
+    return 1 - 2.0 * above / (n - 1);
+}
+
+- (double)fitTo:(NSDictionary<NSString *, NSNumber *> *)targets {
+    double sum = 0, weight = 0;
+    for (NSString *key in targets) {
+        double w = targets[key].doubleValue, v;
+        if (w == 0) continue;
+        if ([key hasPrefix:@"t:"]) {
+            v = Standing(self.themes, [YTMUSoundLabels themeNames], [key substringFromIndex:2]);
+        } else {
+            double m = [self mood:key];
+            v = m < 0 ? NAN : 2 * m - 1;
+        }
+        if (isnan(v)) continue;
+        sum += (w > 0 ? v : -v) * fabs(w);
+        weight += fabs(w);
+    }
+    return weight > 0 ? sum / weight : 0;
+}
+
 @end

@@ -335,6 +335,18 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     return NO;
 }
 
+// Sung or instrumental (1 instrumental, 0 sung, -1 unknown) and the singer's voice: what the
+// lyrics and MusicBrainz found, else what the music model heard when it's sure.
+static NSInteger Instrumental(YTMUSongFeatures *f) {
+    if (f.instrumental >= 0) return f.instrumental;
+    YTMUSoundLabels *heard = f.sound;
+    return heard ? [heard instrumental] : -1;
+}
+
+static NSString *Singer(YTMUSongFeatures *f) {
+    return f.vocalGender ?: [f.sound singer];
+}
+
 - (NSString *)namesOf:(YTMUPlaylistItem *)it {
     if (!it.names)
         it.names = Norm([NSString stringWithFormat:@"%@ / %@ / %@", it.track.artist ?: @"", it.features.artist ?: @"", FeaturedIn(it.track.title)]);
@@ -382,9 +394,10 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     if (self.excludedTerms.count && [self hasExcludedTerm:it]) return YTMUFitNo;
     for (NSString *g in q.excludeGenres) if (GenreMatches(f.genres, g)) return YTMUFitNo;
     if (!q.allowExplicit && f.explicitFlag == 1) return YTMUFitNo;
-    if ([q.vocals isEqualToString:@"instrumental"] && f.instrumental == 0) return YTMUFitNo;
-    if (([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]) && f.vocalGender &&
-        ![f.vocalGender isEqualToString:@"group"] && ![f.vocalGender isEqualToString:q.vocals]) return YTMUFitNo;
+    if ([q.vocals isEqualToString:@"instrumental"] && Instrumental(f) == 0) return YTMUFitNo;
+    NSString *singer = Singer(f);
+    if (([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]) && singer &&
+        ![singer isEqualToString:@"group"] && ![singer isEqualToString:q.vocals]) return YTMUFitNo;
     if (q.excludeLanguages.count) {
         NSString *l = [self languageOf:it];
         if (l && LanguageIn(l, q.excludeLanguages)) return YTMUFitNo;
@@ -413,7 +426,7 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     }
     if (unsure) return YTMUFitIfChecked;
     if (!q.allowExplicit && f.explicitFlag < 0) fit = YTMUFitUnchecked;
-    if ([q.vocals isEqualToString:@"instrumental"] && f.instrumental < 0) fit = YTMUFitUnchecked;
+    if ([q.vocals isEqualToString:@"instrumental"] && Instrumental(f) < 0) fit = YTMUFitUnchecked;
     BOOL outside = (q.minValence >= 0 && f.valence < q.minValence - 0.15) || (q.maxEnergy >= 0 && f.energy > q.maxEnergy + 0.15) ||
                    (f.bpm > 0 && ((q.minTempo > 0 && f.bpm < q.minTempo - 10) || (q.maxTempo > 0 && f.bpm > q.maxTempo + 10)));
     if (outside) fit = YTMUFitLoosened;
@@ -454,12 +467,34 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
         sims[i] = [YTMUFeatureStore cosine:self.queryVector with:items[i].features.embedding];
         lo = MIN(lo, sims[i]); hi = MAX(hi, sims[i]);
     }
+    // What the music model heard: the labels the request's moods call for, and how close each
+    // song sounds to the songs named ("songs like X"), rescaled within this pool too. Songs it
+    // hasn't heard get neither, so they score as they would without it.
+    NSDictionary<NSString *, NSNumber *> *targets = [YTMUSoundLabels targetsForWords:[(q.moods ?: @[]) arrayByAddingObjectsFromArray:q.genres ?: @[]]];
+    NSMutableArray<YTMUSoundLabels *> *named = [NSMutableArray array];
+    for (YTMUPlaylistItem *s in self.seedItems) {
+        YTMUSoundLabels *heard = s.features.sound;
+        if (heard.fingerprint) [named addObject:heard];
+    }
+    double *near = calloc(n ? n : 1, sizeof(double));
+    double nearLo = 1, nearHi = -1;
+    for (NSUInteger i = 0; i < n; i++) {
+        near[i] = NAN;
+        YTMUSoundLabels *heard = items[i].features.sound;
+        if (!named.count || !heard.fingerprint) continue;
+        double best = -1;
+        for (YTMUSoundLabels *s in named) best = MAX(best, [heard similarityTo:s]);
+        near[i] = best;
+        nearLo = MIN(nearLo, best); nearHi = MAX(nearHi, best);
+    }
 
     for (NSUInteger i = 0; i < n; i++) {
         YTMUPlaylistItem *it = items[i];
         it.fit = [self fitOf:it];
         if (it.fit == YTMUFitNo) { it.score = kRejected; continue; }
         YTMUSongFeatures *f = it.features;
+        YTMUSoundLabels *heard = f.sound;
+        NSArray<NSString *> *styles = heard ? [heard genreWords] : @[];
         double sim = hi > lo ? (sims[i] - lo) / (hi - lo) : 0.5;
 
         double fit = 0, fw = 0;
@@ -471,17 +506,24 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
         if ((q.minTempo > 0 || q.maxTempo > 0) && f.bpm > 0) extra += 0.1;
         if (q.genres.count) {
             BOOL hit = NO;
-            for (NSString *g in q.genres) if (GenreMatches(f.genres, g)) { hit = YES; break; }
+            for (NSString *g in q.genres) if (GenreMatches(f.genres, g) || GenreMatches(styles, g)) { hit = YES; break; }
             if (!hit) for (NSString *g in q.genres) for (NSString *s in [YTMUVibeInterpreter genreSynonyms:g])
                 if (s.length > 2 && [[f searchableText] containsString:s]) { hit = YES; break; }
-            extra += hit ? 0.35 : (f.genres.count ? -0.2 : -0.05);
+            extra += hit ? 0.35 : (f.genres.count || styles.count ? -0.2 : -0.05);
         }
+        // A genre ruled out that only the music model hears in the song: lower, never left out.
+        for (NSString *g in q.excludeGenres) if (GenreMatches(styles, g)) { extra -= 0.3; break; }
         // Surely in the language and from the years asked for: ahead of the rest.
         if (q.languages.count && [self languageMatch:it] == 1) extra += 0.3;
         if ((q.yearFrom || q.yearTo) && [self eraMatch:it] == 1) extra += 0.15;
-        if (([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]))
-            extra += !f.vocalGender ? -0.1 : [f.vocalGender isEqualToString:@"group"] ? -0.15 : 0.1;
-        if ([q.vocals isEqualToString:@"instrumental"]) extra += f.instrumental == 1 ? 0.15 : -0.2;
+        if (([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"])) {
+            NSString *singer = Singer(f);
+            extra += !singer ? -0.1 : [singer isEqualToString:@"group"] ? -0.15 : 0.1;
+        }
+        if ([q.vocals isEqualToString:@"instrumental"]) extra += Instrumental(f) == 1 ? 0.15 : -0.2;
+        // The moods asked for, as the music model heard them, and how close it sounds to the songs named.
+        if (heard && targets.count) extra += 0.2 * [heard fitTo:targets];
+        if (!isnan(near[i]) && nearHi > nearLo) extra += 0.3 * (2 * (near[i] - nearLo) / (nearHi - nearLo) - 1);
         if (q.minValence >= 0 && f.valence < q.minValence) extra -= 0.2;
         if (q.maxEnergy >= 0 && f.energy > q.maxEnergy) extra -= 0.2;
         // Songs by the artist asked for, ahead of songs they're only featured on.
@@ -497,6 +539,7 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
         it.score = 0.40 * sim + 0.30 * fitScore + extra + [self personalScore:it];
     }
     free(sims);
+    free(near);
 }
 
 // Songs that can be picked (or, up to YTMUFitIfChecked, looked up), best first.
@@ -628,7 +671,9 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     for (id t in found)
         if ([t isKindOfClass:[YTMUTrack class]] && [t videoId].length && ![ids containsObject:[t videoId]]) { [tracks addObject:t]; [ids addObject:[t videoId]]; }
     if (!tracks.count) return;
-    [self lookUp:tracks lookups:YTMULookupMetadata | YTMULookupLyrics seconds:8 text:nil progress:nil from:0 to:0];
+    // Listened to as well, so songs that sound like them can be found.
+    YTMULookup lookups = YTMULookupMetadata | YTMULookupLyrics | ([YTMUFeatureStore canListen] ? YTMULookupSound : 0);
+    [self lookUp:tracks lookups:lookups seconds:8 text:nil progress:nil from:0 to:0];
 
     NSArray *features = [[YTMUFeatureStore shared] baseFeaturesFor:tracks];
     NSMutableArray *items = [NSMutableArray array];
