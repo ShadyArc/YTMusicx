@@ -759,8 +759,9 @@ static dispatch_semaphore_t ListenSlots(void) {
 // The music model listens to the song's 30-second Deezer preview. The preview is
 // downloaded on Wi-Fi only and deleted once it's been listened to.
 - (YTMUListened)lookUpSound:(YTMUSongFeatures *)f shouldStop:(BOOL (^)(void))shouldStop {
+    // No model, or "Listen to songs" turned off (also while a run is listening): nothing is downloaded.
+    if (![YTMUFeatureStore canListen]) return YTMUListenedLater;
     YTMUSoundModel *model = [YTMUSoundModel shared];
-    if (![model isAvailable]) return YTMUListenedLater;
     if (!f.metadataDone) [self lookUpMetadata:f];
     // A preview link that still works is used as it is; else the track page gives a
     // fresh one, and shows whether the match is really this song.

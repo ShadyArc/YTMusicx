@@ -8,6 +8,7 @@
 #import "../AIPlaylist/YTMUListenLog.h"
 #import "../AIPlaylist/YTMUTasteMemory.h"
 #import "../AIPlaylist/YTMULibrary.h"
+#import "../AIPlaylist/YTMUSoundModel.h"
 
 typedef NS_ENUM(NSInteger, MXSection) {
     MXSectionAI,
@@ -197,7 +198,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
     switch (section) {
         case MXSectionAI: return [self claudeActive] ? 4 : 3;
         case MXSectionListening: return [YTMUListenLog isEnabled] ? 6 : 2;
-        case MXSectionLibrary: return 2;
+        case MXSectionLibrary: return [[YTMUSoundModel shared] isAvailable] ? 3 : 2; // "Listen to songs" when the model is there
         case MXSectionHome: return 1;
         case MXSectionReset: return 2;
     }
@@ -236,6 +237,8 @@ typedef NS_ENUM(NSInteger, MXSection) {
         case MXSectionLibrary: {
             NSString *problem = [YTMULibrary shared].isAnalyzing ? nil : [YTMULibrary shared].problem;
             NSString *about = @"Needed for good results: looks up the tempo, genre, mood, year and language of every song you like or play, so playlists use real details instead of song titles. Runs while YouTube Music is open.";
+            if ([[YTMUSoundModel shared] isAvailable])
+                about = [about stringByAppendingString:@"\n\nListen to songs: on Wi-Fi, a music model on your phone listens to a 30-second preview of each song (about 0.5 MB, deleted right after) to hear its style, mood and voice. Most played first."];
             return problem ? [NSString stringWithFormat:@"%@\n\n%@", problem, about] : about;
         }
         case MXSectionHome:
@@ -319,6 +322,15 @@ typedef NS_ENUM(NSInteger, MXSection) {
                 cell.detailTextLabel.adjustsFontSizeToFitWidth = YES;
                 cell.detailTextLabel.minimumScaleFactor = 0.7;
                 cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            } else if (row == 2) {
+                cell.textLabel.text = @"Listen to songs";
+                cell.imageView.image = [UIImage systemImageNamed:@"ear"] ?: [UIImage systemImageNamed:@"waveform"];
+                UISwitch *sw = [UISwitch new];
+                sw.onTintColor = MXDream.lavender;
+                sw.on = !MXPrefBool(MXSoundListenOffKey);
+                [sw addTarget:self action:@selector(toggleSoundListening:) forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView = sw;
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
             } else {
                 cell.textLabel.text = @"Keep analyzing when the app is open";
                 cell.textLabel.adjustsFontSizeToFitWidth = YES;
@@ -397,6 +409,12 @@ typedef NS_ENUM(NSInteger, MXSection) {
 
 - (void)toggleTopButton:(UISwitch *)sw {
     MXSetPrefBool(MXHideTopButtonKey, !sw.on);
+}
+
+// Off: nothing more is downloaded, even mid-run. On: carries on, like the analysis.
+- (void)toggleSoundListening:(UISwitch *)sw {
+    MXSetPrefBool(MXSoundListenOffKey, !sw.on);
+    if (sw.on) [[YTMULibrary shared] resumeIfWanted];
 }
 
 - (void)toggleAutoAnalyze:(UISwitch *)sw {

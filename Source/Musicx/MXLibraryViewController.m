@@ -157,7 +157,7 @@ static UIView *SongRow(YTMUSongFeatures *f) {
 
 - (instancetype)initWithTitle:(NSString *)title symbol:(NSString *)symbol {
     if ((self = [super initWithCornerRadius:22])) {
-        UIImageView *icon = [[UIImageView alloc] initWithImage:Symbol(symbol, 13)];
+        UIImageView *icon = [[UIImageView alloc] initWithImage:Symbol(symbol, 13) ?: Symbol(@"music.note", 13)];
         icon.tintColor = MXDream.lavender;
         [icon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[icon, Heading(title)]];
@@ -201,7 +201,7 @@ static UIView *SongRow(YTMUSongFeatures *f) {
 @property (nonatomic, strong) UIView *fade;
 @property (nonatomic, strong) CAGradientLayer *fadeLayer;
 @property (nonatomic, strong) MXGradientButton *startButton;
-@property (nonatomic, strong) MXLibraryCard *recentCard, *genresCard, *moodCard, *decadesCard, *tempoCard, *languagesCard, *factsCard;
+@property (nonatomic, strong) MXLibraryCard *recentCard, *genresCard, *stylesCard, *moodCard, *soundCard, *decadesCard, *tempoCard, *languagesCard, *factsCard;
 @property (nonatomic) BOOL refreshQueued, computing, computeAgain;
 @property (nonatomic) NSTimeInterval lastInsights;
 @end
@@ -246,18 +246,20 @@ static UIView *SongRow(YTMUSongFeatures *f) {
     self.soundHeader = Heading(@"YOUR SOUND SO FAR");
     self.soundHeader.hidden = YES;
     self.genresCard = [[MXLibraryCard alloc] initWithTitle:@"GENRES" symbol:@"music.note.list"];
+    self.stylesCard = [[MXLibraryCard alloc] initWithTitle:@"STYLES, AS HEARD" symbol:@"tag"];
     self.moodCard = [[MXLibraryCard alloc] initWithTitle:@"MOOD" symbol:@"heart"];
+    self.soundCard = [[MXLibraryCard alloc] initWithTitle:@"HOW IT SOUNDS" symbol:@"ear"];
     self.decadesCard = [[MXLibraryCard alloc] initWithTitle:@"DECADES" symbol:@"calendar"];
     self.tempoCard = [[MXLibraryCard alloc] initWithTitle:@"TEMPO" symbol:@"speedometer"];
     self.languagesCard = [[MXLibraryCard alloc] initWithTitle:@"LANGUAGES" symbol:@"globe"];
     self.factsCard = [[MXLibraryCard alloc] initWithTitle:@"GOOD TO KNOW" symbol:@"lightbulb"];
-    self.footnote = Text(@"Details come from free song databases (Deezer and LRCLIB). Mood is estimated from lyrics and sound, so a few songs may be off.",
+    self.footnote = Text(@"Details come from free song databases (Deezer and LRCLIB). Style and sound come from a music model on your phone that listens to each song's 30-second preview on Wi-Fi. Mood and style are estimates, so a few songs may be off.",
                          [MXDream rounded:13 weight:UIFontWeightRegular], MXDream.tertiaryText);
     self.footnote.hidden = YES;
 
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[overline, title, self.countLabel, self.bar, self.statusLabel, self.startButton,
-                                                                         self.recentCard, self.soundHeader, self.genresCard, self.decadesCard,
-                                                                         self.moodCard, self.tempoCard, self.languagesCard, self.factsCard, self.footnote]];
+                                                                         self.recentCard, self.soundHeader, self.genresCard, self.stylesCard, self.decadesCard,
+                                                                         self.moodCard, self.soundCard, self.tempoCard, self.languagesCard, self.factsCard, self.footnote]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 12;
     [stack setCustomSpacing:10 afterView:overline];
@@ -376,14 +378,21 @@ static UIView *SongRow(YTMUSongFeatures *f) {
         NSString *left = YTMUTimeLeftText(library.secondsLeft);
         NSString *keepOpen = [YTMULibrary autoAnalyze] ? @"Keep YouTube Music open: it pauses when you leave and carries on when you're back."
                                                        : @"Keep YouTube Music open: it stops when you leave.";
+        if (library.isListening)
+            return [NSString stringWithFormat:@"Listening to your songs on Wi-Fi · %@ heard so far, most played first. %@", Number(library.listenedCount), keepOpen];
         return [NSString stringWithFormat:@"Analyzing · %@. %@", left ?: @"working out how long it takes", keepOpen];
     }
     if (library.problem) return library.problem;
-    if ([library isComplete]) return @"Every song is analyzed. New songs you like or play get analyzed later, while the app is open.";
+    if ([library isComplete]) {
+        NSString *done = @"Every song is analyzed. New songs you like or play get analyzed later, while the app is open.";
+        if (![YTMUFeatureStore canListen] || !library.listenedCount) return done;
+        return [NSString stringWithFormat:@"%@ The music model has heard %@ of them so far and keeps listening on Wi-Fi while the app is open.", done, Number(library.listenedCount)];
+    }
     if (library.totalCount && library.analyzedCount)
         return [YTMULibrary autoAnalyze] ? @"Paused · it carries on by itself next time YouTube Music opens, or carry on now."
                                          : @"Paused · carry on whenever you like.";
-    return @"Not analyzed yet. It's needed for good results: Musicx AI then knows the tempo, genre, mood, year and language of every song you like or play, not just its title. It takes a few minutes, longer for a big library, while the app is open.";
+    NSString *intro = @"Not analyzed yet. It's needed for good results: Musicx AI then knows the tempo, genre, mood, year and language of every song you like or play, not just its title. It takes a few minutes, longer for a big library, while the app is open.";
+    return [YTMUFeatureStore canListen] ? [intro stringByAppendingString:@" On Wi-Fi, a music model on your phone then listens to each song's 30-second preview to hear its style and mood."] : intro;
 }
 
 - (void)refresh {
@@ -426,11 +435,26 @@ static UIView *SongRow(YTMUSongFeatures *f) {
 }
 
 - (void)showInsights:(YTMULibraryInsights *)in {
-    BOOL any = in.analyzedCount > 0;
+    BOOL any = in.analyzedCount > 0 || in.listenedCount > 0;
     self.soundHeader.hidden = !any;
     self.footnote.hidden = !any;
     [self.genresCard setRows:BarRows(in.genres)];
-    [self.moodCard setRows:any ? BarRows(in.moods) : @[]];
+    [self.stylesCard setRows:BarRows(in.styles)];
+    [self.moodCard setRows:in.analyzedCount ? BarRows(in.moods) : @[]];
+
+    // What the music model heard: how many songs, how they sound, and the voices.
+    NSMutableArray *sound = [NSMutableArray array];
+    if (in.listenedCount) {
+        [sound addObject:FactRow(@"waveform", [NSString stringWithFormat:@"The music model has listened to %@ %@.", Number(in.listenedCount),
+                                               in.listenedCount == 1 ? @"song" : @"songs"])];
+        [sound addObjectsFromArray:BarRows(in.soundMoods)];
+        if (in.electronicShare >= 0)
+            [sound addObject:FactRow(@"bolt", [NSString stringWithFormat:@"%@ of them sound electronic.", Percent(in.electronicShare)])];
+        if (in.femaleShare >= 0)
+            [sound addObject:FactRow(@"music.mic", [NSString stringWithFormat:@"Of the songs with a clear lead voice, %@ are sung by women and %@ by men.",
+                                                    Percent(in.femaleShare), Percent(1 - in.femaleShare)])];
+    }
+    [self.soundCard setRows:sound];
     [self.decadesCard setRows:BarRows(in.decades)];
     [self.languagesCard setRows:BarRows(in.languages)];
 

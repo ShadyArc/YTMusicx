@@ -74,6 +74,40 @@ static NSArray<YTMUInsightRow *> *Rows(NSDictionary<NSString *, NSNumber *> *cou
     return names[key] ?: key.capitalizedString;
 }
 
++ (NSString *)styleName:(NSString *)style {
+    return [style componentsSeparatedByString:@"---"].lastObject;
+}
+
+// What the music model heard: each song once, whether or not the rest is looked up.
+- (void)addSoundOf:(NSArray<YTMUSongFeatures *> *)songs {
+    NSDictionary<NSString *, NSString *> *moodNames = @{@"danceable": @"Danceable", @"relaxed": @"Relaxed", @"happy": @"Happy",
+                                                        @"sad": @"Sad", @"party": @"Party", @"aggressive": @"Intense"};
+    NSMutableDictionary<NSString *, NSNumber *> *styles = [NSMutableDictionary dictionary], *moods = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    NSUInteger heard = 0, withStyle = 0, singers = 0, women = 0, electronicKnown = 0, electronic = 0;
+    for (YTMUSongFeatures *f in songs) {
+        YTMUSoundLabels *s = f.sound;
+        if (!s) continue;
+        if (f.videoId.length) {
+            if ([seen containsObject:f.videoId]) continue;
+            [seen addObject:f.videoId];
+        }
+        heard++;
+        NSString *style = s.styles.count ? [YTMULibraryInsights styleName:s.styles.firstObject] : nil;
+        if (style.length) { withStyle++; Count(styles, style); }
+        for (NSString *key in moodNames) if ([s mood:key] >= 0.5) Count(moods, moodNames[key]);
+        NSString *singer = [s singer];
+        if (singer) { singers++; if ([singer isEqualToString:@"female"]) women++; }
+        double e = [s mood:@"electronic"];
+        if (e >= 0) { electronicKnown++; if (e >= 0.5) electronic++; }
+    }
+    _listenedCount = heard;
+    _styles = Rows(styles, withStyle, 5, NO, nil);
+    _soundMoods = Rows(moods, heard, 4, NO, nil);
+    _femaleShare = singers ? (double)women / singers : -1;
+    _electronicShare = electronicKnown ? (double)electronic / electronicKnown : -1;
+}
+
 + (NSString *)moodOf:(YTMUSongFeatures *)f {
     return kMoodNames[MoodIndex(f)];
 }
@@ -157,6 +191,7 @@ static NSArray<YTMUInsightRow *> *Rows(NSDictionary<NSString *, NSNumber *> *cou
         [moodRows addObject:row];
     }
     in->_moods = moodRows;
+    [in addSoundOf:songs];
     return in;
 }
 
