@@ -9,6 +9,9 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
     YTMULookupLyrics   = 1 << 2, // LRCLIB: lyrics, so language, mood and whether it has vocals
     YTMULookupGender   = 1 << 3, // MusicBrainz: whether the singer is a woman, a man or a group
     YTMULookupSound    = 1 << 4, // the music model listens to Deezer's 30-second preview (Wi-Fi only)
+    // With YTMULookupSound, for a playlist being made: listen only while the other lookups go
+    // on; once they're done the run doesn't wait for it (songs not heard by then are left for later).
+    YTMULookupSoundAlongside = 1 << 5,
     YTMULookupAll      = YTMULookupMetadata | YTMULookupDetails | YTMULookupLyrics,
 };
 

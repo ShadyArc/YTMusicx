@@ -807,11 +807,13 @@ static NSString *Singer(YTMUSongFeatures *f) {
     }
 }
 
-// The songs most likely to be picked that we still know little about. They're
-// listened to as well, in this step's time only: a song not listened to yet is
-// never a reason for more checks later (the sound only weighs, it doesn't rule out).
+// The songs most likely to be picked that we still know little about. They're also
+// listened to, alongside their other lookups only: a playlist never waits for listening,
+// and a song not heard yet is never a reason to look it up (the background analysis
+// listens, most played first; the sound only weighs, it doesn't rule out).
 - (void)lookUpLikely:(YTMUProgress)progress from:(double)a to:(double)b seconds:(NSTimeInterval)seconds {
-    YTMULookup lookups = [self lookupsNeeded] | ([YTMUFeatureStore canListen] ? YTMULookupSound : 0);
+    YTMULookup needed = [self lookupsNeeded];
+    YTMULookup lookups = needed | ([YTMUFeatureStore canListen] ? YTMULookupSound | YTMULookupSoundAlongside : 0);
     BOOL ai = [YTMUAIClient isConfigured];
     NSUInteger count = self.query.count;
     NSUInteger wantLibrary = MAX((NSUInteger)60, count * 4), wantNew = Everywhere(self.query) ? MAX((NSUInteger)30, count * 2) : 0;
@@ -819,7 +821,7 @@ static NSString *Singer(YTMUSongFeatures *f) {
     NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
     for (YTMUPlaylistItem *it in [self rankedUpTo:YTMUFitIfChecked]) {
         if (seen++ >= limit) break;
-        if (!Unchecked(it.features, lookups, ai)) continue;
+        if (!Unchecked(it.features, needed, ai)) continue;
         if (it.discovery) { if (fresh >= wantNew) continue; fresh++; }
         else { if (library >= wantLibrary) continue; library++; }
         [tracks addObject:it.track];

@@ -683,6 +683,15 @@ static BOOL PreviewStillWorks(NSString *url) {
     return expires > (long long)[[NSDate date] timeIntervalSince1970] + 120;
 }
 
+// The code of Deezer's error reply ({"error": {"code": 800, "message": "no data"}}), 0 when it
+// isn't one.
+static NSInteger DeezerError(NSDictionary *reply) {
+    id error = reply[@"error"];
+    if (!error) return 0;
+    id code = [error isKindOfClass:[NSDictionary class]] ? error[@"code"] : nil;
+    return [code isKindOfClass:[NSNumber class]] && [code integerValue] ? [code integerValue] : -1;
+}
+
 // Whether Deezer's track can't be this song: another length, or another recording.
 // Matches made by earlier builds never had these checks.
 static BOOL TrackIsOff(NSDictionary *track, YTMUSongFeatures *f) {
@@ -770,6 +779,15 @@ static dispatch_semaphore_t ListenSlots(void) {
         if (!f.deezerId.length) { f.soundDone = YES; return YTMUListenedDone; } // not on Deezer: nothing to listen to
         NSDictionary *track = [self deezerTrack:f];
         if (!track) return YTMUListenedNoNetwork;
+        NSInteger error = DeezerError(track);
+        if (error == 4 || error == 700) return YTMUListenedNoNetwork; // too many requests, or busy: later
+        if (error == 800) { // "no data": Deezer no longer has the track, so look the song up again
+            if (round) break;
+            f.deezerId = nil; f.previewURL = nil;
+            [self lookUpMetadata:f]; // keeps what the song has when nothing is found
+            continue;
+        }
+        if (error) break; // anything else: a failed try
         if (TrackIsOff(track, f)) {
             if (round) break; // looked up again, and still not it
             [self forgetDeezerMatch:f];
@@ -875,6 +893,20 @@ static dispatch_semaphore_t ListenSlots(void) {
     NSObject *lock = [NSObject new];
     NSOperationQueue *queue = [NSOperationQueue new];
     queue.maxConcurrentOperationCount = 8; // each service is paced on its own, so this only hides waiting
+    // Listening (a download, then the model) is slow and two songs at a time at most, so it has
+    // its own queue: the other songs' lookups never wait for it. With YTMULookupSoundAlongside
+    // (a playlist being made) the run doesn't wait for it either once those are done.
+    NSOperationQueue *listening = [NSOperationQueue new];
+    listening.name = @"Musicx listening";
+    listening.maxConcurrentOperationCount = 2;
+    BOOL waitToListen = !(lookups & YTMULookupSoundAlongside);
+    void (^finished)(YTMUSongFeatures *, BOOL) = ^(YTMUSongFeatures *f, BOOL mine) {
+        NSUInteger n; BOOL report;
+        @synchronized (lock) { n = ++done; report = !returned; }
+        if (each && mine && report) each(f);
+        if (progress && report) progress(n, todo.count);
+        if (n % 50 == 0) [self save];
+    };
     for (YTMUSongFeatures *f in todo) {
         [queue addOperationWithBlock:^{
             if (shouldStop && shouldStop()) return;
@@ -886,33 +918,50 @@ static dispatch_semaphore_t ListenSlots(void) {
                 mine = ![self.inFlight containsObject:vid];
                 if (mine) [self.inFlight addObject:vid];
             }
+            BOOL hear = NO;
             if (mine) {
-                if ((lookups & YTMULookupMetadata) && !f.metadataDone) [self lookUpMetadata:f];
-                if ((lookups & YTMULookupDetails) && !f.detailsDone) [self lookUpDetails:f];
-                if ((lookups & YTMULookupLyrics) && !f.lyricsDone) [self lookUpLyrics:f];
-                if ((lookups & YTMULookupGender) && !f.genderDone) [self lookUpGender:f];
-                BOOL listen;
-                @synchronized (lock) { listen = !offline; }
-                if ((lookups & YTMULookupSound) && !f.soundDone && listen &&
-                    [self lookUpSound:f shouldStop:shouldStop] == YTMUListenedNoNetwork)
-                    @synchronized (lock) { offline = YES; }
-                [self recompute:f];
+                BOOL looked = NO;
+                if ((lookups & YTMULookupMetadata) && !f.metadataDone) { [self lookUpMetadata:f]; looked = YES; }
+                if ((lookups & YTMULookupDetails) && !f.detailsDone) { [self lookUpDetails:f]; looked = YES; }
+                if ((lookups & YTMULookupLyrics) && !f.lyricsDone) { [self lookUpLyrics:f]; looked = YES; }
+                if ((lookups & YTMULookupGender) && !f.genderDone) { [self lookUpGender:f]; looked = YES; }
+                hear = (lookups & YTMULookupSound) && !f.soundDone;
+                if (looked || !hear) [self recompute:f]; // in use from now on, while the song waits to be heard
                 @synchronized (self) { [self.inFlight removeObject:vid]; self.dirty = YES; }
+                if (hear) {
+                    // In flight again only while it's listened to; not at all once the run has
+                    // stopped (or, alongside, moved on) before its turn.
+                    [listening addOperationWithBlock:^{
+                        BOOL go, again = NO;
+                        @synchronized (lock) { go = !offline && (waitToListen || !returned); }
+                        if (go && shouldStop && shouldStop()) go = NO;
+                        if (go) @synchronized (self) {
+                            again = !f.soundDone && ![self.inFlight containsObject:vid];
+                            if (again) [self.inFlight addObject:vid];
+                        }
+                        if (again) {
+                            if ([self lookUpSound:f shouldStop:shouldStop] == YTMUListenedNoNetwork)
+                                @synchronized (lock) { offline = YES; }
+                            [self recompute:f];
+                            @synchronized (self) { [self.inFlight removeObject:vid]; self.dirty = YES; }
+                        }
+                        if (waitToListen) finished(f, YES);
+                    }];
+                }
             }
-            NSUInteger n; BOOL report;
-            @synchronized (lock) { n = ++done; report = !returned; }
-            if (each && mine && report) each(f);
-            if (progress && report) progress(n, todo.count);
-            if (n % 50 == 0) [self save];
+            if (!hear || !waitToListen) finished(f, mine);
         }];
     }
     // Wait for all of them, or until told to stop.
-    while (queue.operationCount > 0) {
+    while (queue.operationCount > 0 || (waitToListen && listening.operationCount > 0)) {
         if (shouldStop && shouldStop()) { [queue cancelAllOperations]; break; }
         [NSThread sleepForTimeInterval:0.1];
     }
     @synchronized (lock) { returned = YES; }
-    [queue addBarrierBlock:^{ [self save]; }]; // after the ones still running
+    // After the ones still running. Listening isn't cancelled: a song still waiting to be
+    // heard sees the run is over and is left for later.
+    [queue addBarrierBlock:^{ [self save]; }];
+    [listening addBarrierBlock:^{ [self save]; }];
 }
 
 @end
