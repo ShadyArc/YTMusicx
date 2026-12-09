@@ -21,10 +21,11 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
 static NSString *gBearer = nil;
 static NSObject *gLock = nil;
 
-static NSError *ITError(NSString *message) {
-    return [NSError errorWithDomain:YTMUInnerTubeErrorDomain code:1
+static NSError *ITErrorCode(NSString *message, NSInteger code) {
+    return [NSError errorWithDomain:YTMUInnerTubeErrorDomain code:code
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
+static NSError *ITError(NSString *message) { return ITErrorCode(message, 1); }
 
 @implementation YTMUInnerTube
 
@@ -135,7 +136,7 @@ static NSError *ITError(NSString *message) {
         return nil;
     }
     if (http.statusCode < 200 || http.statusCode >= 300 || ![json isKindOfClass:[NSDictionary class]]) {
-        if (error) *error = ITError([NSString stringWithFormat:@"YouTube Music request failed (HTTP %ld).", (long)http.statusCode]);
+        if (error) *error = ITErrorCode([NSString stringWithFormat:@"YouTube Music request failed (HTTP %ld).", (long)http.statusCode], http.statusCode);
         return nil;
     }
     return json;
@@ -250,23 +251,26 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
     }
 }
 
-+ (NSArray<YTMUTrack *> *)browse:(NSString *)browseId source:(NSString *)source
-                        maxTracks:(NSUInteger)maxTracks seen:(NSMutableDictionary *)seen error:(NSError **)error {
+// One list (liked songs or history), page by page. page(n) reports the songs read so far.
++ (NSArray<YTMUTrack *> *)browse:(NSString *)browseId source:(NSString *)source maxTracks:(NSUInteger)maxTracks
+                             page:(void (^)(NSUInteger count))page error:(NSError **)error {
     NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
+    NSMutableDictionary *seen = [NSMutableDictionary dictionary];
     NSString *continuation = nil;
     NSMutableSet *usedTokens = [NSMutableSet set];
 
-    for (int page = 0; page < 40 && tracks.count < maxTracks; page++) {
+    for (int p = 0; p < 40 && tracks.count < maxTracks; p++) {
         NSDictionary *body = continuation ? @{@"continuation": continuation} : @{@"browseId": browseId};
         NSError *err = nil;
         NSDictionary *json = [self post:@"browse" body:body error:&err];
         if (!json) {
-            if (page == 0) { if (error) *error = err; return nil; }
+            if (p == 0) { if (error) *error = err; return nil; }
             break; // keep what we have
         }
         NSMutableArray *tokens = [NSMutableArray array];
         NSUInteger before = tracks.count;
         YTMUWalk(json, source, tracks, seen, tokens, 0);
+        if (page) page(MIN(tracks.count, maxTracks));
 
         continuation = nil;
         for (NSString *t in tokens) if (![usedTokens containsObject:t]) { continuation = t; break; }
@@ -277,24 +281,57 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
     return tracks;
 }
 
-+ (NSArray<YTMUTrack *> *)fetchLibrary:(YTMULibrarySource)sources maxTracks:(NSUInteger)maxTracks error:(NSError **)error {
-    NSMutableArray<YTMUTrack *> *all = [NSMutableArray array];
-    NSMutableDictionary *seen = [NSMutableDictionary dictionary];
-    NSError *lastError = nil;
++ (NSArray<YTMUTrack *> *)fetchLibrary:(YTMULibrarySource)sources maxTracks:(NSUInteger)maxTracks
+                              progress:(void (^)(NSUInteger, NSUInteger))progress error:(NSError **)error {
+    // Liked songs and history at the same time: each is a chain of pages.
+    __block NSArray<YTMUTrack *> *liked = nil, *history = nil;
+    __block NSError *likedError = nil, *historyError = nil;
+    __block NSUInteger likedCount = 0, historyCount = 0;
+    NSObject *lock = [NSObject new];
+    void (^report)(void) = ^{
+        if (!progress) return;
+        NSUInteger l, h;
+        @synchronized (lock) { l = likedCount; h = historyCount; }
+        progress(l, h);
+    };
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    if (sources & YTMULibrarySourceLiked)
+        dispatch_group_async(group, queue, ^{
+            NSError *e = nil;
+            NSArray *got = [self browse:@"VLLM" source:@"liked" maxTracks:maxTracks
+                                   page:^(NSUInteger n) { @synchronized (lock) { likedCount = n; } report(); } error:&e];
+            @synchronized (lock) { liked = got; likedError = e; }
+        });
+    if (sources & YTMULibrarySourceHistory)
+        dispatch_group_async(group, queue, ^{
+            NSError *e = nil;
+            NSArray *got = [self browse:@"FEmusic_history" source:@"history" maxTracks:MIN(maxTracks, 500)
+                                   page:^(NSUInteger n) { @synchronized (lock) { historyCount = n; } report(); } error:&e];
+            @synchronized (lock) { history = got; historyError = e; }
+        });
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 
-    if (sources & YTMULibrarySourceLiked) {
-        NSError *e = nil;
-        NSArray *liked = [self browse:@"VLLM" source:@"liked" maxTracks:maxTracks seen:seen error:&e];
-        if (liked) [all addObjectsFromArray:liked]; else lastError = e;
-    }
-    if (sources & YTMULibrarySourceHistory) {
-        NSError *e = nil;
-        NSArray *history = [self browse:@"FEmusic_history" source:@"history" maxTracks:MIN(maxTracks, 500) seen:seen error:&e];
-        if (history) [all addObjectsFromArray:history]; else lastError = e;
-    }
-    if (!all.count) {
-        if (error) *error = lastError ?: ITError(@"No songs found in your liked songs or history.");
-        return nil;
+    // Liked songs first; a liked song that is also in the history gets its plays.
+    NSMutableArray<YTMUTrack *> *all = [NSMutableArray array];
+    NSMutableDictionary<NSString *, YTMUTrack *> *byId = [NSMutableDictionary dictionary];
+    @synchronized (lock) {
+        for (YTMUTrack *t in liked ?: @[]) {
+            if (!t.videoId.length || byId[t.videoId]) continue;
+            byId[t.videoId] = t;
+            [all addObject:t];
+        }
+        for (YTMUTrack *t in history ?: @[]) {
+            if (!t.videoId.length) continue;
+            YTMUTrack *have = byId[t.videoId];
+            if (have) { have.playCount += MAX((NSUInteger)1, t.playCount); continue; }
+            byId[t.videoId] = t;
+            [all addObject:t];
+        }
+        if (!all.count) {
+            if (error) *error = historyError ?: likedError ?: ITError(@"No songs found in your liked songs or history.");
+            return nil;
+        }
     }
     return all;
 }
@@ -312,12 +349,26 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
     return tracks;
 }
 
+// The "Songs" filter of YouTube Music's search, so results are songs rather
+// than albums, artists or playlists.
+static NSString *const kSongsOnlyParams = @"EgWKAQIIAWoMEA4QChADEAQQCRAF";
+static BOOL gSongsFilterRejected = NO;
+
 + (NSArray<YTMUTrack *> *)searchSongs:(NSString *)query limit:(NSUInteger)limit error:(NSError **)error {
     if (!query.length) return @[];
-    NSDictionary *json = [self post:@"search" body:@{@"query": query} error:error];
-    if (!json) return nil;
     NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
-    YTMUWalk(json, @"discovery", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
+    if (!gSongsFilterRejected) {
+        NSError *e = nil;
+        NSDictionary *json = [self post:@"search" body:@{@"query": query, @"params": kSongsOnlyParams} error:&e];
+        if (json) YTMUWalk(json, @"discovery", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
+        else if (e.code == 400) gSongsFilterRejected = YES; // this app version doesn't take the filter: search without it
+        else { if (error) *error = e; return nil; }
+    }
+    if (!tracks.count) {
+        NSDictionary *json = [self post:@"search" body:@{@"query": query} error:error];
+        if (!json) return nil;
+        YTMUWalk(json, @"discovery", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
+    }
     if (tracks.count > limit) [tracks removeObjectsInRange:NSMakeRange(limit, tracks.count - limit)];
     return tracks;
 }

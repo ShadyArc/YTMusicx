@@ -79,6 +79,78 @@ static NSError *AIError(NSString *message) {
     return [p isEqualToString:YTMUAIProviderGemini] ? @"Gemini" : [p isEqualToString:YTMUAIProviderClaude] ? @"Claude" : @"your phone";
 }
 
+// "gemini-2.5-flash" -> "Gemini 2.5 Flash", "gemini-2.5-flash-lite-preview-09-2025" -> "Gemini 2.5 Flash-Lite (preview)".
+static NSString *GeminiDisplayName(NSString *model) {
+    NSMutableArray<NSString *> *words = [NSMutableArray array];
+    BOOL preview = NO;
+    NSCharacterSet *notVersion = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789."] invertedSet];
+    for (NSString *p in [model.lowercaseString componentsSeparatedByString:@"-"]) {
+        if (!p.length || [p isEqualToString:@"latest"]) continue;
+        if ([p isEqualToString:@"preview"] || [p isEqualToString:@"exp"]) { preview = YES; break; } // dates follow
+        BOOL number = [p rangeOfCharacterFromSet:notVersion].location == NSNotFound;
+        if (number && words.count > 2) continue; // "-001" builds
+        if ([p isEqualToString:@"lite"] && [words.lastObject isEqualToString:@"Flash"]) { words[words.count - 1] = @"Flash-Lite"; continue; }
+        [words addObject:number ? p : p.capitalizedString];
+    }
+    NSString *name = [words componentsJoinedByString:@" "];
+    if (!name.length) name = @"Gemini";
+    return preview ? [name stringByAppendingString:@" (preview)"] : name;
+}
+
+// "claude-opus-5-5" -> "Claude Opus 5.5".
+static NSString *ClaudeDisplayName(NSString *model) {
+    NSMutableArray<NSString *> *words = [NSMutableArray array], *version = [NSMutableArray array];
+    NSCharacterSet *notDigit = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
+    for (NSString *p in [model componentsSeparatedByString:@"-"]) {
+        if (!p.length) continue;
+        BOOL number = [p rangeOfCharacterFromSet:notDigit].location == NSNotFound;
+        if (number) { if (p.length <= 2) [version addObject:p]; continue; } // dates like 20251001 left out
+        [words addObject:p.capitalizedString];
+    }
+    if (version.count) [words addObject:[version componentsJoinedByString:@"."]];
+    return words.count ? [words componentsJoinedByString:@" "] : @"Claude";
+}
+
++ (NSString *)modelName {
+    NSString *p = [self provider];
+    if ([p isEqualToString:YTMUAIProviderClaude]) {
+        NSString *m = [self model];
+        for (NSDictionary *d in [self availableModels]) {
+            if (![d[@"id"] isEqualToString:m]) continue;
+            NSString *t = d[@"title"];
+            NSRange r = [t rangeOfString:@" ("];
+            return r.location != NSNotFound ? [t substringToIndex:r.location] : t;
+        }
+        return ClaudeDisplayName(m);
+    }
+    if ([p isEqualToString:YTMUAIProviderGemini]) {
+        NSDictionary *cached = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kGeminiModelCacheKey];
+        NSString *m = [cached[@"model"] isKindOfClass:[NSString class]] ? cached[@"model"] : nil;
+        if (m.length) return GeminiDisplayName(m);
+        // Not looked up yet: look it up once in the background (at most once a
+        // minute, so an offline phone or a rejected key doesn't keep asking).
+        static BOOL looking = NO;
+        static NSTimeInterval lastTry = 0;
+        BOOL start = NO;
+        @synchronized (self) {
+            NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+            if (!looking && now - lastTry > 60) { looking = YES; lastTry = now; start = YES; }
+        }
+        if (start) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                [self geminiModel];
+                BOOL known = [[[NSUserDefaults standardUserDefaults] dictionaryForKey:kGeminiModelCacheKey][@"model"] length] > 0;
+                @synchronized (self) { looking = NO; }
+                if (known) dispatch_async(dispatch_get_main_queue(), ^{
+                    [[NSNotificationCenter defaultCenter] postNotificationName:YTMUAIModelDidChangeNotification object:nil];
+                });
+            });
+        }
+        return @"Gemini";
+    }
+    return @"your phone";
+}
+
 + (NSArray<NSDictionary *> *)availableModels {
     return @[@{@"id": @"claude-opus-5-5",   @"title": @"Claude Opus 5.5 (best picks)"},
              @{@"id": @"claude-sonnet-5-5", @"title": @"Claude Sonnet 5.5 (faster, cheaper)"},
@@ -224,19 +296,25 @@ static id HTTPJSON(NSMutableURLRequest *req, NSInteger *status) {
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://generativelanguage.googleapis.com/v1beta/models?pageSize=200"]];
     [req setValue:[self geminiKey] forHTTPHeaderField:@"x-goog-api-key"];
     NSDictionary *json = HTTPJSON(req, NULL);
+    NSArray *models = [json isKindOfClass:[NSDictionary class]] && [json[@"models"] isKindOfClass:[NSArray class]] ? json[@"models"] : nil;
+    // Couldn't list them (offline, or the key was refused): use the usual model
+    // this time without remembering it, so the real one is shown once known.
+    if (!models.count) return [cached[@"model"] length] ? cached[@"model"] : @"gemini-2.5-flash";
     NSString *best = nil; double bestScore = -1;
-    for (NSDictionary *m in ([json[@"models"] isKindOfClass:[NSArray class]] ? json[@"models"] : @[])) {
+    for (NSDictionary *m in models) {
+        if (![m isKindOfClass:[NSDictionary class]]) continue;
         NSString *name = [m[@"name"] isKindOfClass:[NSString class]] ? [m[@"name"] lowercaseString] : @"";
         if (![m[@"supportedGenerationMethods"] containsObject:@"generateContent"]) continue;
         if (![name containsString:@"gemini"] || ![name containsString:@"flash"]) continue;
         BOOL skip = NO;
         for (NSString *bad in @[@"image", @"tts", @"live", @"audio", @"embedding", @"8b", @"thinking", @"exp", @"vision"]) if ([name containsString:bad]) skip = YES;
         if (skip) continue;
-        // Newest version first; full Flash over Flash-Lite; stable over preview.
+        // Stable over preview (previews have tighter free limits and can vanish);
+        // then the newest version; then full Flash over Flash-Lite.
         NSTextCheckingResult *v = [[NSRegularExpression regularExpressionWithPattern:@"gemini-(\\d+(?:\\.\\d+)?)" options:0 error:nil]
                                    firstMatchInString:name options:0 range:NSMakeRange(0, name.length)];
         double version = v ? [[name substringWithRange:[v rangeAtIndex:1]] doubleValue] : 0;
-        double score = version * 10 + ([name containsString:@"lite"] ? 0 : 3) + ([name containsString:@"preview"] ? 0 : 1);
+        double score = ([name containsString:@"preview"] ? 0 : 1000) + version * 10 + ([name containsString:@"lite"] ? 0 : 3);
         if (score > bestScore) { bestScore = score; best = [m[@"name"] stringByReplacingOccurrencesOfString:@"models/" withString:@""]; }
     }
     if (!best) best = @"gemini-2.5-flash";
@@ -274,13 +352,16 @@ static id GeminiSchema(id node) {
         BOOL withSchema = attempt == 0;
         NSString *sys = withSchema ? system : [NSString stringWithFormat:@"%@\n\nReply with only a JSON object matching this JSON Schema:\n%@", system,
             [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:schema options:0 error:nil] encoding:NSUTF8StringEncoding]];
+        NSString *model = [self geminiModel];
         NSMutableDictionary *gen = [@{@"responseMimeType": @"application/json"} mutableCopy];
         if (withSchema) gen[@"responseSchema"] = GeminiSchema(schema);
+        // 2.5 Flash thinks before every answer unless told not to; these are short
+        // labelling jobs that don't need it, and the answer comes several times faster.
+        if (withSchema && [model containsString:@"2.5-flash"]) gen[@"thinkingConfig"] = @{@"thinkingBudget": @0};
         NSDictionary *body = @{@"systemInstruction": @{@"parts": @[@{@"text": sys}]},
                                @"contents": @[@{@"role": @"user", @"parts": @[@{@"text": user}]}],
                                @"generationConfig": gen};
 
-        NSString *model = [self geminiModel];
         NSString *url = [NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent", model];
         NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
         req.HTTPMethod = @"POST";
@@ -334,27 +415,6 @@ static id GeminiSchema(id node) {
                              @"properties": @{@"title": @{@"type": @"string"}, @"description": @{@"type": @"string"}},
                              @"required": @[@"title", @"description"], @"additionalProperties": @NO};
     return [self jsonWithSystem:system user:user schema:schema effort:@"low" error:error];
-}
-
-#pragma mark - Learning
-
-+ (NSString *)updatedProfileFrom:(NSString *)oldProfile feedback:(NSString *)feedback error:(NSError **)error {
-    NSArray *system = @[@{@"type": @"text", @"text":
-        @"You maintain a short profile of one person's music taste for a playlist assistant. "
-        @"You get the current profile and new feedback from one playlist request: what they asked for, "
-        @"which suggested songs they kept and removed, their rating and any note. Rewrite the profile to "
-        @"include what the feedback teaches. Keep lasting preferences (genres, artists, languages, energy, "
-        @"songs to avoid) and drop guesses the feedback contradicts. Write plain sentences, at most 150 words. "
-        @"Do not record anything that is not about music taste."}];
-    NSString *user = [NSString stringWithFormat:@"<current_profile>\n%@\n</current_profile>\n<feedback>\n%@\n</feedback>",
-                      oldProfile.length ? oldProfile : @"(empty)", feedback];
-    NSDictionary *schema = @{@"type": @"object",
-                             @"properties": @{@"profile": @{@"type": @"string"}},
-                             @"required": @[@"profile"],
-                             @"additionalProperties": @NO};
-    NSDictionary *out = [self sendWithSystem:system user:user schema:schema effort:@"low" error:error];
-    NSString *profile = out[@"profile"];
-    return [profile isKindOfClass:[NSString class]] ? profile : nil;
 }
 
 @end

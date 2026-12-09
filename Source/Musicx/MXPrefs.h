@@ -6,6 +6,7 @@
 static NSString *const MXPrefsDomain = @"Musicx";
 static NSString *const MXHideTopButtonKey = @"hideTopButton";  // the ✨ button in the top bar
 static NSString *const MXListenLogOffKey = @"listenLogOff";     // learning from listening
+static NSString *const MXStudioSourceKey = @"studioSource";     // the studio's "Made from" choice
 // Posted after a Musicx setting changes.
 static NSString *const MXPrefsChangedNotification = @"MusicxPrefsChanged";
 
@@ -33,4 +34,15 @@ static inline void MXSetPrefBool(NSString *key, BOOL value) {
     prefs[key] = @(value);
     [[NSUserDefaults standardUserDefaults] setObject:prefs forKey:MXPrefsDomain];
     [[NSNotificationCenter defaultCenter] postNotificationName:MXPrefsChangedNotification object:nil];
+}
+
+static inline NSInteger MXPrefInteger(NSString *key, NSInteger fallback) {
+    id v = MXPrefs()[key];
+    return [v isKindOfClass:[NSNumber class]] ? [v integerValue] : fallback;
+}
+
+static inline void MXSetPrefInteger(NSString *key, NSInteger value) {
+    NSMutableDictionary *prefs = [MXPrefs() mutableCopy];
+    prefs[key] = @(value);
+    [[NSUserDefaults standardUserDefaults] setObject:prefs forKey:MXPrefsDomain];
 }

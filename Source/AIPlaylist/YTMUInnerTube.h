@@ -14,7 +14,11 @@
 typedef NS_OPTIONS(NSUInteger, YTMULibrarySource) {
     YTMULibrarySourceLiked   = 1 << 0,
     YTMULibrarySourceHistory = 1 << 1,
+    // Not part of the library: also songs from anywhere on YouTube Music
+    // (searches and radio), for "Everywhere" playlists.
+    YTMULibrarySourceEverywhere = 1 << 2,
 };
+static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULibrarySourceHistory;
 
 // Talks to YouTube Music's internal API (InnerTube) as the signed-in user.
 // Auth comes from the bearer token the app itself sends (captured by a hook
@@ -26,15 +30,19 @@ typedef NS_OPTIONS(NSUInteger, YTMULibrarySource) {
 + (BOOL)hasAuthorization;
 
 // Blocking calls: run them off the main thread.
+// Liked songs and history are fetched at the same time. progress(liked, history)
+// gives the songs read so far, from a background thread.
 + (NSArray<YTMUTrack *> *)fetchLibrary:(YTMULibrarySource)sources
                              maxTracks:(NSUInteger)maxTracks
+                              progress:(void (^)(NSUInteger liked, NSUInteger history))progress
                                  error:(NSError **)error;
 
 // Songs YouTube Music would play after this one (its "radio"). Used for
 // discovery picks outside the user's library.
 + (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error;
 
-// YouTube Music search, songs first. Used to find "songs like X" references.
+// YouTube Music search, songs only. Used to find "songs like X" references and,
+// for "Everywhere" playlists, songs beyond the library.
 + (NSArray<YTMUTrack *> *)searchSongs:(NSString *)query limit:(NSUInteger)limit error:(NSError **)error;
 
 // Returns the new playlist's ID.

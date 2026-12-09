@@ -1,6 +1,15 @@
 #import <Foundation/Foundation.h>
 #import "YTMUInnerTube.h"
 
+// What to look up online for a song.
+typedef NS_OPTIONS(NSUInteger, YTMULookup) {
+    YTMULookupMetadata = 1 << 0, // Deezer: release year, genres, explicit flag
+    YTMULookupDetails  = 1 << 1, // Deezer: BPM and loudness (one more request per song)
+    YTMULookupLyrics   = 1 << 2, // LRCLIB: lyrics, so language, mood and whether it has vocals
+    YTMULookupGender   = 1 << 3, // MusicBrainz: whether the singer is a woman, a man or a group
+    YTMULookupAll      = YTMULookupMetadata | YTMULookupDetails | YTMULookupLyrics,
+};
+
 // Everything the playlist engine knows about one song. Metadata comes from
 // free public services (Deezer for BPM/loudness/year/genre/explicit, LRCLIB
 // for lyrics, MusicBrainz for vocalist gender); the vibe numbers and the
@@ -24,11 +33,14 @@
 @property (nonatomic) double energy;                 // 0...1 estimate
 @property (nonatomic) double valence;                // 0...1 estimate (happiness)
 @property (atomic, strong) NSData *embedding;     // normalized float vector
-@property (nonatomic) BOOL metadataDone, lyricsDone, genderDone;
+@property (nonatomic) BOOL metadataDone, detailsDone, lyricsDone, genderDone;
+@property (atomic, copy) NSString *deezerId;      // Deezer track, once found
 // Labels from the optional AI (only for songs it says it knows).
 @property (nonatomic) BOOL aiDone, aiKnown;
 @property (nonatomic) double aiEnergy, aiValence;
 @property (atomic, copy) NSArray<NSString *> *aiGenres;
+@property (nonatomic) NSInteger aiYear;            // when the recording first came out, 0 = unknown
+@property (atomic, copy) NSString *aiLanguage;    // ISO code of the lyrics, nil = none or unsure
 
 - (NSString *)searchableText; // lowercased title, artist, genres
 @end
@@ -42,18 +54,30 @@
 // Fast (no network). Returns features in the same order as tracks.
 - (NSArray<YTMUSongFeatures *> *)baseFeaturesFor:(NSArray<YTMUTrack *> *)tracks;
 
-// Looks up metadata and lyrics online for tracks that don't have them yet,
-// then recomputes their estimates. Blocking; stops early when shouldStop
-// returns YES. progress(done, total) is called on a background thread.
+// Looks up what's asked for online, for tracks that don't have it yet, then
+// recomputes their estimates. Blocking. When shouldStop returns YES it returns
+// at once: songs already being looked up finish on their own. progress(done,
+// total) is called on a background thread.
+- (void)enrich:(NSArray<YTMUTrack *> *)tracks
+       lookups:(YTMULookup)lookups
+      progress:(void (^)(NSUInteger done, NSUInteger total))progress
+    shouldStop:(BOOL (^)(void))shouldStop;
+// Everything, plus the singer's gender when asked.
 - (void)enrich:(NSArray<YTMUTrack *> *)tracks
         gender:(BOOL)includeGender
       progress:(void (^)(NSUInteger done, NSUInteger total))progress
     shouldStop:(BOOL (^)(void))shouldStop;
 
 // Asks the optional AI (Gemini/Claude) to label songs it knows: energy, mood,
-// genres, vocals, language. Batched and cached. No-op without an AI key.
+// genres, vocals, language. A few batches at once; cached. No-op without an AI
+// key. Returns when done or when shouldStop says so (answers still on the way
+// are kept when they arrive).
+- (void)labelWithAI:(NSArray<YTMUTrack *> *)tracks
+           progress:(void (^)(NSUInteger done, NSUInteger total))progress
+         shouldStop:(BOOL (^)(void))shouldStop;
 - (void)labelWithAI:(NSArray<YTMUTrack *> *)tracks shouldStop:(BOOL (^)(void))shouldStop;
 
+// Songs with everything looked up (YTMULookupAll).
 - (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks;
 - (void)save;
 

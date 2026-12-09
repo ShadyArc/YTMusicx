@@ -26,6 +26,10 @@ static const NSUInteger kMaxPlays = 4000;
 @property (nonatomic) NSTimeInterval lastInteraction;
 @property (nonatomic) NSUInteger autoChain;     // songs that ended on their own since the last interaction
 @property (nonatomic) BOOL deviceLocked;
+// Song details from the player: videoId -> @[title, artist].
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *details;
+@property (nonatomic, copy) NSString *detailsTriedId;
+@property (nonatomic) NSUInteger detailsTries;
 // Storage.
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *plays;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, YTMUListenStats *> *stats;
@@ -63,15 +67,28 @@ static int sEnabled = -1; // -1 = not read yet
 - (void)load {
     NSData *data = [NSData dataWithContentsOfFile:[self path]];
     id json = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
-    self.plays = [json isKindOfClass:[NSArray class]] ? json : [NSMutableArray array];
+    // Older builds saved just the list of plays.
+    id plays = [json isKindOfClass:[NSDictionary class]] ? json[@"plays"] : json;
+    id details = [json isKindOfClass:[NSDictionary class]] ? json[@"details"] : nil;
+    self.plays = [plays isKindOfClass:[NSMutableArray class]] ? plays : [NSMutableArray array];
+    self.details = [details isKindOfClass:[NSMutableDictionary class]] ? details : [NSMutableDictionary dictionary];
     self.lastInteraction = [[NSDate date] timeIntervalSince1970];
     [self rebuildStats];
 }
 
 - (void)save {
-    NSArray *copy;
-    @synchronized (self) { copy = [self.plays copy]; self.unsaved = 0; }
-    NSData *data = [NSJSONSerialization dataWithJSONObject:copy options:0 error:nil];
+    NSDictionary *root;
+    @synchronized (self) {
+        // Keep details only for songs still in the log.
+        if (self.details.count > kMaxPlays) {
+            NSMutableSet *keep = [NSMutableSet set];
+            for (NSDictionary *p in self.plays) if ([p[@"v"] isKindOfClass:[NSString class]]) [keep addObject:p[@"v"]];
+            for (NSString *vid in self.details.allKeys) if (![keep containsObject:vid]) [self.details removeObjectForKey:vid];
+        }
+        root = @{@"plays": [[NSArray alloc] initWithArray:self.plays copyItems:YES], @"details": [self.details copy]};
+        self.unsaved = 0;
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     [data writeToFile:[self path] options:NSDataWritingAtomic error:nil];
 }
 
@@ -196,10 +213,77 @@ static NSString *Kind(NSDictionary *p) { return [p[@"k"] isKindOfClass:[NSString
     if (++self.unsaved >= 5) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self save]; });
 }
 
+#pragma mark - Song details
+
+// "Artist - Topic" and "ArtistVEVO" are channel names; the artist is the part before.
+static NSString *CleanAuthor(NSString *author) {
+    NSString *a = [author stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+    if ([a hasSuffix:@" - Topic"]) a = [a substringToIndex:a.length - 8];
+    if (a.length > 4 && [a hasSuffix:@"VEVO"]) a = [a substringToIndex:a.length - 4];
+    return a;
+}
+
+- (BOOL)needsDetailsFor:(NSString *)videoId {
+    if (![YTMUListenLog isEnabled] || videoId.length != 11) return NO;
+    @synchronized (self) {
+        if (self.details[videoId]) return NO;
+        // The player may still describe the previous song for a moment: try a few times per song.
+        if (![videoId isEqualToString:self.detailsTriedId]) { self.detailsTriedId = videoId; self.detailsTries = 0; }
+        return ++self.detailsTries <= 20;
+    }
+}
+
+- (void)noteTitle:(NSString *)title author:(NSString *)author forVideoId:(NSString *)videoId {
+    NSString *t = [title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (videoId.length != 11 || !t.length) return;
+    @synchronized (self) { self.details[videoId] = @[t, CleanAuthor(author)]; }
+}
+
 #pragma mark - Reading
 
 - (YTMUListenStats *)statsFor:(NSString *)videoId {
     @synchronized (self) { return videoId ? self.stats[videoId] : nil; }
+}
+
+- (NSArray<YTMUTrack *> *)listenedTracks {
+    NSMutableArray<YTMUTrack *> *out = [NSMutableArray array];
+    @synchronized (self) {
+        for (NSString *vid in self.stats) {
+            YTMUListenStats *s = self.stats[vid];
+            NSArray *d = self.details[vid];
+            if (!s.attended || d.count < 2) continue;
+            YTMUTrack *t = [YTMUTrack new];
+            t.videoId = vid; t.title = d[0]; t.artist = d[1];
+            t.source = @"history"; t.playCount = s.attended;
+            [out addObject:t];
+        }
+    }
+    [out sortUsingComparator:^NSComparisonResult(YTMUTrack *a, YTMUTrack *b) {
+        return a.playCount > b.playCount ? NSOrderedAscending : a.playCount < b.playCount ? NSOrderedDescending : NSOrderedSame;
+    }];
+    return out;
+}
+
+- (NSArray<NSArray *> *)topArtists:(NSUInteger)limit {
+    NSMutableDictionary<NSString *, NSNumber *> *counts = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSString *> *names = [NSMutableDictionary dictionary];
+    @synchronized (self) {
+        for (NSString *vid in self.stats) {
+            NSUInteger n = self.stats[vid].attended;
+            NSString *artist = self.details[vid].count >= 2 ? self.details[vid][1] : nil;
+            if (!n || !artist.length) continue;
+            NSString *key = artist.lowercaseString;
+            counts[key] = @([counts[key] unsignedIntegerValue] + n);
+            if (!names[key]) names[key] = artist;
+        }
+    }
+    NSArray *keys = [counts keysSortedByValueUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) { return [b compare:a]; }];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *k in keys) {
+        if (out.count >= limit) break;
+        [out addObject:@[names[k], counts[k]]];
+    }
+    return out;
 }
 
 - (BOOL)hasData {
@@ -215,7 +299,7 @@ static NSString *Kind(NSDictionary *p) { return [p[@"k"] isKindOfClass:[NSString
 }
 
 - (void)reset {
-    @synchronized (self) { [self.plays removeAllObjects]; [self rebuildStats]; }
+    @synchronized (self) { [self.plays removeAllObjects]; [self.details removeAllObjects]; [self rebuildStats]; }
     [self save];
 }
 

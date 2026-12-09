@@ -20,6 +20,7 @@
 @property (nonatomic, copy) NSArray<NSString *> *excludeGenres;   // hard filter
 @property (nonatomic, copy) NSArray<NSString *> *excludeTerms;    // words that must not appear in title/artist/tags
 @property (nonatomic, copy) NSArray<NSString *> *excludeArtists;
+@property (nonatomic, copy) NSArray<NSString *> *artists;         // "10 Juice WRLD songs": only songs by these
 @property (nonatomic, copy) NSArray<NSString *> *languages;       // ISO codes, e.g. "en", "hi"
 @property (nonatomic, copy) NSArray<NSString *> *excludeLanguages;
 @property (nonatomic, copy) NSString *vocals;        // "any", "female", "male", "instrumental"
@@ -31,9 +32,9 @@
 @property (nonatomic, copy) NSArray<NSString *> *seeds;
 @property (nonatomic, copy) NSArray<NSString *> *similarArtists;
 
-@property (nonatomic) NSUInteger count;              // songs wanted
+@property (nonatomic) NSUInteger count;              // songs wanted, 1...100
 @property (nonatomic, copy) NSString *arc;           // "steady", "build", "peak", "winddown"
-@property (nonatomic) double discovery;              // share of songs from outside the library, 0...0.5
+@property (nonatomic) double discovery;              // share of songs from outside the library, 0...1 (only with YTMULibrarySourceEverywhere)
 @property (nonatomic) NSUInteger sources;            // YTMULibrarySource bits
 
 - (NSDictionary *)dictionaryValue;

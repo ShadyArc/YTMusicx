@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "YTMUInnerTube.h"
 
 // How a song was really listened to, per song, built from what this tweak
 // sees while the app plays. YouTube Music's own history only says a song was
@@ -33,7 +34,17 @@
 - (void)userInteracted;
 - (void)appWillResignActive;
 
+// Title and artist of the song playing, from the player, so songs you really
+// listened to can be used even when YouTube Music's history page leaves them out.
+- (BOOL)needsDetailsFor:(NSString *)videoId;
+- (void)noteTitle:(NSString *)title author:(NSString *)author forVideoId:(NSString *)videoId;
+
 - (YTMUListenStats *)statsFor:(NSString *)videoId;   // nil if never seen by this tweak
+// Songs really listened to (full or partial listens with someone there), most
+// listened first, as library tracks (source "history", playCount = real listens).
+- (NSArray<YTMUTrack *> *)listenedTracks;
+// Artists by real listens, most first: @[@[name, @listens], ...].
+- (NSArray<NSArray *> *)topArtists:(NSUInteger)limit;
 - (BOOL)hasData;                                      // at least a few plays logged
 - (NSDictionary<NSString *, NSNumber *> *)totals;    // counts per kind, for display
 - (void)reset;

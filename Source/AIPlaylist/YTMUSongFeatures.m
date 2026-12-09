@@ -102,13 +102,15 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
         @"bpm": @(self.bpm), @"gain": @(self.gain), @"explicit": @(self.explicitFlag), @"year": @(self.year),
         @"genres": self.genres ?: @[], @"instrumental": @(self.instrumental),
         @"energy": @(self.energy), @"valence": @(self.valence),
-        @"md": @(self.metadataDone), @"ly": @(self.lyricsDone), @"gd": @(self.genderDone)} mutableCopy];
+        @"md": @(self.metadataDone), @"dd": @(self.detailsDone), @"ly": @(self.lyricsDone), @"gd": @(self.genderDone)} mutableCopy];
+    if (self.deezerId) d[@"dz"] = self.deezerId;
     if (self.lyrics) d[@"lyrics"] = self.lyrics;
     if (self.vocalGender) d[@"gender"] = self.vocalGender;
     if (self.language) d[@"lang"] = self.language;
     if (self.embedding) d[@"emb"] = self.embedding;
     if (self.aiDone) {
-        d[@"ai"] = @{@"known": @(self.aiKnown), @"e": @(self.aiEnergy), @"va": @(self.aiValence), @"g": self.aiGenres ?: @[]};
+        d[@"ai"] = @{@"known": @(self.aiKnown), @"e": @(self.aiEnergy), @"va": @(self.aiValence), @"g": self.aiGenres ?: @[],
+                     @"y": @(self.aiYear), @"l": self.aiLanguage ?: @""};
     }
     return d;
 }
@@ -122,22 +124,33 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     f.genres = d[@"genres"] ?: @[]; f.instrumental = [d[@"instrumental"] integerValue];
     f.energy = [d[@"energy"] doubleValue]; f.valence = [d[@"valence"] doubleValue];
     f.metadataDone = [d[@"md"] boolValue]; f.lyricsDone = [d[@"ly"] boolValue]; f.genderDone = [d[@"gd"] boolValue];
+    // Earlier builds looked up BPM together with the rest.
+    f.detailsDone = d[@"dd"] ? [d[@"dd"] boolValue] : f.metadataDone;
+    f.deezerId = [d[@"dz"] isKindOfClass:[NSString class]] ? d[@"dz"] : nil;
     f.lyrics = d[@"lyrics"]; f.vocalGender = d[@"gender"]; f.language = d[@"lang"]; f.embedding = d[@"emb"];
     NSDictionary *ai = d[@"ai"];
     if ([ai isKindOfClass:[NSDictionary class]]) {
         f.aiDone = YES; f.aiKnown = [ai[@"known"] boolValue];
         f.aiEnergy = [ai[@"e"] doubleValue]; f.aiValence = [ai[@"va"] doubleValue]; f.aiGenres = ai[@"g"];
+        f.aiYear = [ai[@"y"] integerValue];
+        f.aiLanguage = [ai[@"l"] isKindOfClass:[NSString class]] && [ai[@"l"] length] ? ai[@"l"] : nil;
     }
     return f;
 }
 
 @end
 
+static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
+    return ((lookups & YTMULookupMetadata) && !f.metadataDone) || ((lookups & YTMULookupDetails) && !f.detailsDone) ||
+           ((lookups & YTMULookupLyrics) && !f.lyricsDone) || ((lookups & YTMULookupGender) && !f.genderDone);
+}
+
 #pragma mark - YTMUFeatureStore
 
 @interface YTMUFeatureStore ()
 @property (nonatomic, strong) NSMutableDictionary<NSString *, YTMUSongFeatures *> *features;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *albumGenres;    // Deezer album id -> genres
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *albumYears;    // Deezer album id -> release year
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *artistGender;  // normalized artist -> gender or ""
 @property (nonatomic) BOOL dirty;
 @property (nonatomic, strong) NSMutableSet<NSString *> *inFlight; // songs being looked up right now
@@ -167,6 +180,7 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
         if (f) self.features[vid] = f;
     }
     self.albumGenres = [root[@"albums"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    self.albumYears = [root[@"albumYears"] mutableCopy] ?: [NSMutableDictionary dictionary];
     self.artistGender = [root[@"artists"] mutableCopy] ?: [NSMutableDictionary dictionary];
 }
 
@@ -178,7 +192,8 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
             if (!self.dirty) return;
             NSMutableDictionary *songs = [NSMutableDictionary dictionaryWithCapacity:self.features.count];
             for (NSString *vid in self.features) songs[vid] = [self.features[vid] dictionaryValue];
-            root = @{@"songs": songs, @"albums": [self.albumGenres copy], @"artists": [self.artistGender copy]};
+            root = @{@"songs": songs, @"albums": [self.albumGenres copy], @"albumYears": [self.albumYears copy],
+                     @"artists": [self.artistGender copy]};
             self.dirty = NO;
         }
         NSData *data = [NSPropertyListSerialization dataWithPropertyList:root format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
@@ -264,14 +279,23 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
 }
 
 - (void)recompute:(YTMUSongFeatures *)f {
+    // A lookup and an AI label can finish for the same song at once.
+    @synchronized (f) { [self recomputeLocked:f]; }
+}
+
+- (void)recomputeLocked:(YTMUSongFeatures *)f {
     NSString *lyrics = f.lyrics ?: @"";
     NSString *doc = [NSString stringWithFormat:@"%@ by %@. %@. %@", f.title ?: @"", f.artist ?: @"",
                      [f.genres componentsJoinedByString:@", "], lyrics.length > 400 ? [lyrics substringToIndex:400] : lyrics];
     f.embedding = [YTMUFeatureStore embed:doc] ?: f.embedding;
 
     if (lyrics.length > 80 && !f.language) {
-        NLLanguage lang = [NLLanguageRecognizer dominantLanguageForString:lyrics];
-        if (lang && ![lang isEqualToString:NLLanguageUndetermined]) f.language = lang;
+        // Only when sure: lyrics in English letters (romanized Hindi, Sinhala…) often fool it.
+        NLLanguageRecognizer *recognizer = [NLLanguageRecognizer new];
+        [recognizer processString:lyrics];
+        NLLanguage lang = recognizer.dominantLanguage;
+        double sure = lang ? [[recognizer languageHypothesesWithMaximum:1][lang] doubleValue] : 0;
+        if (lang && ![lang isEqualToString:NLLanguageUndetermined] && sure >= 0.8) f.language = lang;
     }
 
     NSDictionary *anchors = [YTMUFeatureStore anchors];
@@ -325,17 +349,54 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
 #pragma mark AI labels
 
 - (void)labelWithAI:(NSArray<YTMUTrack *> *)tracks shouldStop:(BOOL (^)(void))shouldStop {
+    [self labelWithAI:tracks progress:nil shouldStop:shouldStop];
+}
+
+- (void)applyAILabels:(NSDictionary *)out to:(NSArray<YTMUSongFeatures *> *)batch {
+    for (NSDictionary *s in ([out[@"songs"] isKindOfClass:[NSArray class]] ? out[@"songs"] : @[])) {
+        if (![s isKindOfClass:[NSDictionary class]]) continue;
+        NSInteger i = [s[@"i"] integerValue];
+        if (i < 0 || i >= (NSInteger)batch.count) continue;
+        YTMUSongFeatures *f = batch[i];
+        f.aiDone = YES;
+        f.aiKnown = [s[@"known"] boolValue];
+        if (f.aiKnown) {
+            f.aiEnergy = Clamp01([s[@"energy"] doubleValue]);
+            f.aiValence = Clamp01([s[@"valence"] doubleValue]);
+            NSMutableArray *g = [NSMutableArray array];
+            for (id x in ([s[@"genres"] isKindOfClass:[NSArray class]] ? s[@"genres"] : @[])) if ([x isKindOfClass:[NSString class]]) [g addObject:[x lowercaseString]];
+            f.aiGenres = g;
+            // Fill gaps the free metadata services left.
+            NSMutableOrderedSet *all = [NSMutableOrderedSet orderedSetWithArray:f.genres ?: @[]];
+            [all addObjectsFromArray:g];
+            f.genres = all.array;
+            NSString *vocals = [s[@"vocals"] isKindOfClass:[NSString class]] ? s[@"vocals"] : @"";
+            if (!f.vocalGender && ([vocals isEqualToString:@"female"] || [vocals isEqualToString:@"male"] || [vocals isEqualToString:@"group"])) f.vocalGender = vocals;
+            if ([vocals isEqualToString:@"instrumental"] && f.instrumental == -1) f.instrumental = 1;
+            NSString *lang = [s[@"language"] isKindOfClass:[NSString class]] ? [s[@"language"] lowercaseString] : @"";
+            if (lang.length == 2) f.aiLanguage = lang;
+            if (!f.language && lang.length == 2) f.language = lang;
+            NSInteger year = [s[@"year"] isKindOfClass:[NSNumber class]] ? [s[@"year"] integerValue] : 0;
+            if (year >= 1900 && year <= 2100) f.aiYear = year;
+        }
+        [self recompute:f];
+    }
+    @synchronized (self) { self.dirty = YES; }
+}
+
+- (void)labelWithAI:(NSArray<YTMUTrack *> *)tracks progress:(void (^)(NSUInteger, NSUInteger))progress shouldStop:(BOOL (^)(void))shouldStop {
     if (![YTMUAIClient isConfigured]) return;
     NSMutableArray<YTMUSongFeatures *> *todo = [NSMutableArray array];
     for (YTMUSongFeatures *f in [self baseFeaturesFor:tracks]) if (!f.aiDone) [todo addObject:f];
+    if (!todo.count) return;
 
     NSDictionary *item = @{@"type": @"object",
         @"properties": @{@"i": @{@"type": @"integer"}, @"known": @{@"type": @"boolean"},
                          @"energy": @{@"type": @"number"}, @"valence": @{@"type": @"number"},
                          @"genres": @{@"type": @"array", @"items": @{@"type": @"string"}},
                          @"vocals": @{@"type": @"string", @"enum": @[@"female", @"male", @"group", @"instrumental", @"unknown"]},
-                         @"language": @{@"type": @"string"}},
-        @"required": @[@"i", @"known", @"energy", @"valence", @"genres", @"vocals", @"language"], @"additionalProperties": @NO};
+                         @"language": @{@"type": @"string"}, @"year": @{@"type": @"integer"}},
+        @"required": @[@"i", @"known", @"energy", @"valence", @"genres", @"vocals", @"language", @"year"], @"additionalProperties": @NO};
     NSDictionary *schema = @{@"type": @"object", @"properties": @{@"songs": @{@"type": @"array", @"items": item}},
                              @"required": @[@"songs"], @"additionalProperties": @NO};
     NSString *system = @"You label songs for a playlist engine, using what you know about each recording. For each numbered song: "
@@ -343,64 +404,76 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
         @"energy 0-1 (0 = sleepy/ambient, 1 = intense/club), valence 0-1 (0 = sad/dark, 1 = happy/euphoric), "
         @"genres = 1-3 lowercase common genre names (e.g. indie, pop, rap, rock, edm, r&b, lofi, jazz, bollywood, k-pop), "
         @"vocals = the lead voice (female, male, group for mixed bands/duets, instrumental, unknown), "
-        @"language = ISO 639-1 code of the lyrics (or \"\" if none or unsure). Return one entry per song, using its number as i.";
+        @"language = ISO 639-1 code of the lyrics (or \"\" if none or unsure), "
+        @"year = the year this recording first came out (not a later reissue or compilation; 0 if unsure). "
+        @"Return one entry per song, using its number as i.";
 
-    for (NSUInteger start = 0; start < todo.count; start += 50) {
-        if (shouldStop && shouldStop()) break;
-        NSArray *batch = [todo subarrayWithRange:NSMakeRange(start, MIN(50, todo.count - start))];
-        NSMutableString *list = [NSMutableString string];
-        [batch enumerateObjectsUsingBlock:^(YTMUSongFeatures *f, NSUInteger i, BOOL *stop) {
-            [list appendFormat:@"%lu. %@ — %@\n", (unsigned long)i, f.title ?: @"", f.artist ?: @""];
-        }];
-        NSDictionary *out = [YTMUAIClient jsonWithSystem:system user:list schema:schema effort:@"low" error:nil];
-        if (!out) break; // rate limit or offline: try again next time
-        for (NSDictionary *s in ([out[@"songs"] isKindOfClass:[NSArray class]] ? out[@"songs"] : @[])) {
-            if (![s isKindOfClass:[NSDictionary class]]) continue;
-            NSInteger i = [s[@"i"] integerValue];
-            if (i < 0 || i >= (NSInteger)batch.count) continue;
-            YTMUSongFeatures *f = batch[i];
-            f.aiDone = YES;
-            f.aiKnown = [s[@"known"] boolValue];
-            if (f.aiKnown) {
-                f.aiEnergy = Clamp01([s[@"energy"] doubleValue]);
-                f.aiValence = Clamp01([s[@"valence"] doubleValue]);
-                NSMutableArray *g = [NSMutableArray array];
-                for (id x in ([s[@"genres"] isKindOfClass:[NSArray class]] ? s[@"genres"] : @[])) if ([x isKindOfClass:[NSString class]]) [g addObject:[x lowercaseString]];
-                f.aiGenres = g;
-                // Fill gaps the free metadata services left.
-                NSMutableOrderedSet *all = [NSMutableOrderedSet orderedSetWithArray:f.genres ?: @[]];
-                [all addObjectsFromArray:g];
-                f.genres = all.array;
-                NSString *vocals = s[@"vocals"];
-                if (!f.vocalGender && ([vocals isEqualToString:@"female"] || [vocals isEqualToString:@"male"] || [vocals isEqualToString:@"group"])) f.vocalGender = vocals;
-                if ([vocals isEqualToString:@"instrumental"] && f.instrumental == -1) f.instrumental = 1;
-                NSString *lang = [s[@"language"] isKindOfClass:[NSString class]] ? [s[@"language"] lowercaseString] : @"";
-                if (!f.language && lang.length == 2) f.language = lang;
+    // Batches of 40, three at a time: each answer comes back in a few seconds.
+    const NSUInteger batchSize = 40;
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_semaphore_t slots = dispatch_semaphore_create(3);
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    NSObject *lock = [NSObject new];
+    __block BOOL failed = NO, returned = NO;
+    __block NSUInteger labelled = 0;
+    NSUInteger total = todo.count;
+    for (NSUInteger start = 0; start < todo.count; start += batchSize) {
+        NSArray<YTMUSongFeatures *> *batch = [todo subarrayWithRange:NSMakeRange(start, MIN(batchSize, todo.count - start))];
+        dispatch_group_async(group, queue, ^{
+            dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+            BOOL skip;
+            @synchronized (lock) { skip = failed || returned; }
+            if (!skip && !(shouldStop && shouldStop())) {
+                NSMutableString *list = [NSMutableString string];
+                [batch enumerateObjectsUsingBlock:^(YTMUSongFeatures *f, NSUInteger i, BOOL *stop) {
+                    [list appendFormat:@"%lu. %@ — %@\n", (unsigned long)i, f.title ?: @"", f.artist ?: @""];
+                }];
+                NSDictionary *out = [YTMUAIClient jsonWithSystem:system user:list schema:schema effort:@"low" error:nil];
+                if (out) [self applyAILabels:out to:batch];
+                NSUInteger n; BOOL report;
+                @synchronized (lock) {
+                    if (!out) failed = YES; // rate limit or offline: try again next time
+                    labelled += batch.count;
+                    n = labelled; report = !returned;
+                }
+                if (progress && report) progress(MIN(n, total), total);
             }
-            [self recompute:f];
-        }
-        @synchronized (self) { self.dirty = YES; }
+            dispatch_semaphore_signal(slots);
+        });
     }
-    [self save];
+    // Wait for all of them, or until told to stop (answers still on the way are kept when they arrive).
+    while (dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC))) != 0)
+        if (shouldStop && shouldStop()) break;
+    @synchronized (lock) { returned = YES; }
+    dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self save]; });
 }
 
 - (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks {
     NSUInteger n = 0;
-    @synchronized (self) { for (YTMUTrack *t in tracks) if (self.features[t.videoId].metadataDone) n++; }
+    @synchronized (self) {
+        for (YTMUTrack *t in tracks) {
+            YTMUSongFeatures *f = self.features[t.videoId];
+            if (f && !NeedsLookup(f, YTMULookupAll)) n++;
+        }
+    }
     return n;
 }
 
 #pragma mark Online lookups
 
-// Deezer: BPM, loudness, release year, explicit flag, album genres.
+static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per 5 seconds
+
+// Deezer: release year, album genres and the explicit flag. One search, plus the
+// album (cached, so songs from the same album cost nothing more).
 - (void)lookUpMetadata:(YTMUSongFeatures *)f {
     NSString *q1 = [NSString stringWithFormat:@"artist:\"%@\" track:\"%@\"", f.artist ?: @"", f.title ?: @""];
     NSString *q2 = [NSString stringWithFormat:@"%@ %@", f.artist ?: @"", f.title ?: @""];
     NSDictionary *hit = nil;
     NSString *wantTitle = Normalize(f.title), *wantArtist = Normalize(f.artist);
     for (NSString *q in @[q1, q2]) {
-        NSDictionary *res = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/search?limit=5&q=%@", EncParam(q)], 0.13, NULL);
+        NSDictionary *res = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/search?limit=5&q=%@", EncParam(q)], kDeezerPace, NULL);
         for (NSDictionary *t in ([res[@"data"] isKindOfClass:[NSArray class]] ? res[@"data"] : @[])) {
+            if (![t isKindOfClass:[NSDictionary class]]) continue;
             NSString *title = Normalize(t[@"title"]), *artist = Normalize(t[@"artist"][@"name"]);
             BOOL titleOK = title.length && wantTitle.length && ([title hasPrefix:wantTitle] || [wantTitle hasPrefix:title]);
             BOOL artistOK = !wantArtist.length || [artist containsString:wantArtist] || [wantArtist containsString:artist];
@@ -409,32 +482,43 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
         if (hit) break;
     }
     f.metadataDone = YES;
-    if (!hit) return;
+    if (!hit) { f.detailsDone = YES; return; } // nothing more to find on Deezer
 
     if ([hit[@"explicit_lyrics"] isKindOfClass:[NSNumber class]]) f.explicitFlag = [hit[@"explicit_lyrics"] boolValue] ? 1 : 0;
-    NSDictionary *track = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/track/%@", hit[@"id"]], 0.13, NULL);
-    if ([track[@"bpm"] isKindOfClass:[NSNumber class]] && [track[@"bpm"] doubleValue] > 30) f.bpm = [track[@"bpm"] doubleValue];
-    if ([track[@"gain"] isKindOfClass:[NSNumber class]]) f.gain = [track[@"gain"] doubleValue];
-    NSString *date = [track[@"release_date"] isKindOfClass:[NSString class]] ? track[@"release_date"] : nil;
-    if (date.length >= 4 && ![date hasPrefix:@"0000"]) f.year = [[date substringToIndex:4] integerValue];
+    if (hit[@"id"]) f.deezerId = [NSString stringWithFormat:@"%@", hit[@"id"]];
 
-    id albumIdObj = hit[@"album"][@"id"] ?: track[@"album"][@"id"];
+    id albumIdObj = hit[@"album"][@"id"];
     NSString *albumId = albumIdObj ? [NSString stringWithFormat:@"%@", albumIdObj] : nil;
-    if (albumId.length) {
-        NSArray *genres;
-        @synchronized (self) { genres = self.albumGenres[albumId]; }
-        if (!genres) {
-            NSDictionary *album = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/album/%@", albumId], 0.13, NULL);
-            NSMutableArray *g = [NSMutableArray array];
-            for (NSDictionary *gen in ([album[@"genres"][@"data"] isKindOfClass:[NSArray class]] ? album[@"genres"][@"data"] : @[]))
-                if ([gen[@"name"] isKindOfClass:[NSString class]]) [g addObject:[gen[@"name"] lowercaseString]];
-            if (!f.year && [album[@"release_date"] isKindOfClass:[NSString class]] && [album[@"release_date"] length] >= 4)
-                f.year = [[album[@"release_date"] substringToIndex:4] integerValue];
-            genres = g;
-            if (album) @synchronized (self) { self.albumGenres[albumId] = g; }
+    if (!albumId.length) return;
+    NSArray *genres; NSNumber *year;
+    @synchronized (self) { genres = self.albumGenres[albumId]; year = self.albumYears[albumId]; }
+    if (!genres || !year) {
+        NSDictionary *album = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/album/%@", albumId], kDeezerPace, NULL);
+        NSMutableArray *g = [NSMutableArray array];
+        for (NSDictionary *gen in ([album[@"genres"][@"data"] isKindOfClass:[NSArray class]] ? album[@"genres"][@"data"] : @[]))
+            if ([gen isKindOfClass:[NSDictionary class]] && [gen[@"name"] isKindOfClass:[NSString class]]) [g addObject:[gen[@"name"] lowercaseString]];
+        NSString *date = [album[@"release_date"] isKindOfClass:[NSString class]] ? album[@"release_date"] : nil;
+        NSInteger y = date.length >= 4 && ![date hasPrefix:@"0000"] ? [[date substringToIndex:4] integerValue] : 0;
+        if (album) {
+            genres = g; year = @(y);
+            @synchronized (self) { self.albumGenres[albumId] = g; self.albumYears[albumId] = year; }
         }
-        f.genres = genres;
     }
+    if (genres) f.genres = genres;
+    if (year.integerValue > 0) f.year = year.integerValue;
+}
+
+// Deezer: BPM, loudness and the track's own release date (one more request).
+- (void)lookUpDetails:(YTMUSongFeatures *)f {
+    if (!f.metadataDone) [self lookUpMetadata:f];
+    if (!f.detailsDone && f.deezerId.length) {
+        NSDictionary *track = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/track/%@", f.deezerId], kDeezerPace, NULL);
+        if ([track[@"bpm"] isKindOfClass:[NSNumber class]] && [track[@"bpm"] doubleValue] > 30) f.bpm = [track[@"bpm"] doubleValue];
+        if ([track[@"gain"] isKindOfClass:[NSNumber class]]) f.gain = [track[@"gain"] doubleValue];
+        NSString *date = [track[@"release_date"] isKindOfClass:[NSString class]] ? track[@"release_date"] : nil;
+        if (date.length >= 4 && ![date hasPrefix:@"0000"]) f.year = [[date substringToIndex:4] integerValue];
+    }
+    f.detailsDone = YES;
 }
 
 // LRCLIB: lyrics excerpt and the instrumental flag.
@@ -486,16 +570,21 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
 
 - (void)enrich:(NSArray<YTMUTrack *> *)tracks gender:(BOOL)includeGender
       progress:(void (^)(NSUInteger, NSUInteger))progress shouldStop:(BOOL (^)(void))shouldStop {
+    [self enrich:tracks lookups:YTMULookupAll | (includeGender ? YTMULookupGender : 0) progress:progress shouldStop:shouldStop];
+}
+
+- (void)enrich:(NSArray<YTMUTrack *> *)tracks lookups:(YTMULookup)lookups
+      progress:(void (^)(NSUInteger, NSUInteger))progress shouldStop:(BOOL (^)(void))shouldStop {
     NSArray<YTMUSongFeatures *> *all = [self baseFeaturesFor:tracks];
     NSMutableArray<YTMUSongFeatures *> *todo = [NSMutableArray array];
-    for (YTMUSongFeatures *f in all)
-        if (!f.metadataDone || !f.lyricsDone || (includeGender && !f.genderDone)) [todo addObject:f];
+    for (YTMUSongFeatures *f in all) if (NeedsLookup(f, lookups)) [todo addObject:f];
     if (!todo.count) { if (progress) progress(0, 0); return; }
 
     __block NSUInteger done = 0;
+    __block BOOL returned = NO; // the caller has moved on: no more progress calls
     NSObject *lock = [NSObject new];
     NSOperationQueue *queue = [NSOperationQueue new];
-    queue.maxConcurrentOperationCount = 4;
+    queue.maxConcurrentOperationCount = 8; // each service is paced on its own, so this only hides waiting
     for (YTMUSongFeatures *f in todo) {
         [queue addOperationWithBlock:^{
             if (shouldStop && shouldStop()) return;
@@ -508,20 +597,26 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
                 if (mine) [self.inFlight addObject:vid];
             }
             if (mine) {
-                if (!f.metadataDone) [self lookUpMetadata:f];
-                if (!f.lyricsDone) [self lookUpLyrics:f];
-                if (includeGender && !f.genderDone) [self lookUpGender:f];
+                if ((lookups & YTMULookupMetadata) && !f.metadataDone) [self lookUpMetadata:f];
+                if ((lookups & YTMULookupDetails) && !f.detailsDone) [self lookUpDetails:f];
+                if ((lookups & YTMULookupLyrics) && !f.lyricsDone) [self lookUpLyrics:f];
+                if ((lookups & YTMULookupGender) && !f.genderDone) [self lookUpGender:f];
                 [self recompute:f];
                 @synchronized (self) { [self.inFlight removeObject:vid]; self.dirty = YES; }
             }
-            NSUInteger n;
-            @synchronized (lock) { n = ++done; }
-            if (progress) progress(n, todo.count);
+            NSUInteger n; BOOL report;
+            @synchronized (lock) { n = ++done; report = !returned; }
+            if (progress && report) progress(n, todo.count);
             if (n % 50 == 0) [self save];
         }];
     }
-    [queue waitUntilAllOperationsAreFinished];
-    [self save];
+    // Wait for all of them, or until told to stop.
+    while (queue.operationCount > 0) {
+        if (shouldStop && shouldStop()) { [queue cancelAllOperations]; break; }
+        [NSThread sleepForTimeInterval:0.1];
+    }
+    @synchronized (lock) { returned = YES; }
+    [queue addBarrierBlock:^{ [self save]; }]; // after the ones still running
 }
 
 @end

@@ -71,6 +71,15 @@
 @property (nonatomic) NSInteger selectedIndex;
 @end
 
+// A slim gradient progress bar. Set progress as steps finish; between steps it
+// keeps creeping slowly toward the next one, so it never looks stuck. It never
+// goes backwards until reset. With showsPercent the percentage sits beside it.
+@interface MXProgressBar : UIView
+@property (nonatomic) BOOL showsPercent;
+- (void)setProgress:(double)progress; // 0...1
+- (void)reset;                        // back to 0
+@end
+
 // Swirling glowing orb, for while a playlist is being made.
 @interface MXOrbView : UIView
 - (void)startAnimating;

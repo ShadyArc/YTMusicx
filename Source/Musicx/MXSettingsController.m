@@ -63,6 +63,9 @@ typedef NS_ENUM(NSInteger, MXSection) {
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(libraryProgress)
                                                  name:YTMULibraryProgressNotification object:nil];
+    // The Gemini model is looked up once a key is added; show it when it's known.
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(modelChanged)
+                                                 name:YTMUAIModelDidChangeNotification object:nil];
 }
 
 - (void)dealloc {
@@ -146,6 +149,11 @@ typedef NS_ENUM(NSInteger, MXSection) {
     [self presentViewController:studio animated:YES completion:nil];
 }
 
+- (void)modelChanged {
+    if (self.tableView.window)
+        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MXSectionAI] withRowAnimation:UITableViewRowAnimationNone];
+}
+
 - (void)libraryProgress {
     if (self.tableView.window)
         [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MXSectionLibrary] withRowAnimation:UITableViewRowAnimationNone];
@@ -184,8 +192,8 @@ typedef NS_ENUM(NSInteger, MXSection) {
     switch (section) {
         case MXSectionAI:
             return [YTMUAIClient isConfigured]
-                ? [NSString stringWithFormat:@"%@ reads your requests and describes songs. Songs are always picked from your library and YouTube Music, so nothing is made up.%@",
-                   [YTMUAIClient providerName],
+                ? [NSString stringWithFormat:@"%@ reads your requests and describes songs. Songs are always picked from your music and YouTube Music, so nothing is made up.%@",
+                   [YTMUAIClient modelName],
                    [[YTMUAIClient provider] isEqualToString:YTMUAIProviderGemini] ? @" On Gemini's free tier, Google may use what's sent to improve its products." : @""]
                 : @"Musicx AI works fully on your phone with no account. A free Gemini key makes it understand loose requests better and know more songs.";
         case MXSectionListening:
@@ -213,8 +221,10 @@ typedef NS_ENUM(NSInteger, MXSection) {
             if (row == 0) {
                 cell.textLabel.text = @"AI to use";
                 cell.imageView.image = [UIImage systemImageNamed:@"cpu"];
-                cell.detailTextLabel.text = [provider isEqualToString:YTMUAIProviderGemini] ? @"Gemini"
-                                          : [provider isEqualToString:YTMUAIProviderClaude] ? @"Claude" : @"Phone only";
+                // The model the key really uses, e.g. "Gemini 2.5 Flash" or "Claude Opus 5.5".
+                cell.detailTextLabel.text = [provider isEqualToString:YTMUAIProviderDevice] ? @"Phone only" : [YTMUAIClient modelName];
+                cell.detailTextLabel.adjustsFontSizeToFitWidth = YES;
+                cell.detailTextLabel.minimumScaleFactor = 0.75;
             } else if (row == 1) {
                 cell.textLabel.text = @"Gemini API key (free)";
                 cell.imageView.image = [UIImage systemImageNamed:@"key"];
@@ -293,7 +303,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
         }
 
         case MXSectionReset:
-            cell.textLabel.text = row == 0 ? @"Forget learned taste" : @"Clear listening log";
+            cell.textLabel.text = row == 0 ? @"Clear recent requests" : @"Clear listening log";
             cell.textLabel.textColor = [UIColor systemRedColor];
             cell.imageView.image = [UIImage systemImageNamed:@"trash"];
             cell.imageView.tintColor = [UIColor systemRedColor];
@@ -413,30 +423,41 @@ typedef NS_ENUM(NSInteger, MXSection) {
     [self presentSheet:sheet from:indexPath];
 }
 
+// What playlists are shaped by: real listens, as this tweak saw them.
 - (void)showLearned {
-    YTMUTasteMemory *memory = [YTMUTasteMemory shared];
+    YTMUListenLog *log = [YTMUListenLog shared];
     NSMutableArray *parts = [NSMutableArray array];
-    NSString *aff = [memory topAffinitiesSummary], *rules = [memory standingRulesSummary];
-    if (aff.length) [parts addObject:aff];
-    if (rules.length) [parts addObject:[@"Always: " stringByAppendingString:rules]];
-    if (memory.profile.length) [parts addObject:memory.profile];
-    NSString *text = parts.count ? [parts componentsJoinedByString:@"\n\n"]
-                                 : @"Nothing yet. Save and rate a few playlists, and swipe away songs that don't fit.";
-    text = [text stringByAppendingFormat:@"\n\n%lu playlists remembered.", (unsigned long)memory.sessions.count];
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSArray *a in [log topArtists:8]) {
+        if (a.count < 2 || ![a[0] isKindOfClass:[NSString class]]) continue;
+        NSUInteger n = [a[1] unsignedIntegerValue];
+        [names addObject:[NSString stringWithFormat:@"%@ (%lu %@)", a[0], (unsigned long)n, n == 1 ? @"listen" : @"listens"]];
+    }
+    if (names.count) [parts addObject:[@"Artists you listen to most:\n" stringByAppendingString:[names componentsJoinedByString:@"\n"]]];
+    NSDictionary *t = [log totals];
+    NSUInteger real = [t[@"full"] unsignedIntegerValue] + [t[@"partial"] unsignedIntegerValue];
+    NSUInteger skipped = [t[@"skip"] unsignedIntegerValue] + [t[@"sampled"] unsignedIntegerValue] + [t[@"unattended"] unsignedIntegerValue];
+    if (real || skipped)
+        [parts addObject:[NSString stringWithFormat:@"%lu real %@ counted, %lu skips and previews left out.",
+                          (unsigned long)real, real == 1 ? @"listen" : @"listens", (unsigned long)skipped]];
+    NSString *text = parts.count
+        ? [parts componentsJoinedByString:@"\n\n"]
+        : @"Nothing yet. Play some music: songs you listen to most of the way count, skips don't.";
+    text = [text stringByAppendingString:@"\n\nPlaylists favour songs and artists you really listen to, and your liked songs. Making or saving playlists doesn't change this."];
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"What it has learned" message:text preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
 
-- (void)confirmReset:(BOOL)taste {
+- (void)confirmReset:(BOOL)recents {
     UIAlertController *a = [UIAlertController
-        alertControllerWithTitle:taste ? @"Forget learned taste?" : @"Clear listening log?"
-        message:taste ? @"Learned likes, dislikes, rules and recent playlists are cleared. Playlists you saved stay in your library."
-                      : @"Recorded listens, skips and previews are cleared. Nothing in YouTube Music changes."
+        alertControllerWithTitle:recents ? @"Clear recent requests?" : @"Clear listening log?"
+        message:recents ? @"The Recent list in Musicx AI is cleared. Playlists you saved stay in your library."
+                        : @"Recorded listens, skips and previews are cleared, so playlists stop favouring them. Nothing in YouTube Music changes."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [a addAction:[UIAlertAction actionWithTitle:taste ? @"Forget" : @"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        if (taste) [[YTMUTasteMemory shared] reset]; else [[YTMUListenLog shared] reset];
+    [a addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        if (recents) [[YTMUTasteMemory shared] reset]; else [[YTMUListenLog shared] reset];
         [self.tableView reloadData];
     }]];
     [self presentViewController:a animated:YES completion:nil];

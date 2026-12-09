@@ -650,7 +650,7 @@ static const CGFloat kGlowSpots[4][3] = {
             l.textAlignment = NSTextAlignmentCenter;
             l.font = [MXDream fixedRounded:15 weight:UIFontWeightSemibold];
             l.adjustsFontSizeToFitWidth = YES;
-            l.minimumScaleFactor = 0.7;
+            l.minimumScaleFactor = 0.6;
             l.isAccessibilityElement = YES;
             [stack addArrangedSubview:l];
             [labels addObject:l];
@@ -713,6 +713,180 @@ static const CGFloat kGlowSpots[4][3] = {
                     animations:^{ [self updateLabels]; } completion:nil];
     [MXDream select];
     [self sendActionsForControlEvents:UIControlEventValueChanged];
+}
+
+@end
+
+#pragma mark - Progress bar
+
+@implementation MXProgressBar {
+    UIView *_track;
+    CAGradientLayer *_fill, *_shine;
+    CALayer *_mask;
+    UILabel *_percent;
+    NSTimer *_timer;
+    double _shown, _target;
+    CFTimeInterval _lastTick;
+    int _lastPercent;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.userInteractionEnabled = NO;
+        _track = [UIView new];
+        _track.backgroundColor = White(0.12);
+        _track.clipsToBounds = YES;
+        [self addSubview:_track];
+
+        // The gradient spans the whole track; the mask shows the part that's done.
+        _fill = [CAGradientLayer layer];
+        _fill.colors = [MXDream accentCGColors];
+        _fill.startPoint = CGPointMake(0, 0.5);
+        _fill.endPoint = CGPointMake(1, 0.5);
+        _mask = [CALayer layer];
+        _mask.backgroundColor = [UIColor whiteColor].CGColor;
+        _fill.mask = _mask;
+        [_track.layer addSublayer:_fill];
+
+        // A soft light that keeps sliding along the finished part.
+        _shine = [CAGradientLayer layer];
+        _shine.colors = @[(id)White(0).CGColor, (id)White(0.55).CGColor, (id)White(0).CGColor];
+        _shine.startPoint = CGPointMake(0, 0.5);
+        _shine.endPoint = CGPointMake(1, 0.5);
+        [_fill addSublayer:_shine];
+
+        _percent = [UILabel new];
+        _percent.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightSemibold];
+        _percent.textColor = MXDream.secondaryText;
+        _percent.textAlignment = NSTextAlignmentRight;
+        _percent.hidden = YES;
+        [self addSubview:_percent];
+        _lastPercent = -1;
+
+        self.isAccessibilityElement = YES;
+        self.accessibilityLabel = @"Progress";
+        self.accessibilityTraits = UIAccessibilityTraitUpdatesFrequently;
+        [self show];
+    }
+    return self;
+}
+
+- (CGSize)intrinsicContentSize {
+    return CGSizeMake(UIViewNoIntrinsicMetric, _showsPercent ? 18 : 3);
+}
+
+- (void)setShowsPercent:(BOOL)showsPercent {
+    _showsPercent = showsPercent;
+    _percent.hidden = !showsPercent;
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect b = self.bounds;
+    CGFloat labelWidth = _showsPercent ? 44 : 0;
+    CGFloat h = _showsPercent ? 6 : b.size.height;
+    _track.frame = CGRectMake(0, (b.size.height - h) / 2, MAX(0, b.size.width - labelWidth), h);
+    _track.layer.cornerRadius = h / 2;
+    _percent.frame = CGRectMake(b.size.width - labelWidth, 0, labelWidth, b.size.height);
+    NoActions(^{
+        self->_fill.frame = self->_track.bounds;
+        self->_shine.frame = CGRectMake(-60, 0, 60, h);
+    });
+    [_shine removeAnimationForKey:@"slide"];
+    [self startShine];
+    [self show];
+}
+
+- (void)startShine {
+    CGFloat w = _track.bounds.size.width;
+    if ([MXDream reduceMotion] || w <= 0 || [_shine animationForKey:@"slide"]) return;
+    CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
+    slide.fromValue = @(-30);
+    slide.toValue = @(w + 30);
+    slide.duration = 1.6;
+    slide.repeatCount = HUGE_VALF;
+    slide.timingFunction = EaseInOut();
+    slide.removedOnCompletion = NO;
+    [_shine addAnimation:slide forKey:@"slide"];
+}
+
+- (void)show {
+    CGFloat w = _track.bounds.size.width, h = _track.bounds.size.height;
+    NoActions(^{
+        self->_mask.frame = CGRectMake(0, 0, w * self->_shown, h);
+        self->_mask.cornerRadius = h / 2;
+    });
+    int percent = (int)floor(_shown * 100 + 0.0001);
+    if (percent != _lastPercent) {
+        _lastPercent = percent;
+        _percent.text = [NSString stringWithFormat:@"%d%%", percent];
+        self.accessibilityValue = _percent.text;
+    }
+}
+
+- (void)setProgress:(double)progress {
+    _target = MAX(_target, MAX(0, MIN(1, progress)));
+    [self run];
+}
+
+- (void)reset {
+    _shown = _target = 0;
+    [self show];
+    [self run];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window) { [self startShine]; [self run]; }
+    else [self stop];
+}
+
+- (void)run {
+    if (_timer || !self.window) return;
+    _lastTick = 0;
+    __weak typeof(self) weakSelf = self;
+    _timer = [NSTimer timerWithTimeInterval:1.0 / 30 repeats:YES block:^(NSTimer *t) {
+        MXProgressBar *bar = weakSelf;
+        if (bar) [bar tick]; else [t invalidate];
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+}
+
+- (void)stop {
+    [_timer invalidate];
+    _timer = nil;
+}
+
+- (BOOL)onScreen {
+    if (!self.window) return NO;
+    for (UIView *v = self; v; v = v.superview) if (v.hidden || v.alpha < 0.01) return NO;
+    return YES;
+}
+
+- (void)tick {
+    if (![self onScreen]) { [self stop]; return; }
+    CFTimeInterval now = CACurrentMediaTime();
+    double dt = _lastTick > 0 ? MIN(0.1, now - _lastTick) : 1.0 / 30;
+    _lastTick = now;
+    double shown = _shown;
+    if (shown < _target) {
+        // A step finished: catch up within about half a second.
+        shown += (_target - shown) * MIN(1, dt * 6);
+        if (_target - shown < 0.002) shown = _target;
+    } else {
+        // Waiting for the next step: creep on toward a little past it, slower and slower.
+        double ceiling = MIN(0.97, _target + 0.07);
+        if (ceiling > shown) shown += (ceiling - shown) * dt * 0.08;
+    }
+    if (fabs(shown - _shown) < 0.00005) return;
+    _shown = shown;
+    [self show];
+}
+
+- (void)dealloc {
+    [_timer invalidate];
 }
 
 @end
@@ -846,10 +1020,12 @@ static const CGFloat kGlowSpots[4][3] = {
     label.text = text;
     label.font = [MXDream rounded:15 weight:UIFontWeightSemibold];
     label.textColor = MXDream.text;
-    label.numberOfLines = 2;
+    label.numberOfLines = 4;
     label.textAlignment = NSTextAlignmentCenter;
     label.translatesAutoresizingMaskIntoConstraints = NO;
     [toast.contentView addSubview:label];
+    // Long enough to read: about a second per 20 characters, 2.6 to 6 seconds.
+    double seconds = MAX(2.6, MIN(6.0, text.length / 20.0));
     [view addSubview:toast];
     [NSLayoutConstraint activateConstraints:@[
         [label.topAnchor constraintEqualToAnchor:toast.contentView.topAnchor constant:12],
@@ -868,7 +1044,7 @@ static const CGFloat kGlowSpots[4][3] = {
         toast.alpha = 1;
         toast.transform = CGAffineTransformIdentity;
     } completion:^(BOOL finished) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (!toast.superview) return;
             [UIView animateWithDuration:0.35 animations:^{
                 toast.alpha = 0;

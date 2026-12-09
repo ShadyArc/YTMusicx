@@ -6,12 +6,30 @@
 // a person is using the phone. Used by Musicx AI to tell real listens from
 // skips, quick previews and music left playing while asleep.
 
+// Title and artist of the song now playing, once per song.
+static void YTMUNoteDetails(YTPlayerViewController *player, NSString *videoId) {
+    YTIVideoDetails *details = nil;
+    @try {
+        YTPlayerResponse *response = [player respondsToSelector:@selector(playerResponse)] ? player.playerResponse : nil;
+        YTIPlayerResponse *data = [response respondsToSelector:@selector(playerData)] ? response.playerData : nil;
+        details = [data respondsToSelector:@selector(videoDetails)] ? data.videoDetails : nil;
+    } @catch (__unused NSException *e) {
+        details = nil;
+    }
+    if (![details respondsToSelector:@selector(videoId)] || ![details respondsToSelector:@selector(title)]) return;
+    if (![details.videoId isEqualToString:videoId]) return; // still the previous song's
+    NSString *author = [details respondsToSelector:@selector(author)] ? details.author : nil;
+    [[YTMUListenLog shared] noteTitle:details.title author:author forVideoId:videoId];
+}
+
 static void YTMUNoteTime(YTPlayerViewController *player) {
     NSString *videoId = [player currentVideoID];
     if (!videoId.length) return;
-    [[YTMUListenLog shared] playerAt:[player currentVideoMediaTime]
-                            duration:player.currentVideoTotalMediaTime
-                             videoId:videoId];
+    YTMUListenLog *log = [YTMUListenLog shared];
+    if ([log needsDetailsFor:videoId]) YTMUNoteDetails(player, videoId);
+    [log playerAt:[player currentVideoMediaTime]
+         duration:player.currentVideoTotalMediaTime
+          videoId:videoId];
 }
 
 %hook YTPlayerViewController

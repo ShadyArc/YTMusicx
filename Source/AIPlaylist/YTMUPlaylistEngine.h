@@ -4,6 +4,10 @@
 #import "YTMUVibeQuery.h"
 #import "YTMUVibeInterpreter.h"
 
+// What is happening and how far along it is, for someone waiting. fraction is
+// 0...1 of the engine's own work. Called on a background thread.
+typedef void (^YTMUProgress)(NSString *text, double fraction);
+
 @interface YTMUPlaylistItem : NSObject
 @property (nonatomic, strong) YTMUTrack *track;
 @property (nonatomic, strong) YTMUSongFeatures *features;
@@ -13,30 +17,49 @@
 @end
 
 // Picks real songs for a YTMUVibeQuery:
-//   1. hybrid search: hard filters on metadata + vector similarity of the
-//      request against each song's on-device embedding
-//   2. personal ranking: liked songs, play counts, learned affinities
-//   3. discovery picks from YouTube Music's radio for the best matches
+//   1. the pool: liked songs and/or history, and for "Everywhere" also
+//      YouTube Music searches and radio made from the request
+//   2. the rules of the request, never broken: artists asked for; artists,
+//      words, genres and languages ruled out; the era; clean only
+//   3. ranking: how close each song is to the request (on-device vectors and
+//      mood), and what this person really listens to (liked songs, full
+//      listens, skips, the artists they play). Never earlier playlists.
 //   4. sequencing for flow (energy/tempo steps, no back-to-back artist, arc)
+// When too few songs fit, it first takes songs it can't check (year or
+// language unknown), then loosens mood limits, and says so in shortfallNote.
 // Keeps its scored candidates so refinements tweak instead of starting over.
 @interface YTMUPlaylistEngine : NSObject
 
 - (instancetype)initWithLibrary:(NSArray<YTMUTrack *> *)library;
 
 @property (nonatomic, strong, readonly) YTMUVibeQuery *query;
+// After building or refining: why there are fewer songs than asked for, or
+// what was loosened to reach the number. nil when everything fit.
+@property (nonatomic, copy, readonly) NSString *shortfallNote;
 
-// Blocking. status() is called on a background thread.
-- (NSArray<YTMUPlaylistItem *> *)buildFor:(YTMUVibeQuery *)query status:(void (^)(NSString *text))status;
+// Blocking.
+- (NSArray<YTMUPlaylistItem *> *)buildFor:(YTMUVibeQuery *)query progress:(YTMUProgress)progress;
 
-// Applies a refinement to the current list. Returns the new list; summary says what changed.
+// Applies a refinement to the current list. Returns the new list; summary says
+// what changed. A refinement that wasn't understood changes nothing. When no
+// song fits the change it returns no songs, summary says why, and the request
+// stays as it was.
 - (NSArray<YTMUPlaylistItem *> *)apply:(YTMURefinement *)refinement
                                     to:(NSArray<YTMUPlaylistItem *> *)items
                                summary:(NSString **)summary
-                                status:(void (^)(NSString *text))status;
+                              progress:(YTMUProgress)progress;
 
 - (NSArray<YTMUPlaylistItem *> *)swapItemAt:(NSUInteger)index in:(NSArray<YTMUPlaylistItem *> *)items;
+// A song the user took out: it won't come back in this playlist.
+- (void)dropItem:(YTMUPlaylistItem *)item;
 
-// Title and description (the AI if a key is set, otherwise on the device).
+// Stops a build or change under way at its next step (from any thread). A
+// stopped build returns no songs; a stopped change returns the songs it was given.
+- (void)cancel;
+
+// Title and description. With an AI key, the name asked for while the list was
+// being made (waiting a few seconds at most); otherwise made on the device
+// from the request. Blocking.
 - (NSDictionary *)nameFor:(NSArray<YTMUPlaylistItem *> *)items;
 
 + (UIImage *)coverWithTitle:(NSString *)title query:(YTMUVibeQuery *)query;
