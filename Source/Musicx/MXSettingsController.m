@@ -20,6 +20,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
 
 @interface MXSettingsController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, copy) NSString *libraryFooter; // as last shown
 @end
 
 @implementation MXSettingsController
@@ -163,9 +164,25 @@ typedef NS_ENUM(NSInteger, MXSection) {
     if (self.tableView.window) [self.tableView reloadData];
 }
 
+// Twice a second while the library is analyzed. Only the count changes in
+// place: reloading the section would drop a tap on its switch. The section
+// reloads only when its footer (a problem) changes.
 - (void)libraryProgress {
-    if (self.tableView.window)
-        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MXSectionLibrary] withRowAnimation:UITableViewRowAnimationNone];
+    if (!self.tableView.window) return;
+    NSString *footer = [self tableView:self.tableView titleForFooterInSection:MXSectionLibrary];
+    if (![footer isEqualToString:self.libraryFooter]) {
+        self.libraryFooter = footer;
+        [UIView performWithoutAnimation:^{
+            [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MXSectionLibrary] withRowAnimation:UITableViewRowAnimationNone];
+        }];
+        return;
+    }
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:MXSectionLibrary]];
+    NSString *detail = [self libraryDetail];
+    if (cell && ![cell.detailTextLabel.text isEqualToString:detail]) {
+        cell.detailTextLabel.text = detail;
+        [cell setNeedsLayout];
+    }
 }
 
 #pragma mark - Rows

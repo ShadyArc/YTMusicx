@@ -176,3 +176,10 @@ NSString *YTMUTimeLeftText(NSTimeInterval seconds) {
     return rest ? [NSString stringWithFormat:@"About %ld h %ld min left", hours, rest]
                 : [NSString stringWithFormat:@"About %ld h left", hours];
 }
+
+NSString *YTMULibraryProblemText(BOOL read, NSUInteger songs, BOOL signedIn) {
+    if (!read) return signedIn ? @"Couldn't reach YouTube Music to read your library. Check your connection, then try again."
+                               : @"Couldn't read your library. Make sure you're signed in to YouTube Music, then try again.";
+    if (!songs) return @"There are no liked songs or history to analyze yet. Like or play some songs, then try again.";
+    return nil;
+}

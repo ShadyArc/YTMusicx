@@ -43,3 +43,7 @@
 NSTimeInterval YTMUSecondsLeft(NSUInteger doneThisRun, NSTimeInterval elapsed, NSUInteger remaining);
 // "Less than a minute left", "About 7 min left", "About 1 h 5 min left"; nil when unknown (< 0).
 NSString *YTMUTimeLeftText(NSTimeInterval seconds);
+// Why an analysis couldn't start, or nil when it could: read is whether the
+// library could be read at all, songs how many it has, signedIn whether
+// YouTube Music has a signed-in account to read it with.
+NSString *YTMULibraryProblemText(BOOL read, NSUInteger songs, BOOL signedIn);

@@ -67,6 +67,8 @@ static MXGlassView *StepCard(NSString *step, NSString *title, NSString *why, NSA
 @property (nonatomic, strong) MXGradientButton *doneButton;
 @property (nonatomic, strong) MXGlassButton *notNowButton;
 @property (nonatomic, strong) UILabel *laterLabel;
+@property (nonatomic, strong) UIView *fade;
+@property (nonatomic, strong) CAGradientLayer *fadeLayer;
 @end
 
 @implementation MXWelcomeController
@@ -115,7 +117,7 @@ static MXGlassView *StepCard(NSString *step, NSString *title, NSString *why, NSA
     self.foundButton = [[MXGlassButton alloc] initWithTitle:@"See your sound" symbol:nil height:46];
     [self.foundButton addTarget:self action:@selector(openLibrary) forControlEvents:UIControlEventTouchUpInside];
     MXGlassView *libraryCard = StepCard(@"STEP 1", @"Get to know your library",
-        @"Looks up the tempo, genre, mood, year and language of every song you like or play. Without it, Musicx AI only knows song titles. Takes a few minutes with the app open.",
+        @"Looks up the tempo, genre, mood, year and language of every song you like or play. Without it, Musicx AI only knows song titles. Takes a few minutes with the app open, longer for a big library.",
         @[self.libraryCount, self.libraryBar, self.libraryNote, self.libraryDone, self.libraryProblem,
           self.startButton, self.findingButton, self.foundButton]);
 
@@ -153,12 +155,35 @@ static MXGlassView *StepCard(NSString *step, NSString *title, NSString *why, NSA
     NSLayoutConstraint *fullWidth = [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-48];
     fullWidth.priority = UILayoutPriorityRequired - 1;
     [NSLayoutConstraint activateConstraints:@[
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:40],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:64],
         [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-28],
         [stack.centerXAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerXAnchor],
         [stack.widthAnchor constraintLessThanOrEqualToConstant:560],
         fullWidth,
         [scroll.contentLayoutGuide.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
+    ]];
+
+    // Close, top left like the other Musicx screens, over a fade so it stays readable.
+    self.fade = [UIView new];
+    self.fade.userInteractionEnabled = NO;
+    self.fadeLayer = [CAGradientLayer layer];
+    self.fadeLayer.colors = @[(id)[MXDream.night colorWithAlphaComponent:0.8].CGColor, (id)[MXDream.night colorWithAlphaComponent:0].CGColor];
+    [self.fade.layer addSublayer:self.fadeLayer];
+    MXGlassButton *closeButton = [MXGlassButton circleWithSymbol:@"xmark" size:40];
+    closeButton.accessibilityLabel = @"Not now";
+    [closeButton addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+    for (UIView *v in @[self.fade, closeButton]) {
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view addSubview:v];
+    }
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.fade.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.fade.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.fade.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.fade.bottomAnchor constraintEqualToAnchor:safe.topAnchor constant:60],
+        [closeButton.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
+        [closeButton.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
     ]];
 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
@@ -181,6 +206,14 @@ static MXGlassView *StepCard(NSString *step, NSString *title, NSString *why, NSA
         [v.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [v.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
     ]];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.fadeLayer.frame = self.fade.bounds;
+    [CATransaction commit];
 }
 
 - (void)viewWillAppear:(BOOL)animated {

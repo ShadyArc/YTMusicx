@@ -36,6 +36,10 @@ static const NSUInteger kRecentCount = 5;
         s.recent = [NSMutableArray array];
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
             queue:nil usingBlock:^(NSNotification *n) { s.stopRequested = YES; }];
+        // Back before the run noticed (it was still reading the library, say while
+        // they fetched a key in Safari): it carries on instead of stopping later.
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification object:nil
+            queue:nil usingBlock:^(NSNotification *n) { s.stopRequested = NO; }];
     });
     return s;
 }
@@ -243,9 +247,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *error = nil;
         NSArray *tracks = [self load:&error];
-        if (!tracks) self.lastProblem = @"Couldn't read your library. Make sure you're signed in to YouTube Music, then try again.";
-        else if (!tracks.count) self.lastProblem = @"There are no liked songs or history to analyze yet. Like or play some songs, then try again.";
-        else self.lastProblem = nil;
+        self.lastProblem = YTMULibraryProblemText(tracks != nil, tracks.count, [YTMUInnerTube hasAuthorization]);
         if (tracks.count) {
             YTMUFeatureStore *store = [YTMUFeatureStore shared];
             self.total = tracks.count;

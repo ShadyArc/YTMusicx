@@ -374,8 +374,9 @@ static UIView *SongRow(YTMUSongFeatures *f) {
     if (library.isAnalyzing) {
         if (!library.totalCount) return @"Getting the list from YouTube Music first.";
         NSString *left = YTMUTimeLeftText(library.secondsLeft);
-        return [NSString stringWithFormat:@"Analyzing · %@. Keep YouTube Music open: it pauses when you leave and carries on when you're back.",
-                left ?: @"working out how long it takes"];
+        NSString *keepOpen = [YTMULibrary autoAnalyze] ? @"Keep YouTube Music open: it pauses when you leave and carries on when you're back."
+                                                       : @"Keep YouTube Music open: it stops when you leave.";
+        return [NSString stringWithFormat:@"Analyzing · %@. %@", left ?: @"working out how long it takes", keepOpen];
     }
     if (library.problem) return library.problem;
     if ([library isComplete]) return @"Every song is analyzed. New songs you like or play get analyzed later, while the app is open.";

@@ -40,7 +40,7 @@ Musicx is this fork's own set of features, kept apart from YTMusicUltimate: it h
 
 **Two steps for good results.** Musicx AI works without them, but it has to guess. Without the library analysis it knows little more than the titles of most of your songs, because a playlist only has time to look up the likeliest ones. Without an AI key, your phone reads requests with its own rules, so loosely worded ones are often misread. So:
 
-- **On first start**, once you're signed in and nothing else is open, a welcome page shows both steps and lets you do them right there: start the analysis (and watch it count), and get a free Gemini key or paste one. It's shown once; **Not now** closes it.
+- **On first start**, once you're signed in and nothing else is open, a welcome page shows both steps and lets you do them right there: start the analysis (and watch it count), and get a free Gemini key or paste one. It's shown once; **Not now** or ✕ closes it.
 - **Until they're done**, Musicx AI shows a small bubble under its title for each one, for example "Library 49% analyzed · tap to continue" or "No AI key · needed for good results". Tap a bubble to fix it.
 - **Your library** (in Musicx Settings, or from the bubble) shows the whole count ("1,240 of 2,500 songs"), a bar and the time left, the songs just analyzed with what was found (BPM, genre, year, language, mood), and what your library sounds like so far: top genres, decades, mood, tempo with your fastest and slowest songs, languages, and a few facts such as how many artists and how many songs are explicit. A big library takes about 10 to 15 minutes. It pauses when you leave the app and carries on by itself when you come back, unless you turn off **Keep analyzing when the app is open** in Musicx Settings.
 
