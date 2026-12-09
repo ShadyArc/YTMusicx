@@ -122,7 +122,8 @@ static NSArray *ParallelMap(NSArray *inputs, NSUInteger width, NSTimeInterval ti
 // Whether a song still needs any of these lookups (or the AI's labels).
 static BOOL Unchecked(YTMUSongFeatures *f, YTMULookup l, BOOL ai) {
     return ((l & YTMULookupMetadata) && !f.metadataDone) || ((l & YTMULookupDetails) && !f.detailsDone) ||
-           ((l & YTMULookupLyrics) && !f.lyricsDone) || ((l & YTMULookupGender) && !f.genderDone) || (ai && !f.aiDone);
+           ((l & YTMULookupLyrics) && !f.lyricsDone) || ((l & YTMULookupGender) && !f.genderDone) ||
+           ((l & YTMULookupSound) && !f.soundDone) || (ai && !f.aiDone);
 }
 
 static NSString *WhereText(NSUInteger sources) {
@@ -761,9 +762,11 @@ static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
     }
 }
 
-// The songs most likely to be picked that we still know little about.
+// The songs most likely to be picked that we still know little about. They're
+// listened to as well, in this step's time only: a song not listened to yet is
+// never a reason for more checks later (the sound only weighs, it doesn't rule out).
 - (void)lookUpLikely:(YTMUProgress)progress from:(double)a to:(double)b seconds:(NSTimeInterval)seconds {
-    YTMULookup lookups = [self lookupsNeeded];
+    YTMULookup lookups = [self lookupsNeeded] | ([YTMUFeatureStore canListen] ? YTMULookupSound : 0);
     BOOL ai = [YTMUAIClient isConfigured];
     NSUInteger count = self.query.count;
     NSUInteger wantLibrary = MAX((NSUInteger)60, count * 4), wantNew = Everywhere(self.query) ? MAX((NSUInteger)30, count * 2) : 0;

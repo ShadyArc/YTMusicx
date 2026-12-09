@@ -1,6 +1,8 @@
 #import "YTMUSongFeatures.h"
 #import <NaturalLanguage/NaturalLanguage.h>
 #import "YTMUAIClient.h"
+#import "YTMUSoundModel.h"
+#import "../Musicx/MXPrefs.h"
 
 static NSString *const kUserAgent = @"MaxMusic-AIPlaylist/1.0 (https://github.com/Mark02-2012/MaxMusic)";
 static const NSInteger kFeatureVersion = 1;
@@ -94,6 +96,13 @@ static NSString *VersionWords(NSString *text) {
     return [found componentsJoinedByString:@" "];
 }
 
+// Whether Deezer's length (seconds, a number) and the song's own (0 = unknown) are
+// too far apart to be the same recording: more than max(10 s, 8%).
+static BOOL LengthsDiffer(id deezerSeconds, NSUInteger seconds) {
+    NSInteger other = [deezerSeconds isKindOfClass:[NSNumber class]] ? [deezerSeconds integerValue] : 0;
+    return seconds && other > 0 && fabs((double)other - (double)seconds) > MAX(10.0, 0.08 * seconds);
+}
+
 static NSString *EncParam(NSString *s) {
     NSMutableCharacterSet *allowed = [[NSCharacterSet alphanumericCharacterSet] mutableCopy];
     [allowed addCharactersInString:@"-._~"];
@@ -163,6 +172,8 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     if (self.version.length) d[@"ver"] = self.version;
     if (self.rank) d[@"rk"] = @(self.rank);
     if (self.isrc) d[@"isrc"] = self.isrc;
+    if (self.soundDone) d[@"sd"] = @YES;
+    if (self.soundTries) d[@"st"] = @(self.soundTries);
     if (self.lyrics) d[@"lyrics"] = self.lyrics;
     if (self.vocalGender) d[@"gender"] = self.vocalGender;
     if (self.language) d[@"lang"] = self.language;
@@ -194,6 +205,10 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     f.isrc = [d[@"isrc"] isKindOfClass:[NSString class]] ? d[@"isrc"] : nil;
     f.lyrics = d[@"lyrics"]; f.vocalGender = d[@"gender"]; f.language = d[@"lang"]; f.embedding = d[@"emb"];
     f.sound = [YTMUSoundLabels labelsWithDictionary:d[@"snd"]]; // nil when missing or from another model
+    // Heard by another version of the model: listened to again with this one.
+    BOOL otherModel = d[@"snd"] && !f.sound;
+    f.soundDone = [d[@"sd"] boolValue] && !otherModel;
+    f.soundTries = !otherModel && [d[@"st"] isKindOfClass:[NSNumber class]] ? MAX(0, [d[@"st"] integerValue]) : 0;
     NSDictionary *ai = d[@"ai"];
     if ([ai isKindOfClass:[NSDictionary class]]) {
         f.aiDone = YES; f.aiKnown = [ai[@"known"] boolValue];
@@ -208,7 +223,8 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
 
 static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
     return ((lookups & YTMULookupMetadata) && !f.metadataDone) || ((lookups & YTMULookupDetails) && !f.detailsDone) ||
-           ((lookups & YTMULookupLyrics) && !f.lyricsDone) || ((lookups & YTMULookupGender) && !f.genderDone);
+           ((lookups & YTMULookupLyrics) && !f.lyricsDone) || ((lookups & YTMULookupGender) && !f.genderDone) ||
+           ((lookups & YTMULookupSound) && !f.soundDone);
 }
 
 #pragma mark - YTMUFeatureStore
@@ -522,6 +538,18 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
     dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self save]; });
 }
 
+- (NSUInteger)listenedCountFor:(NSArray<YTMUTrack *> *)tracks {
+    NSUInteger n = 0;
+    @synchronized (self) {
+        for (YTMUTrack *t in tracks) if (self.features[t.videoId].sound) n++;
+    }
+    return n;
+}
+
++ (BOOL)canListen {
+    return !MXPrefBool(MXSoundListenOffKey) && [[YTMUSoundModel shared] isAvailable];
+}
+
 - (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks {
     NSUInteger n = 0;
     @synchronized (self) {
@@ -558,8 +586,7 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
         NSString *base = nil, *decor = Decorations(t[@"title"], name, &base);
         NSString *tv = [t[@"title_version"] isKindOfClass:[NSString class]] ? t[@"title_version"] : @"";
         if (![VersionWords([NSString stringWithFormat:@"%@ %@", decor, tv]) isEqualToString:wantVersion]) continue;
-        NSInteger seconds = [t[@"duration"] isKindOfClass:[NSNumber class]] ? [t[@"duration"] integerValue] : 0;
-        if (duration && seconds > 0 && fabs((double)seconds - (double)duration) > MAX(10.0, 0.08 * duration)) continue;
+        if (LengthsDiffer(t[@"duration"], duration)) continue;
         NSString *hitTitle = Normalize(base);
         if (!hitTitle.length) continue;
         int score = [Normalize(t[@"title"]) isEqualToString:wantFull] ? 3 : [hitTitle isEqualToString:wantTitle] ? 2
@@ -609,22 +636,166 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
     if (year.integerValue > 0) f.year = year.integerValue;
 }
 
-// Deezer: BPM, loudness, the track's own release date, its ISRC and a fresh
-// preview link (one more request).
+// Deezer's page for the song's track: nil when Deezer can't be reached.
+- (NSDictionary *)deezerTrack:(YTMUSongFeatures *)f {
+    id reply = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/track/%@", f.deezerId], kDeezerPace, NULL);
+    return [reply isKindOfClass:[NSDictionary class]] ? reply : nil;
+}
+
+// What Deezer's track page adds: BPM, loudness, the track's own release date, its
+// ISRC, rank and a fresh preview link.
+- (void)applyTrack:(NSDictionary *)track to:(YTMUSongFeatures *)f {
+    if ([track[@"isrc"] isKindOfClass:[NSString class]] && [track[@"isrc"] length]) f.isrc = track[@"isrc"];
+    if ([track[@"rank"] isKindOfClass:[NSNumber class]]) f.rank = [track[@"rank"] integerValue];
+    if ([track[@"preview"] isKindOfClass:[NSString class]] && [track[@"preview"] length]) f.previewURL = track[@"preview"];
+    if ([track[@"bpm"] isKindOfClass:[NSNumber class]] && [track[@"bpm"] doubleValue] > 30) f.bpm = [track[@"bpm"] doubleValue];
+    if ([track[@"gain"] isKindOfClass:[NSNumber class]]) f.gain = [track[@"gain"] doubleValue];
+    NSString *date = [track[@"release_date"] isKindOfClass:[NSString class]] ? track[@"release_date"] : nil;
+    if (date.length >= 4 && ![date hasPrefix:@"0000"]) f.year = [[date substringToIndex:4] integerValue];
+}
+
+// Deezer: BPM, loudness and the rest of the track page (one more request).
 - (void)lookUpDetails:(YTMUSongFeatures *)f {
     if (!f.metadataDone) [self lookUpMetadata:f];
-    if (!f.detailsDone && f.deezerId.length) {
-        id reply = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/track/%@", f.deezerId], kDeezerPace, NULL);
-        NSDictionary *track = [reply isKindOfClass:[NSDictionary class]] ? reply : nil;
-        if ([track[@"isrc"] isKindOfClass:[NSString class]] && [track[@"isrc"] length]) f.isrc = track[@"isrc"];
-        if ([track[@"rank"] isKindOfClass:[NSNumber class]]) f.rank = [track[@"rank"] integerValue];
-        if ([track[@"preview"] isKindOfClass:[NSString class]] && [track[@"preview"] length]) f.previewURL = track[@"preview"];
-        if ([track[@"bpm"] isKindOfClass:[NSNumber class]] && [track[@"bpm"] doubleValue] > 30) f.bpm = [track[@"bpm"] doubleValue];
-        if ([track[@"gain"] isKindOfClass:[NSNumber class]]) f.gain = [track[@"gain"] doubleValue];
-        NSString *date = [track[@"release_date"] isKindOfClass:[NSString class]] ? track[@"release_date"] : nil;
-        if (date.length >= 4 && ![date hasPrefix:@"0000"]) f.year = [[date substringToIndex:4] integerValue];
-    }
+    if (!f.detailsDone && f.deezerId.length) [self applyTrack:[self deezerTrack:f] to:f];
     f.detailsDone = YES;
+}
+
+#pragma mark Listening
+
+typedef NS_ENUM(NSInteger, YTMUListened) {
+    YTMUListenedDone,       // listened to, a failed try counted, or nothing to listen to
+    YTMUListenedLater,      // not this time (no model, or told to stop): nothing counted
+    YTMUListenedNoNetwork,  // no Wi-Fi (or Deezer can't be reached): nothing counted, no more this run
+};
+static const NSInteger kMaxSoundTries = 3;
+
+// Deezer's preview links say when they stop working: "…?hdnea=exp=1733750000~acl=…".
+static BOOL PreviewStillWorks(NSString *url) {
+    NSRange r = [url ?: @"" rangeOfString:@"exp="];
+    if (r.location == NSNotFound) return NO;
+    long long expires = [[url substringFromIndex:NSMaxRange(r)] longLongValue];
+    return expires > (long long)[[NSDate date] timeIntervalSince1970] + 120;
+}
+
+// Whether Deezer's track can't be this song: another length, or another recording.
+// Matches made by earlier builds never had these checks.
+static BOOL TrackIsOff(NSDictionary *track, YTMUSongFeatures *f) {
+    if (LengthsDiffer(track[@"duration"], f.duration)) return YES;
+    if (!f.version) return NO;
+    NSString *title = [track[@"title"] isKindOfClass:[NSString class]] ? track[@"title"] : @"";
+    NSString *tv = [track[@"title_version"] isKindOfClass:[NSString class]] ? track[@"title_version"] : @"";
+    id a = [track[@"artist"] isKindOfClass:[NSDictionary class]] ? track[@"artist"][@"name"] : nil;
+    NSString *decor = Decorations(title, [a isKindOfClass:[NSString class]] ? a : @"", NULL);
+    return ![VersionWords([NSString stringWithFormat:@"%@ %@", decor, tv]) isEqualToString:f.version];
+}
+
+// Previews come over Wi-Fi only: not cellular, not a hotspot, not in Low Data Mode.
+static NSURLSession *PreviewSession(void) {
+    static NSURLSession *session; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        cfg.allowsCellularAccess = NO;
+        cfg.allowsExpensiveNetworkAccess = NO;
+        cfg.allowsConstrainedNetworkAccess = NO;
+        cfg.timeoutIntervalForRequest = 20;
+        session = [NSURLSession sessionWithConfiguration:cfg];
+    });
+    return session;
+}
+
+// The preview's bytes, or nil; *offline says whether that was for want of a usable
+// network (Wi-Fi), which isn't the song's fault.
+static NSData *DownloadPreview(NSString *link, BOOL *offline) {
+    *offline = NO;
+    NSURL *url = [NSURL URLWithString:link];
+    if (!url) return nil;
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    [req setValue:kUserAgent forHTTPHeaderField:@"User-Agent"];
+    __block NSData *data = nil; __block NSInteger status = 0; __block NSError *error = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [[PreviewSession() dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        data = d; error = e;
+        if ([r isKindOfClass:[NSHTTPURLResponse class]]) status = ((NSHTTPURLResponse *)r).statusCode;
+        dispatch_semaphore_signal(sem);
+    }] resume];
+    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC))) { *offline = YES; return nil; }
+    if (error) {
+        NSArray *noNetwork = @[@(NSURLErrorNotConnectedToInternet), @(NSURLErrorNetworkConnectionLost), @(NSURLErrorDataNotAllowed),
+                               @(NSURLErrorInternationalRoamingOff), @(NSURLErrorCallIsActive), @(NSURLErrorTimedOut)];
+        *offline = [error.domain isEqualToString:NSURLErrorDomain] && [noNetwork containsObject:@(error.code)];
+        return nil;
+    }
+    // A 30-second preview is about half a megabyte.
+    return status >= 200 && status < 300 && data.length && data.length < 8 * 1024 * 1024 ? data : nil;
+}
+
+// Two songs at a time at most, across every run: downloads and the model's work.
+static dispatch_semaphore_t ListenSlots(void) {
+    static dispatch_semaphore_t slots; static dispatch_once_t once;
+    dispatch_once(&once, ^{ slots = dispatch_semaphore_create(2); });
+    return slots;
+}
+
+// A Deezer match that turned out to be another recording, and what came with it.
+- (void)forgetDeezerMatch:(YTMUSongFeatures *)f {
+    f.deezerId = nil; f.previewURL = nil; f.isrc = nil; f.rank = 0;
+    f.genres = f.aiGenres ?: @[]; f.year = 0; f.explicitFlag = -1; f.bpm = 0; f.gain = 0;
+    f.metadataDone = NO; f.detailsDone = NO;
+}
+
+- (YTMUListened)failedTry:(YTMUSongFeatures *)f {
+    f.soundTries++;
+    f.previewURL = nil; // a link that didn't work isn't used again
+    if (f.soundTries >= kMaxSoundTries) f.soundDone = YES;
+    return YTMUListenedDone;
+}
+
+// The music model listens to the song's 30-second Deezer preview. The preview is
+// downloaded on Wi-Fi only and deleted once it's been listened to.
+- (YTMUListened)lookUpSound:(YTMUSongFeatures *)f shouldStop:(BOOL (^)(void))shouldStop {
+    YTMUSoundModel *model = [YTMUSoundModel shared];
+    if (![model isAvailable]) return YTMUListenedLater;
+    if (!f.metadataDone) [self lookUpMetadata:f];
+    // A preview link that still works is used as it is; else the track page gives a
+    // fresh one, and shows whether the match is really this song.
+    NSString *link = PreviewStillWorks(f.previewURL) ? f.previewURL : nil;
+    for (int round = 0; !link && round < 2; round++) {
+        if (!f.deezerId.length) { f.soundDone = YES; return YTMUListenedDone; } // not on Deezer: nothing to listen to
+        NSDictionary *track = [self deezerTrack:f];
+        if (!track) return YTMUListenedNoNetwork;
+        if (TrackIsOff(track, f)) {
+            if (round) break; // looked up again, and still not it
+            [self forgetDeezerMatch:f];
+            [self lookUpMetadata:f];
+            continue;
+        }
+        [self applyTrack:track to:f];
+        f.detailsDone = YES;
+        link = f.previewURL.length ? f.previewURL : nil;
+        if (!link) break; // Deezer has no preview of it
+    }
+    if (!link) return [self failedTry:f];
+
+    dispatch_semaphore_t slots = ListenSlots();
+    dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+    YTMUListened outcome;
+    if (shouldStop && shouldStop()) outcome = YTMUListenedLater;
+    else {
+        BOOL offline = NO;
+        NSData *audio = DownloadPreview(link, &offline);
+        if (!audio) outcome = offline ? YTMUListenedNoNetwork : [self failedTry:f];
+        else {
+            NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                              [NSString stringWithFormat:@"musicx-preview-%@.mp3", [NSUUID UUID].UUIDString]];
+            YTMUSoundLabels *labels = [audio writeToFile:path atomically:NO] ? [model labelsForAudioFile:[NSURL fileURLWithPath:path]] : nil;
+            [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+            if (labels) { f.sound = labels; f.soundDone = YES; outcome = YTMUListenedDone; }
+            else outcome = [self failedTry:f]; // not audio, or under 2 seconds
+        }
+    }
+    dispatch_semaphore_signal(slots);
+    return outcome;
 }
 
 // LRCLIB: lyrics excerpt and the instrumental flag.
@@ -694,6 +865,7 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
 
     __block NSUInteger done = 0;
     __block BOOL returned = NO; // the caller has moved on: no more progress calls
+    __block BOOL offline = NO;  // a preview couldn't be downloaded for want of Wi-Fi: no more listening this run
     NSObject *lock = [NSObject new];
     NSOperationQueue *queue = [NSOperationQueue new];
     queue.maxConcurrentOperationCount = 8; // each service is paced on its own, so this only hides waiting
@@ -713,6 +885,11 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
                 if ((lookups & YTMULookupDetails) && !f.detailsDone) [self lookUpDetails:f];
                 if ((lookups & YTMULookupLyrics) && !f.lyricsDone) [self lookUpLyrics:f];
                 if ((lookups & YTMULookupGender) && !f.genderDone) [self lookUpGender:f];
+                BOOL listen;
+                @synchronized (lock) { listen = !offline; }
+                if ((lookups & YTMULookupSound) && !f.soundDone && listen &&
+                    [self lookUpSound:f shouldStop:shouldStop] == YTMUListenedNoNetwork)
+                    @synchronized (lock) { offline = YES; }
                 [self recompute:f];
                 @synchronized (self) { [self.inFlight removeObject:vid]; self.dirty = YES; }
             }

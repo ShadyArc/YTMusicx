@@ -177,6 +177,25 @@ NSString *YTMUTimeLeftText(NSTimeInterval seconds) {
                 : [NSString stringWithFormat:@"About %ld h left", hours];
 }
 
+NSArray<YTMUTrack *> *YTMUMostPlayedFirst(NSArray<YTMUTrack *> *tracks, NSDictionary<NSString *, NSNumber *> *listens) {
+    // The original position breaks ties, so the order never depends on the sort.
+    NSMutableArray<NSArray *> *keyed = [NSMutableArray arrayWithCapacity:tracks.count];
+    [tracks enumerateObjectsUsingBlock:^(YTMUTrack *t, NSUInteger i, BOOL *stop) {
+        NSUInteger heard = [listens[t.videoId ?: @""] unsignedIntegerValue];
+        [keyed addObject:@[t, @(heard), @(t.playCount), @([t.source isEqualToString:@"liked"]), @(i)]];
+    }];
+    [keyed sortUsingComparator:^NSComparisonResult(NSArray *x, NSArray *y) {
+        for (NSUInteger k = 1; k <= 3; k++) {
+            NSComparisonResult r = [y[k] compare:x[k]]; // more first
+            if (r != NSOrderedSame) return r;
+        }
+        return [x[4] compare:y[4]];
+    }];
+    NSMutableArray<YTMUTrack *> *out = [NSMutableArray arrayWithCapacity:keyed.count];
+    for (NSArray *k in keyed) [out addObject:k[0]];
+    return out;
+}
+
 NSString *YTMULibraryProblemText(BOOL read, NSUInteger songs, BOOL signedIn) {
     if (!read) return signedIn ? @"Couldn't reach YouTube Music to read your library. Check your connection, then try again."
                                : @"Couldn't read your library. Make sure you're signed in to YouTube Music, then try again.";

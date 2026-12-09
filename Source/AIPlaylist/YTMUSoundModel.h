@@ -14,6 +14,7 @@
 // several threads at once.
 - (YTMUSoundLabels *)labelsForAudioFile:(NSURL *)url;
 
-// Frees the model (about 30 MB) once no listening is using it; it loads again when needed.
+// Frees the model (about 30 MB) once no listening is using it; it loads again when
+// needed. It also frees itself after a minute without listening.
 - (void)unload;
 @end

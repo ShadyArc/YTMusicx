@@ -22,6 +22,7 @@
 @interface YTMUSoundModel ()
 @property (atomic, strong) YTMUSoundNets *nets;
 @property (atomic) BOOL failed; // the files are broken: don't try again for every song
+@property (atomic) NSTimeInterval lastUse;
 @end
 
 static const double kMaxSeconds = 60;
@@ -122,6 +123,13 @@ static NSData *DecodeMono16k(NSURL *url) {
 }
 
 - (YTMUSoundLabels *)labelsForAudioFile:(NSURL *)url {
+    self.lastUse = [NSDate timeIntervalSinceReferenceDate];
+    YTMUSoundLabels *labels = [self listenTo:url];
+    [self unloadWhenIdle];
+    return labels;
+}
+
+- (YTMUSoundLabels *)listenTo:(NSURL *)url {
     YTMUSoundNets *nets = [self loadedNets];
     if (!nets || !url) return nil;
     NSData *pcm;
@@ -135,6 +143,16 @@ static NSData *DecodeMono16k(NSURL *url) {
                                        heads:[NSData dataWithBytes:result.heads length:sizeof result.heads]
                                    embedding:[NSData dataWithBytes:result.fingerprint length:sizeof result.fingerprint]
                                   vocabulary:nets.vocabulary];
+}
+
+// Freed after a minute without listening, whoever was listening: the app needn't
+// keep about 30 MB it isn't using.
+- (void)unloadWhenIdle {
+    NSTimeInterval at = [NSDate timeIntervalSinceReferenceDate];
+    self.lastUse = at;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        if (self.lastUse == at) [self unload]; // nothing listened to since
+    });
 }
 
 - (void)unload {

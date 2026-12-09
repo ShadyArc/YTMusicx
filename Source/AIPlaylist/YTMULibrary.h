@@ -24,11 +24,15 @@ extern NSString *const YTMULibraryProgressNotification;
 - (BOOL)hasSavedCopy;       // read before, in this run or an earlier one
 - (NSString *)loadingText;  // while fetching for someone who waits, e.g. "Reading your music… 300 liked", else nil
 
-// Looks up every song not looked up yet. Stops when the app goes to the background.
+// Looks up every song not looked up yet, most played first, then has the music
+// model listen to them (on Wi-Fi, when listening is on). Stops when the app goes to
+// the background.
 - (void)analyzeInBackground;
 - (BOOL)isAnalyzing;
 - (NSUInteger)analyzedCount;
 - (NSUInteger)totalCount;
+- (BOOL)isListening;         // the listening part of a run is going on
+- (NSUInteger)listenedCount; // songs the music model has listened to
 // Works out the counts from the copy on the phone, without going online, so
 // they can be shown before any run (in the background; posts progress).
 - (void)refreshCounts;

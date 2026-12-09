@@ -8,6 +8,7 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
     YTMULookupDetails  = 1 << 1, // Deezer: BPM and loudness (one more request per song)
     YTMULookupLyrics   = 1 << 2, // LRCLIB: lyrics, so language, mood and whether it has vocals
     YTMULookupGender   = 1 << 3, // MusicBrainz: whether the singer is a woman, a man or a group
+    YTMULookupSound    = 1 << 4, // the music model listens to Deezer's 30-second preview (Wi-Fi only)
     YTMULookupAll      = YTMULookupMetadata | YTMULookupDetails | YTMULookupLyrics,
 };
 
@@ -35,6 +36,9 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 @property (nonatomic) double valence;                // 0...1 estimate (happiness)
 @property (atomic, strong) NSData *embedding;     // normalized float vector
 @property (nonatomic) BOOL metadataDone, detailsDone, lyricsDone, genderDone;
+// Listened to, or given up on (not on Deezer, or 3 failed tries); sound is nil when given up on.
+@property (nonatomic) BOOL soundDone;
+@property (nonatomic) NSInteger soundTries;          // failed tries so far: a preview that couldn't be had or used
 @property (atomic, copy) NSString *deezerId;      // Deezer track, once found
 @property (nonatomic) NSUInteger duration;           // length on YouTube Music in seconds, 0 = unknown
 @property (atomic, copy) NSString *version;       // which recording: "live", "remix", "sped up"…; "" = the usual one
@@ -102,6 +106,11 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 
 // Songs with everything looked up (YTMULookupAll).
 - (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks;
+// Songs the music model has listened to (they have sound labels).
+- (NSUInteger)listenedCountFor:(NSArray<YTMUTrack *> *)tracks;
+// Whether songs can be listened to: the model is in the bundle and the "Listen to
+// songs" switch is on. Listening itself also needs Wi-Fi.
++ (BOOL)canListen;
 - (void)save;
 
 // Text embedding helpers (on-device sentence embedding, English model).
