@@ -167,6 +167,17 @@ listening-based ranking. Labels are soft weights, never hard filters.
 about as well as Essentia's tempo model (86% against 85% within 2% of the real
 BPM). Measure it with plain code where Deezer has no BPM.
 
+**Data use.** The model is one fixed download, or it ships inside the tweak. The
+previews grow with the library: about 0.5 MB a song, once (about 250 MB for 500
+songs), Wi-Fi only, with nothing kept; after that only new songs. To keep it down:
+
+- show the estimate and ask before the first run; a switch turns listening off;
+- most-played songs first (section 7), so stopping early still covers what matters;
+- stop each download after 10–15 seconds of audio (a third to half the data), once
+  the test shows the labels hold up against the full 30 seconds;
+- maybe: analyze songs while they play in the app, with no extra download, if the
+  tweak can reach YouTube Music's audio (to check).
+
 **Known limits.**
 
 - The 56 mood and theme tags are the weakest part: the 2019 benchmark's baseline
