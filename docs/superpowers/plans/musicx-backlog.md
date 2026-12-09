@@ -85,3 +85,59 @@ the daily limit running out) and space the batches out.
 
 Also seen there: requests went to Gemini 3.8 Flash and 3.5 Flash Lite, not Gemini
 4 Hydrogen. Check whether the key's model list includes Hydrogen.
+
+## 6. Song details good enough to match on (proposed, owner to pick)
+
+Matching is only as good as what's known about each song. Today: a Deezer text
+search with no length check (a remix or live version can be matched), genres
+from the album only, BPM often missing, a release year that can be a reissue's,
+and mood guessed from lyrics and loudness. Spotify's audio features have been
+closed to new apps since November 2024 and AcousticBrainz is gone, so the sound
+itself has to be analyzed.
+
+Plan, in layers:
+
+1. **The right song first.** Compare the length (YouTube Music shows it) and clean
+   titles ("feat.", "Remastered", "Official Video") before accepting a match. Keep
+   the ISRC, Deezer's popularity rank (for "hits" vs "deep cuts") and the
+   30-second preview link from the same Deezer reply.
+2. **Listen to each song's preview.** Wi-Fi only, analyzed and thrown away, up to
+   about 0.5 MB a song.
+   - On the phone, no key: measured tempo, energy, brightness, major/minor.
+   - With a key: Gemini listens in batches (about 10 clips a request, about 250
+     requests for 2,500 songs, paced under the free limits, once per song) and fills
+     a profile: mood words, energy, positivity, danceability, instruments, vocals
+     (none/female/male/group), language, sub-genre, era, scenes and activities, a
+     few vibe tags.
+3. **Free labels.** MusicBrainz (original release year, genre tags, artist
+   country); YouTube Music's own Moods & genres playlists (curated mood and genre
+   labels, read with the sign-in); YouTube Music's lyrics as a second lyrics source
+   (language, themes). Last.fm crowd tags are optional, with the person's own free
+   key (non-commercial use).
+4. **Combine.** Each field keeps its source and how sure it is; better sources win
+   (tempo: Deezer, then measured; original year: MusicBrainz; mood: listening, then
+   measured, then lyrics). The combined profile becomes the song's description for
+   the similarity search.
+5. **Measure it.** YouTube Music's mood playlists double as an answer key (do songs
+   from its "Sad" playlists come out sad?), next to the request test set.
+
+New finds while a playlist is being made: no time to listen to everything, so the
+quick sources come first and only the shortlisted songs are listened to.
+
+Later, bigger: an on-device music model for key-free mood and genre (the MTG
+Essentia models are CC BY-NC-SA 4.0, non-commercial), or a small text-to-audio
+model (CLAP family; sizes from 27M parameters; license to check).
+
+Not chosen: third-party feature services (ReccoBeats, SoundStat). They're small
+services that need Spotify IDs or keys, with unknown limits and lifespan.
+
+Before building: check Deezer's terms on analyzing previews, and that the free
+Gemini models on the key accept audio.
+
+## 7. Analyze the most-played songs first (proposed)
+
+The analysis reads the history (up to 500 different songs, repeats counted as
+plays) but looks songs up in list order: liked songs, then history newest first.
+Order it by how much each song is really played (real listens, then history
+counts, then liked), so the songs that matter most are done first and, if a free
+limit runs out, the listening in 6.2 has covered them.
