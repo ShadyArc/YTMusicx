@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "YTMUInnerTube.h"
+#import "YTMUSoundLabels.h"
 
 // What to look up online for a song.
 typedef NS_OPTIONS(NSUInteger, YTMULookup) {
@@ -41,6 +42,8 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 @property (atomic, copy) NSArray<NSString *> *aiGenres;
 @property (nonatomic) NSInteger aiYear;            // when the recording first came out, 0 = unknown
 @property (atomic, copy) NSString *aiLanguage;    // ISO code of the lyrics, nil = none or unsure
+// What the music model heard in the song's preview, nil until it has listened.
+@property (atomic, strong) YTMUSoundLabels *sound;
 
 - (NSString *)searchableText; // lowercased title, artist, genres
 @end

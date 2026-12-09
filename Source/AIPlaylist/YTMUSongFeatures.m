@@ -108,6 +108,7 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     if (self.vocalGender) d[@"gender"] = self.vocalGender;
     if (self.language) d[@"lang"] = self.language;
     if (self.embedding) d[@"emb"] = self.embedding;
+    if (self.sound) d[@"snd"] = [self.sound dictionaryValue];
     if (self.aiDone) {
         d[@"ai"] = @{@"known": @(self.aiKnown), @"e": @(self.aiEnergy), @"va": @(self.aiValence), @"g": self.aiGenres ?: @[],
                      @"y": @(self.aiYear), @"l": self.aiLanguage ?: @""};
@@ -128,6 +129,7 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     f.detailsDone = d[@"dd"] ? [d[@"dd"] boolValue] : f.metadataDone;
     f.deezerId = [d[@"dz"] isKindOfClass:[NSString class]] ? d[@"dz"] : nil;
     f.lyrics = d[@"lyrics"]; f.vocalGender = d[@"gender"]; f.language = d[@"lang"]; f.embedding = d[@"emb"];
+    f.sound = [YTMUSoundLabels labelsWithDictionary:d[@"snd"]]; // nil when missing or from another model
     NSDictionary *ai = d[@"ai"];
     if ([ai isKindOfClass:[NSDictionary class]]) {
         f.aiDone = YES; f.aiKnown = [ai[@"known"] boolValue];
