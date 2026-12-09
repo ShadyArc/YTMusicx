@@ -59,9 +59,149 @@ def mel_table(out_path):
     print(f"wrote {out_path}: {len(weights)} weights")
 
 
+# The heads used, in the order their outputs come out of heads.mxn:
+# (name, file stem, kind, class that counts as "yes").
+HEADS = [
+    ("happy", "mood_happy", "softmax", "happy"),
+    ("sad", "mood_sad", "softmax", "sad"),
+    ("relaxed", "mood_relaxed", "softmax", "relaxed"),
+    ("aggressive", "mood_aggressive", "softmax", "aggressive"),
+    ("party", "mood_party", "softmax", "party"),
+    ("acoustic", "mood_acoustic", "softmax", "acoustic"),
+    ("electronic", "mood_electronic", "softmax", "electronic"),
+    ("danceable", "danceability", "softmax", "danceable"),
+    ("voice", "voice_instrumental", "softmax", "voice"),
+    ("female", "gender", "softmax", "female"),
+    ("engagement", "engagement_regression", "linear", None),
+    ("approachability", "approachability_regression", "linear", None),
+    ("themes", "mtg_jamendo_moodtheme", "sigmoid", None),
+    ("instruments", "mtg_jamendo_instrument", "sigmoid", None),
+]
+
+# Op codes understood by mx_net.c.
+OPS = {"Unsqueeze": 1, "Conv": 2, "Sigmoid": 3, "Mul": 4, "Add": 5, "GlobalAveragePool": 6,
+       "Flatten": 7, "Gemm": 8, "Identity": 9, "MatMul": 10, "Relu": 11, "Softmax": 12}
+N_ATTRS = 10
+
+
+class Program:
+    """A graph as mx_net.c runs it: numbered values, nodes in order, constants."""
+
+    def __init__(self, input_dims):
+        self.ids = {}       # value name -> id; id 0 is the program's input
+        self.count = 1
+        self.nodes = []
+        self.consts = []    # (id, array, stored as 16-bit)
+        self.outputs = []   # ids
+        self.input_dims = input_dims
+
+    def value(self, name):
+        if name not in self.ids:
+            self.ids[name] = self.count
+            self.count += 1
+        return self.ids[name]
+
+    def add_graph(self, graph, prefix, input_name, output_names):
+        """Appends a graph whose input is the program's input; its other names get prefix."""
+        import onnx
+        from onnx import numpy_helper
+        vid_of = lambda n: 0 if n == input_name else self.value(prefix + n)
+        inits = {t.name: numpy_helper.to_array(t) for t in graph.initializer}
+        for n in graph.node:
+            if n.op_type not in OPS:
+                raise SystemExit(f"unsupported op {n.op_type}")
+            attrs = {a.name: onnx.helper.get_attribute_value(a) for a in n.attribute}
+            ints = [0] * N_ATTRS
+            if n.op_type == "Conv":
+                kh, kw = attrs["kernel_shape"]
+                sh, sw = attrs.get("strides", [1, 1])
+                pt, pl, pb, pr = attrs.get("pads", [0, 0, 0, 0])
+                if attrs.get("dilations", [1, 1]) != [1, 1]:
+                    raise SystemExit("dilated conv")
+                ints[:9] = [kh, kw, sh, sw, pt, pl, pb, pr, attrs.get("group", 1)]
+            elif n.op_type == "Gemm":
+                if attrs.get("alpha", 1.0) != 1.0 or attrs.get("beta", 1.0) != 1.0 or attrs.get("transA", 0):
+                    raise SystemExit("unsupported Gemm")
+                ints[0] = attrs.get("transB", 0)
+            elif n.op_type == "Unsqueeze":
+                if list(attrs.get("axes", [])) != [1]:
+                    raise SystemExit("unsupported Unsqueeze")
+            elif n.op_type == "Flatten":
+                if attrs.get("axis", 1) != 1:
+                    raise SystemExit("unsupported Flatten")
+            elif n.op_type == "Softmax":
+                if attrs.get("axis", -1) not in (-1, 1):
+                    raise SystemExit("unsupported Softmax")
+            ins = []
+            for i in n.input:
+                vid = vid_of(i)
+                if i in inits and all(c[0] != vid for c in self.consts):
+                    arr = inits[i].astype(np.float32)
+                    # Weights in 16-bit; biases and anything small stay 32-bit.
+                    self.consts.append((vid, arr, arr.size > 4096))
+                ins.append(vid)
+            self.nodes.append((OPS[n.op_type], ins, vid_of(n.output[0]), ints))
+        for o in output_names:
+            self.outputs.append(vid_of(o))
+
+    def write(self, path, output_sizes):
+        with open(path, "wb") as f:
+            w = lambda *v: f.write(struct.pack("<%dI" % len(v), *v))
+            f.write(b"MXN1")
+            w(1, self.count, len(self.nodes), 0)
+            w(len(self.input_dims), *self.input_dims)
+            w(len(self.outputs), *self.outputs)
+            w(*output_sizes)
+            for op, ins, out, ints in self.nodes:
+                w(op, len(ins), *ins)
+                w(out)
+                f.write(struct.pack("<%di" % N_ATTRS, *ints))
+            w(len(self.consts))
+            for vid, arr, f16 in self.consts:
+                w(vid, 1 if f16 else 2, arr.ndim, *arr.shape)
+                data = arr.astype(np.float16).tobytes() if f16 else arr.astype("<f4").tobytes()
+                f.write(data)
+                f.write(b"\0" * (-len(data) % 4))
+
+
+def model(models_dir, bundle_dir):
+    import onnx
+    os.makedirs(bundle_dir, exist_ok=True)
+    # The network: mel patches in, styles and the fingerprint out.
+    effnet = onnx.load(os.path.join(models_dir, "discogs-effnet-bsdynamic-1.onnx"))
+    p = Program([128, 96])
+    p.add_graph(effnet.graph, "", effnet.graph.input[0].name, ["activations", "embeddings"])
+    p.write(os.path.join(bundle_dir, "effnet.mxn"), [400, 1280])
+    meta = json.load(open(os.path.join(models_dir, "discogs-effnet-bsdynamic-1.json")))
+    labels = {"version": 1, "styles": meta["classes"], "heads": [],
+              "credit": "Discogs-EffNet and its classification heads by the Music Technology Group, "
+                        "Universitat Pompeu Fabra (essentia.upf.edu/models), CC BY-NC-SA 4.0. "
+                        "Converted for this tweak; the converted files keep that license."}
+
+    # All heads as one program: the fingerprint in, every head's output out.
+    h = Program([1280])
+    sizes = []
+    for i, (name, stem, kind, positive) in enumerate(HEADS):
+        g = onnx.load(os.path.join(models_dir, f"{stem}-discogs-effnet-1.onnx")).graph
+        hm = json.load(open(os.path.join(models_dir, f"{stem}-discogs-effnet-1.json")))
+        h.add_graph(g, f"h{i}/", g.input[0].name, [g.output[0].name])
+        classes = hm["classes"]
+        sizes.append(len(classes))
+        entry = {"name": name, "kind": kind, "classes": classes}
+        if positive is not None:
+            entry["positive"] = classes.index(positive)
+        labels["heads"].append(entry)
+    h.write(os.path.join(bundle_dir, "heads.mxn"), sizes)
+    with open(os.path.join(bundle_dir, "labels.json"), "w") as f:
+        json.dump(labels, f, indent=1)
+    print("wrote effnet.mxn, heads.mxn, labels.json to", bundle_dir)
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "mel-table":
         mel_table(sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == "model":
+        model(sys.argv[2], sys.argv[3])
     else:
         print(__doc__)
         sys.exit(1)

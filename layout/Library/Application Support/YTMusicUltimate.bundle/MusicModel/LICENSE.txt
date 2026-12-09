@@ -1,0 +1,22 @@
+The music model files in this folder (effnet.mxn, heads.mxn, labels.json)
+
+These are converted copies of the Discogs-EffNet model (discogs-effnet-bsdynamic-1) and
+of its classification heads mood_happy, mood_sad, mood_relaxed, mood_aggressive,
+mood_party, mood_acoustic, mood_electronic, danceability, voice_instrumental, gender,
+engagement_regression, approachability_regression, mtg_jamendo_moodtheme and
+mtg_jamendo_instrument (each the "-discogs-effnet-1" version). The models were made by
+Pablo Alonso and the Music Technology Group (MTG), Universitat Pompeu Fabra, Barcelona,
+and are published at https://essentia.upf.edu/models/
+
+Paper: Pablo Alonso-Jimenez, Xavier Serra and Dmitry Bogdanov, "Music Representation
+Learning Based on Editorial Metadata from Discogs", ISMIR 2022.
+
+License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+(CC BY-NC-SA 4.0), https://creativecommons.org/licenses/by-nc-sa/4.0/
+The converted files are shared under the same license: non-commercial use only.
+
+Changes: the ONNX files were converted into this tweak's own format by
+tools/musicmodel/export_model.py, and the larger weight arrays were rounded to 16-bit
+floats, so the outputs differ slightly from the original models.
+
+The models are provided as-is, with no warranties; see the license for details.
