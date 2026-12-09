@@ -7,6 +7,7 @@ static NSString *const MXPrefsDomain = @"Musicx";
 static NSString *const MXHideTopButtonKey = @"hideTopButton";  // the ✨ button in the top bar
 static NSString *const MXListenLogOffKey = @"listenLogOff";     // learning from listening
 static NSString *const MXStudioSourceKey = @"studioSource";     // the studio's "Made from" choice
+static NSString *const MXWelcomeShownKey = @"welcomeShown";     // the welcome with the two setup steps
 // Posted after a Musicx setting changes.
 static NSString *const MXPrefsChangedNotification = @"MusicxPrefsChanged";
 
