@@ -3,6 +3,9 @@
 #import "Musicx/MXDreamUI.h"
 #import "Musicx/MXSettingsController.h"
 #import "Musicx/MXStudioViewController.h"
+#import "Musicx/MXWelcomeController.h"
+#import "AIPlaylist/YTMULibrary.h"
+#import "AIPlaylist/YTMUInnerTube.h"
 
 // Musicx's two ways in, kept apart from YTMusicUltimate:
 //  - "Musicx Settings" in the account menu (tap your profile picture)
@@ -182,8 +185,56 @@ static void MXRelayoutBars(UIView *view) {
     for (UIView *sub in view.subviews) MXRelayoutBars(sub);
 }
 
+#pragma mark - App start
+
+static BOOL gWelcomeTrying;
+static NSInteger gWelcomeTries;
+
+// The key window's root controller, when YouTube Music's own screen is up with nothing presented over it.
+static UIViewController *MXUncoveredRoot(void) {
+    UIWindow *key = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) if (w.isKeyWindow) { key = w; break; }
+    UIViewController *root = key.rootViewController;
+    if (!root.view.window || root.presentedViewController || root.isBeingPresented) return nil;
+    return root;
+}
+
+// The welcome with the two setup steps, once: when they're signed in and nothing
+// else is showing, so it never covers YouTube Music's own screens. Gives up for
+// this launch after 10 tries, 3 seconds apart.
+static void MXTryWelcome(void) {
+    if (MXPrefBool(MXWelcomeShownKey) || [UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+        gWelcomeTrying = NO; // tries again next time the app is active
+        return;
+    }
+    UIViewController *root = [YTMUInnerTube hasAuthorization] ? MXUncoveredRoot() : nil;
+    if (!root) {
+        if (++gWelcomeTries >= 10) { gWelcomeTrying = NO; return; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MXTryWelcome(); });
+        return;
+    }
+    gWelcomeTrying = NO;
+    MXWelcomeController *welcome = [MXWelcomeController new];
+    welcome.modalPresentationStyle = UIModalPresentationFullScreen;
+    welcome.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    [root presentViewController:welcome animated:YES completion:nil];
+    MXSetPrefBool(MXWelcomeShownKey, YES);
+}
+
+static void MXAppBecameActive(void) {
+    // Carries on analyzing the library if it was started and the switch for it is on.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [[YTMULibrary shared] resumeIfWanted];
+    });
+    if (MXPrefBool(MXWelcomeShownKey) || gWelcomeTrying || gWelcomeTries >= 10) return;
+    gWelcomeTrying = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MXTryWelcome(); });
+}
+
 %ctor {
     %init;
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) { MXAppBecameActive(); }];
     [[NSNotificationCenter defaultCenter] addObserverForName:MXPrefsChangedNotification object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) {
         for (UIWindow *window in [UIApplication sharedApplication].windows) MXRelayoutBars(window);
