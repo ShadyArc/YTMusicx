@@ -14,9 +14,10 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = YTMusicUltimate
 $(TWEAK_NAME)_FILES = $(filter-out Source/Sideloading.x, $(wildcard Source/*.x))
 $(TWEAK_NAME)_FILES += $(shell find Source -name '*.m')
+$(TWEAK_NAME)_FILES += $(wildcard Source/AIPlaylist/MusicModel/*.c)
 ADDITIONAL_CFLAGS = -Wno-error -Wno-incomplete-umbrella -Wno-module-import-in-implementation -w
 $(TWEAK_NAME)_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-incomplete-umbrella -Wno-error -w -DTWEAK_VERSION=$(PACKAGE_VERSION)
-$(TWEAK_NAME)_FRAMEWORKS = UIKit Foundation AVFoundation AudioToolbox VideoToolbox MediaPlayer Security NaturalLanguage
+$(TWEAK_NAME)_FRAMEWORKS = UIKit Foundation AVFoundation AudioToolbox VideoToolbox MediaPlayer Security NaturalLanguage Accelerate
 $(TWEAK_NAME)_OBJ_FILES = $(shell find Source/Utils/lib -name '*.a')
 $(TWEAK_NAME)_LIBRARIES = bz2 c++ iconv z
 ifeq ($(SIDELOADING),1)
