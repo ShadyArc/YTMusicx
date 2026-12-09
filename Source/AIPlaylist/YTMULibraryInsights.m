@@ -1,0 +1,178 @@
+#import "YTMULibraryInsights.h"
+
+@implementation YTMUInsightRow
+@end
+
+// In this order everywhere: high energy first, then the happier side.
+static NSString *const kMoodNames[4] = {@"Happy & upbeat", @"Dark & intense", @"Chill & warm", @"Moody & mellow"};
+
+static NSUInteger MoodIndex(YTMUSongFeatures *f) {
+    BOOL high = f.energy >= 0.55, happy = f.valence >= 0.5;
+    return high ? (happy ? 0 : 1) : (happy ? 2 : 3);
+}
+
+// "en" -> "English"; codes Apple doesn't name stay as they are, in capitals.
+static NSString *LanguageName(NSString *code) {
+    if (!code.length) return nil;
+    static NSLocale *english; static dispatch_once_t once;
+    dispatch_once(&once, ^{ english = [NSLocale localeWithLocaleIdentifier:@"en_US"]; });
+    NSString *name = [english displayNameForKey:NSLocaleLanguageCode value:code];
+    return name.length ? name : code.uppercaseString;
+}
+
+static void Count(NSMutableDictionary<NSString *, NSNumber *> *counts, NSString *key) {
+    counts[key] = @(counts[key].unsignedIntegerValue + 1);
+}
+
+// Rows for counts, as shares of total: by count (most first) or by name, at most limit.
+static NSArray<YTMUInsightRow *> *Rows(NSDictionary<NSString *, NSNumber *> *counts, NSUInteger total, NSUInteger limit, BOOL byName,
+                                       NSDictionary<NSString *, NSString *> *displayNames) {
+    NSArray<NSString *> *keys = [counts.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        if (!byName) {
+            NSComparisonResult c = [counts[b] compare:counts[a]];
+            if (c != NSOrderedSame) return c;
+        }
+        return [a compare:b];
+    }];
+    NSMutableArray<YTMUInsightRow *> *rows = [NSMutableArray array];
+    for (NSString *key in keys) {
+        if (rows.count >= limit) break;
+        YTMUInsightRow *row = [YTMUInsightRow new];
+        row.name = displayNames[key] ?: key;
+        row.count = counts[key].unsignedIntegerValue;
+        row.share = total ? (double)row.count / total : 0;
+        [rows addObject:row];
+    }
+    return rows;
+}
+
+@implementation YTMULibraryInsights
+
++ (BOOL)isAnalyzed:(YTMUSongFeatures *)f {
+    return f.metadataDone && f.detailsDone && f.lyricsDone;
+}
+
++ (NSString *)genreName:(NSString *)genre {
+    static NSDictionary<NSString *, NSString *> *names; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *m = [NSMutableDictionary dictionary];
+        NSDictionary<NSString *, NSArray<NSString *> *> *groups = @{
+            @"Hip-Hop/Rap": @[@"rap/hip hop", @"hip hop", @"hip-hop", @"hiphop", @"rap", @"trap", @"drill"],
+            @"Dance/Electronic": @[@"dance", @"electro", @"edm", @"electronic", @"house", @"techno"],
+            @"Alternative/Indie": @[@"alternative", @"indie", @"alt"],
+            @"R&B": @[@"r&b", @"rnb"],
+            @"Soul & Funk": @[@"soul & funk", @"soul", @"funk"],
+            @"Film & Game Music": @[@"films/games", @"soundtrack", @"film score"],
+            @"Latin": @[@"latin music", @"latin", @"reggaeton"],
+            @"K-Pop": @[@"k-pop", @"kpop"],
+            @"Indian/Bollywood": @[@"indian music", @"bollywood"]};
+        for (NSString *name in groups) for (NSString *key in groups[name]) m[key] = name;
+        names = m;
+    });
+    NSString *key = [[genre ?: @"" lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!key.length) return nil;
+    return names[key] ?: key.capitalizedString;
+}
+
++ (NSString *)moodOf:(YTMUSongFeatures *)f {
+    return kMoodNames[MoodIndex(f)];
+}
+
++ (NSInteger)yearOf:(YTMUSongFeatures *)f {
+    if (f.aiYear > 0) return f.aiYear;
+    return f.year > 0 ? f.year : 0;
+}
+
++ (NSArray<NSString *> *)factsFor:(YTMUSongFeatures *)f {
+    NSMutableArray<NSString *> *facts = [NSMutableArray array];
+    if (f.bpm > 0) [facts addObject:[NSString stringWithFormat:@"%ld BPM", lround(f.bpm)]];
+    NSString *genre = f.genres.count ? [self genreName:f.genres.firstObject] : nil;
+    if (genre) [facts addObject:genre];
+    NSInteger year = [self yearOf:f];
+    if (year > 0) [facts addObject:[NSString stringWithFormat:@"%ld", (long)year]];
+    NSString *language = LanguageName(f.language);
+    if (language) [facts addObject:language];
+    [facts addObject:[self moodOf:f]];
+    return facts;
+}
+
++ (instancetype)insightsFor:(NSArray<YTMUSongFeatures *> *)songs {
+    YTMULibraryInsights *in = [YTMULibraryInsights new];
+    NSMutableDictionary<NSString *, NSNumber *> *genres = [NSMutableDictionary dictionary], *decades = [NSMutableDictionary dictionary],
+                                                *languages = [NSMutableDictionary dictionary], *artists = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSString *> *artistNames = [NSMutableDictionary dictionary]; // first spelling seen
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    NSUInteger moods[4] = {0, 0, 0, 0};
+    NSUInteger analyzed = 0, withGenre = 0, withYear = 0, withLanguage = 0, withBPM = 0, withArtist = 0, explicitKnown = 0, explicitYes = 0;
+    double bpmSum = 0;
+    for (YTMUSongFeatures *f in songs) {
+        if (![self isAnalyzed:f]) continue;
+        if (f.videoId.length) {
+            if ([seen containsObject:f.videoId]) continue;
+            [seen addObject:f.videoId];
+        }
+        analyzed++;
+        moods[MoodIndex(f)]++;
+        NSString *genre = f.genres.count ? [self genreName:f.genres.firstObject] : nil;
+        if (genre) { withGenre++; Count(genres, genre); }
+        NSInteger year = [self yearOf:f];
+        if (year > 0) {
+            withYear++;
+            Count(decades, [NSString stringWithFormat:@"%lds", (long)(year / 10 * 10)]);
+            if (!in->_oldest || year < [self yearOf:in->_oldest]) in->_oldest = f;
+            if (!in->_newest || year > [self yearOf:in->_newest]) in->_newest = f;
+        }
+        NSString *language = LanguageName(f.language);
+        if (language) { withLanguage++; Count(languages, language); }
+        if (f.bpm > 0) {
+            withBPM++;
+            bpmSum += f.bpm;
+            if (!in->_fastest || f.bpm > in->_fastest.bpm) in->_fastest = f;
+            if (!in->_slowest || f.bpm < in->_slowest.bpm) in->_slowest = f;
+        }
+        if (f.explicitFlag >= 0) { explicitKnown++; if (f.explicitFlag == 1) explicitYes++; }
+        if (f.instrumental == 1) in->_instrumentalCount++;
+        NSString *artist = [f.artist stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (artist.length) {
+            NSString *key = artist.lowercaseString;
+            withArtist++;
+            Count(artists, key);
+            if (!artistNames[key]) artistNames[key] = artist;
+        }
+    }
+    in->_analyzedCount = analyzed;
+    in->_genres = Rows(genres, withGenre, 5, NO, nil);
+    in->_decades = Rows(decades, withYear, NSUIntegerMax, YES, nil);
+    in->_languages = Rows(languages, withLanguage, 4, NO, nil);
+    in->_artists = Rows(artists, withArtist, 3, NO, artistNames);
+    in->_artistCount = artists.count;
+    in->_averageBPM = withBPM ? bpmSum / withBPM : 0;
+    in->_explicitShare = explicitKnown ? (double)explicitYes / explicitKnown : -1;
+    NSMutableArray<YTMUInsightRow *> *moodRows = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 4; i++) {
+        YTMUInsightRow *row = [YTMUInsightRow new];
+        row.name = kMoodNames[i];
+        row.count = moods[i];
+        row.share = analyzed ? (double)moods[i] / analyzed : 0;
+        [moodRows addObject:row];
+    }
+    in->_moods = moodRows;
+    return in;
+}
+
+@end
+
+NSTimeInterval YTMUSecondsLeft(NSUInteger doneThisRun, NSTimeInterval elapsed, NSUInteger remaining) {
+    if (doneThisRun < 10 || elapsed < 10) return -1;
+    return remaining / (doneThisRun / elapsed);
+}
+
+NSString *YTMUTimeLeftText(NSTimeInterval seconds) {
+    if (seconds < 0) return nil;
+    if (seconds < 60) return @"Less than a minute left";
+    long minutes = lround(seconds / 60.0);
+    if (minutes < 60) return [NSString stringWithFormat:@"About %ld min left", minutes];
+    long hours = minutes / 60, rest = minutes % 60;
+    return rest ? [NSString stringWithFormat:@"About %ld h %ld min left", hours, rest]
+                : [NSString stringWithFormat:@"About %ld h left", hours];
+}

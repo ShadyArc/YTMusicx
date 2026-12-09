@@ -1,0 +1,45 @@
+#import <Foundation/Foundation.h>
+#import "YTMUSongFeatures.h"
+
+// One line of a breakdown: "Hip-Hop/Rap", 412 songs, 0.41 of the songs where
+// that fact is known.
+@interface YTMUInsightRow : NSObject
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic) NSUInteger count;
+@property (nonatomic) double share;
+@end
+
+// Facts about the user's library for the Your Library screen, from the songs
+// that have been looked up (tempo, genre, year, language, mood estimates…).
+// Songs not analyzed yet are left out, so the facts fill in as it goes.
+@interface YTMULibraryInsights : NSObject
++ (instancetype)insightsFor:(NSArray<YTMUSongFeatures *> *)songs;
++ (BOOL)isAnalyzed:(YTMUSongFeatures *)f; // details, genre and lyrics looked up
+
+@property (nonatomic, readonly) NSUInteger analyzedCount;
+@property (nonatomic, readonly) NSArray<YTMUInsightRow *> *genres;    // top 5, most first
+@property (nonatomic, readonly) NSArray<YTMUInsightRow *> *decades;   // oldest first, e.g. "1990s"
+@property (nonatomic, readonly) NSArray<YTMUInsightRow *> *moods;     // always the four moods, in their order
+@property (nonatomic, readonly) NSArray<YTMUInsightRow *> *languages; // top 4, most first
+@property (nonatomic, readonly) NSArray<YTMUInsightRow *> *artists;   // top 3 by number of songs
+@property (nonatomic, readonly) NSUInteger artistCount;
+@property (nonatomic, readonly) double averageBPM;                    // 0 = unknown
+@property (nonatomic, strong, readonly) YTMUSongFeatures *fastest, *slowest, *oldest, *newest;
+@property (nonatomic, readonly) double explicitShare;                 // -1 = unknown
+@property (nonatomic, readonly) NSUInteger instrumentalCount;
+
+// "rap/hip hop" and "hip hop" -> "Hip-Hop/Rap", "films/games" -> "Film & Game Music".
++ (NSString *)genreName:(NSString *)genre;
+// "Happy & upbeat", "Dark & intense", "Chill & warm" or "Moody & mellow".
++ (NSString *)moodOf:(YTMUSongFeatures *)f;
+// When the recording came out: the AI's year when it knows, else the album's. 0 = unknown.
++ (NSInteger)yearOf:(YTMUSongFeatures *)f;
+// What's known about one song, e.g. @[@"84 BPM", @"Hip-Hop/Rap", @"2018", @"English", @"Moody & mellow"].
++ (NSArray<NSString *> *)factsFor:(YTMUSongFeatures *)f;
+@end
+
+// Seconds until the rest is analyzed, at the pace of this run so far; -1 until
+// it has done 10 songs and run 10 seconds.
+NSTimeInterval YTMUSecondsLeft(NSUInteger doneThisRun, NSTimeInterval elapsed, NSUInteger remaining);
+// "Less than a minute left", "About 7 min left", "About 1 h 5 min left"; nil when unknown (< 0).
+NSString *YTMUTimeLeftText(NSTimeInterval seconds);

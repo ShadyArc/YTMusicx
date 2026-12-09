@@ -62,6 +62,13 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
        lookups:(YTMULookup)lookups
       progress:(void (^)(NSUInteger done, NSUInteger total))progress
     shouldStop:(BOOL (^)(void))shouldStop;
+// The same, and each(f) is called (on a background thread) once a song this
+// run looked up is done, until the call returns.
+- (void)enrich:(NSArray<YTMUTrack *> *)tracks
+       lookups:(YTMULookup)lookups
+      progress:(void (^)(NSUInteger done, NSUInteger total))progress
+    shouldStop:(BOOL (^)(void))shouldStop
+          each:(void (^)(YTMUSongFeatures *f))each;
 // Everything, plus the singer's gender when asked.
 - (void)enrich:(NSArray<YTMUTrack *> *)tracks
         gender:(BOOL)includeGender

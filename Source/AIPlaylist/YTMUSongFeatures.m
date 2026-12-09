@@ -575,6 +575,12 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
 
 - (void)enrich:(NSArray<YTMUTrack *> *)tracks lookups:(YTMULookup)lookups
       progress:(void (^)(NSUInteger, NSUInteger))progress shouldStop:(BOOL (^)(void))shouldStop {
+    [self enrich:tracks lookups:lookups progress:progress shouldStop:shouldStop each:nil];
+}
+
+- (void)enrich:(NSArray<YTMUTrack *> *)tracks lookups:(YTMULookup)lookups
+      progress:(void (^)(NSUInteger, NSUInteger))progress shouldStop:(BOOL (^)(void))shouldStop
+          each:(void (^)(YTMUSongFeatures *))each {
     NSArray<YTMUSongFeatures *> *all = [self baseFeaturesFor:tracks];
     NSMutableArray<YTMUSongFeatures *> *todo = [NSMutableArray array];
     for (YTMUSongFeatures *f in all) if (NeedsLookup(f, lookups)) [todo addObject:f];
@@ -606,6 +612,7 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
             }
             NSUInteger n; BOOL report;
             @synchronized (lock) { n = ++done; report = !returned; }
+            if (each && mine && report) each(f);
             if (progress && report) progress(n, todo.count);
             if (n % 50 == 0) [self save];
         }];
