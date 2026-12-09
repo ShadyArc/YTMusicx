@@ -1,6 +1,8 @@
 #import "MXStudioViewController.h"
 #import "MXDreamUI.h"
 #import "MXSettingsController.h"
+#import "MXKeyFlow.h"
+#import "MXLibraryViewController.h"
 #import "MXPrefs.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMUInnerTube.h"
@@ -296,6 +298,79 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 }
 @end
 
+// A small capsule pointing at a setup step that's still missing: a coloured
+// dot, a short line, a chevron. Grows to two lines on a narrow screen.
+@interface MXBubble : UIControl
+- (instancetype)initWithDot:(UIColor *)color;
+- (void)setText:(NSString *)text dot:(UIColor *)color;
+@end
+
+@implementation MXBubble {
+    UILabel *_label;
+    UIView *_dot;
+}
+
+- (instancetype)initWithDot:(UIColor *)color {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        self.backgroundColor = [UIColor colorWithWhite:1 alpha:0.07];
+        self.layer.cornerRadius = 17;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.borderWidth = 1;
+        self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.12].CGColor;
+        self.isAccessibilityElement = YES;
+        self.accessibilityTraits = UIAccessibilityTraitButton;
+
+        _dot = [UIView new];
+        _dot.layer.cornerRadius = 3.5;
+        _dot.layer.shadowRadius = 4;
+        _dot.layer.shadowOpacity = 0.9;
+        _dot.layer.shadowOffset = CGSizeZero;
+        _label = Label(nil, [MXDream fixedRounded:13 weight:UIFontWeightSemibold], MXDream.text);
+        _label.numberOfLines = 0;
+        UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"
+            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightBold]]];
+        chevron.tintColor = MXDream.tertiaryText;
+        for (UIView *v in @[_dot, chevron]) {
+            [v setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+            [v setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        }
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_dot, _label, chevron]];
+        row.spacing = 8;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.userInteractionEnabled = NO;
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:row];
+        [NSLayoutConstraint activateConstraints:@[
+            [_dot.widthAnchor constraintEqualToConstant:7],
+            [_dot.heightAnchor constraintEqualToConstant:7],
+            [row.topAnchor constraintEqualToAnchor:self.topAnchor constant:8],
+            [row.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-8],
+            [row.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:13],
+            [row.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+            [self.heightAnchor constraintGreaterThanOrEqualToConstant:34],
+        ]];
+        [self setText:nil dot:color];
+    }
+    return self;
+}
+
+- (void)setText:(NSString *)text dot:(UIColor *)color {
+    if (![_label.text isEqualToString:text]) _label.text = text;
+    _dot.backgroundColor = color;
+    _dot.layer.shadowColor = color.CGColor;
+    self.accessibilityLabel = text;
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.backgroundColor = [UIColor colorWithWhite:1 alpha:highlighted ? 0.14 : 0.07];
+        self.transform = highlighted ? CGAffineTransformMakeScale(0.97, 0.97) : CGAffineTransformIdentity;
+    } completion:nil];
+}
+
+@end
+
 #pragma mark - Studio
 
 @interface MXStudioViewController () <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate, UITextFieldDelegate>
@@ -311,6 +386,9 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 @property (nonatomic, strong) UITextView *promptView;
 @property (nonatomic, strong) UILabel *placeholderLabel, *recentHeader, *footerLabel;
 @property (nonatomic, strong) UIStackView *recentStack;
+@property (nonatomic, strong) UIStackView *composerStack, *bubbleStack; // bubbles: setup steps still missing
+@property (nonatomic, strong) UILabel *subtitleLabel;
+@property (nonatomic, strong) MXBubble *libraryBubble, *keyBubble;
 @property (nonatomic, strong) MXPillPicker *sourcePicker;
 @property (nonatomic, strong) UILabel *sourceCaption;
 @property (nonatomic, strong) MXGradientButton *createButton;
@@ -361,7 +439,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     [nc addObserver:self selector:@selector(keyboardWillChange:) name:UIKeyboardWillChangeFrameNotification object:nil];
     [nc addObserver:self selector:@selector(keyboardWillChange:) name:UIKeyboardWillHideNotification object:nil];
     [nc addObserver:self selector:@selector(libraryProgress) name:YTMULibraryProgressNotification object:nil];
-    [nc addObserver:self selector:@selector(updateFooter) name:YTMUAIModelDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(setupChanged) name:YTMUAIModelDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(setupChanged) name:MXKeyFlowChangedNotification object:nil];
 
     if (self.initialPrompt.length) self.promptView.text = self.initialPrompt;
     [self promptChanged];
@@ -378,7 +457,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self reloadRecents];
-    [self updateFooter];
+    [[YTMULibrary shared] refreshCounts]; // the bubble's percentage; it posts progress when counted
+    [self setupChanged];
     [self startPlaceholderTimer];
 }
 
@@ -597,7 +677,18 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     self.footerLabel.numberOfLines = 0;
     self.footerLabel.textAlignment = NSTextAlignmentCenter;
 
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[overline, line1, line2, sub, self.promptGlow, vibesHeader, vibes,
+    // Small bubbles for the setup steps still missing, under the subtitle.
+    self.subtitleLabel = sub;
+    self.libraryBubble = [[MXBubble alloc] initWithDot:MXDream.sky];
+    [self.libraryBubble addTarget:self action:@selector(libraryBubbleTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.keyBubble = [[MXBubble alloc] initWithDot:MXDream.pink];
+    [self.keyBubble addTarget:self action:@selector(keyBubbleTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.bubbleStack = [[UIStackView alloc] initWithArrangedSubviews:@[self.libraryBubble, self.keyBubble]];
+    self.bubbleStack.axis = UILayoutConstraintAxisVertical;
+    self.bubbleStack.alignment = UIStackViewAlignmentLeading;
+    self.bubbleStack.spacing = 8;
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[overline, line1, line2, sub, self.bubbleStack, self.promptGlow, vibesHeader, vibes,
                                                                          fromHeader, self.sourcePicker, self.sourceCaption, self.createButton,
                                                                          self.recentHeader, self.recentStack, self.footerLabel]];
     stack.axis = UILayoutConstraintAxisVertical;
@@ -605,7 +696,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     [stack setCustomSpacing:10 afterView:overline];
     [stack setCustomSpacing:0 afterView:line1];
     [stack setCustomSpacing:12 afterView:line2];
-    [stack setCustomSpacing:24 afterView:sub];
+    [stack setCustomSpacing:24 afterView:sub]; // 14 while there are bubbles, see updateBubbles
+    [stack setCustomSpacing:24 afterView:self.bubbleStack];
     [stack setCustomSpacing:28 afterView:self.promptGlow];
     [stack setCustomSpacing:26 afterView:vibes];
     [stack setCustomSpacing:8 afterView:self.sourcePicker];
@@ -614,6 +706,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     [stack setCustomSpacing:28 afterView:self.recentStack];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:stack];
+    self.composerStack = stack;
+    [self updateBubbles];
 
     NSLayoutConstraint *fullWidth = [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-48];
     fullWidth.priority = UILayoutPriorityRequired - 1;
@@ -687,6 +781,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 
 - (void)libraryProgress {
     [self updateFooter];
+    [self updateBubbles];
     // While the library is read for a playlist, say how far it has got (also when
     // another part of the app started reading it and this playlist waits for it).
     NSString *text = [YTMULibrary shared].loadingText;
@@ -696,11 +791,76 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 - (void)updateFooter {
     NSString *ai = ![YTMUAIClient isConfigured] ? @"Everything runs on your phone."
         : [YTMUAIClient whyNotWorking] ?: [NSString stringWithFormat:@"%@ helps understand your words and songs.", [YTMUAIClient modelName]];
+    self.footerLabel.text = [NSString stringWithFormat:@"Songs only ever come from your music and YouTube Music.\n%@", ai];
+}
+
+// A key was added, checked or removed, the model changed, or settings closed.
+- (void)setupChanged {
+    [self updateFooter];
+    [self updateBubbles];
+}
+
+#pragma mark - Bubbles
+
+// What the library bubble says, or nil when the library is analyzed.
+- (NSString *)libraryBubbleText {
     YTMULibrary *library = [YTMULibrary shared];
-    NSString *analysis = library.isAnalyzing && library.totalCount
-        ? [NSString stringWithFormat:@"\nGetting to know your library · %lu of %lu songs", (unsigned long)library.analyzedCount, (unsigned long)library.totalCount]
-        : @"";
-    self.footerLabel.text = [NSString stringWithFormat:@"Songs only ever come from your music and YouTube Music.\n%@%@", ai, analysis];
+    if ([library isComplete]) return nil;
+    NSUInteger total = library.totalCount;
+    long percent = total ? (long)floor(100.0 * MIN(library.analyzedCount, total) / total) : 0;
+    if (library.isAnalyzing) return total ? [NSString stringWithFormat:@"Analyzing your library · %ld%%", percent] : @"Analyzing your library…";
+    if (![library wasStarted] || (!total && library.problem)) return @"Library not analyzed · needed for good results";
+    return total ? [NSString stringWithFormat:@"Library %ld%% analyzed · tap to continue", percent] : nil; // counts on their way
+}
+
+- (void)updateBubbles {
+    if (!self.bubbleStack) return;
+    NSString *library = [self libraryBubbleText];
+    [self.libraryBubble setText:library dot:MXDream.sky];
+
+    NSString *key = nil;
+    UIColor *keyDot = MXDream.pink;
+    if ([MXKeyFlow checkingProvider]) key = @"Checking your AI key…";
+    else if (![YTMUAIClient isConfigured]) // a saved key they chose not to use is their choice
+        key = [YTMUAIClient geminiKey].length || [YTMUAIClient claudeKey].length ? nil : @"No AI key · needed for good results";
+    else if ([YTMUAIClient keyProblemFor:[YTMUAIClient provider]]) { key = @"AI key not working · tap to fix"; keyDot = MXDream.peach; }
+    [self.keyBubble setText:key dot:keyDot];
+
+    BOOL showLibrary = library != nil, showKey = key != nil, any = showLibrary || showKey;
+    BOOL same = self.libraryBubble.hidden == !showLibrary && self.keyBubble.hidden == !showKey && self.bubbleStack.hidden == !any;
+    void (^change)(void) = ^{
+        [self.composerStack setCustomSpacing:any ? 14 : 24 afterView:self.subtitleLabel];
+        // Only what changes: setting hidden again inside an animation confuses UIStackView.
+        if (self.libraryBubble.hidden != !showLibrary) self.libraryBubble.hidden = !showLibrary;
+        if (self.keyBubble.hidden != !showKey) self.keyBubble.hidden = !showKey;
+        if (self.bubbleStack.hidden != !any) self.bubbleStack.hidden = !any;
+        self.libraryBubble.alpha = showLibrary;
+        self.keyBubble.alpha = showKey;
+    };
+    if (same || !self.view.window) { change(); return; }
+    [UIView animateWithDuration:0.3 animations:^{
+        change();
+        [self.composer layoutIfNeeded];
+    }];
+}
+
+- (void)libraryBubbleTapped {
+    [MXDream tap];
+    YTMULibrary *library = [YTMULibrary shared];
+    if (!library.isAnalyzing && ![library isComplete]) [library analyzeInBackground]; // start, or carry on
+    MXLibraryViewController *screen = [MXLibraryViewController new];
+    screen.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:screen animated:YES completion:nil];
+}
+
+- (void)keyBubbleTapped {
+    if ([MXKeyFlow checkingProvider]) return;
+    if (![YTMUAIClient isConfigured]) {
+        [MXDream tap];
+        [MXKeyFlow offerGeminiKeyFrom:self];
+    } else {
+        [self openSettings]; // the key that stopped working, to fix
+    }
 }
 
 #pragma mark - Building: dreaming
@@ -1092,7 +1252,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     MXSettingsController *settings = [MXSettingsController new];
     settings.fromStudio = YES;
     __weak typeof(self) weakSelf = self;
-    settings.onClose = ^{ [weakSelf updateFooter]; };
+    settings.onClose = ^{ [weakSelf setupChanged]; };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
     nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     [self presentViewController:nav animated:YES completion:nil];
@@ -1378,7 +1538,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     self.refineProgress.hidden = YES;
     [self.background setMoodEnergy:-1 valence:-1 animated:YES];
     [self reloadRecents];
-    [self updateFooter];
+    [self setupChanged];
     [self setState:MXStudioStateCompose animated:YES];
 }
 
