@@ -8,6 +8,9 @@ NSString *const YTMULibraryProgressNotification = @"YTMULibraryProgressNotificat
 static const NSUInteger kMaxLibraryTracks = 2500;
 static const NSTimeInterval kLibraryMaxAge = 30 * 60;           // refreshed in the background after this
 static const NSTimeInterval kSavedCopyMaxAge = 3 * 24 * 60 * 60; // older than this: wait for a fresh copy
+static NSString *const kStartedKey = @"YTMUAIPlaylistAnalysisStarted";
+static NSString *const kAutoAnalyzeKey = @"YTMUAIPlaylistAutoAnalyze";
+static const NSUInteger kRecentCount = 5;
 
 @interface YTMULibrary ()
 @property (atomic, strong) NSArray<YTMUTrack *> *cached; // from YouTube Music, or the saved copy
@@ -17,6 +20,10 @@ static const NSTimeInterval kSavedCopyMaxAge = 3 * 24 * 60 * 60; // older than t
 @property (atomic) NSUInteger analyzed, total, foreground;
 @property (atomic) NSTimeInterval lastPost;
 @property (nonatomic, strong) NSObject *loadLock;
+@property (atomic, copy) NSString *lastProblem;
+@property (atomic) NSTimeInterval runStart;            // when this run started looking songs up
+@property (atomic) NSUInteger doneThisRun;
+@property (nonatomic, strong) NSMutableArray<YTMUSongFeatures *> *recent; // guarded by @synchronized (self)
 @end
 
 @implementation YTMULibrary
@@ -26,6 +33,7 @@ static const NSTimeInterval kSavedCopyMaxAge = 3 * 24 * 60 * 60; // older than t
     dispatch_once(&once, ^{
         s = [YTMULibrary new];
         s.loadLock = [NSObject new];
+        s.recent = [NSMutableArray array];
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
             queue:nil usingBlock:^(NSNotification *n) { s.stopRequested = YES; }];
     });
@@ -37,6 +45,71 @@ static const NSTimeInterval kSavedCopyMaxAge = 3 * 24 * 60 * 60; // older than t
 - (NSUInteger)analyzedCount { return self.analyzed; }
 - (NSUInteger)totalCount { return self.total; }
 - (NSString *)loadingText { return self.fetchText; }
+- (NSString *)problem { return self.lastProblem; }
+- (BOOL)isComplete { return self.total > 0 && self.analyzed >= self.total; }
+- (BOOL)wasStarted { return [[NSUserDefaults standardUserDefaults] boolForKey:kStartedKey]; }
+
++ (BOOL)autoAnalyze {
+    id on = [[NSUserDefaults standardUserDefaults] objectForKey:kAutoAnalyzeKey];
+    return on ? [on boolValue] : YES;
+}
+
++ (void)setAutoAnalyze:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:kAutoAnalyzeKey];
+}
+
+- (void)resumeIfWanted {
+    if (![self wasStarted] || ![YTMULibrary autoAnalyze] || self.analyzing) return;
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
+    [self analyzeInBackground];
+}
+
+- (NSArray<YTMUSongFeatures *> *)recentlyAnalyzed {
+    @synchronized (self) { return [self.recent copy]; }
+}
+
+- (NSTimeInterval)secondsLeft {
+    if (!self.analyzing || !self.runStart) return -1;
+    NSUInteger total = self.total, done = self.analyzed;
+    return YTMUSecondsLeft(self.doneThisRun, [NSDate timeIntervalSinceReferenceDate] - self.runStart, total > done ? total - done : 0);
+}
+
+// The library's songs, from YouTube Music or the copy on the phone; nil when neither is there.
+- (NSArray<YTMUTrack *> *)knownTracks {
+    if (!self.cached && !self.triedSavedCopy) {
+        @synchronized (self.loadLock) { if (!self.cached && !self.triedSavedCopy) [self readSavedCopy]; }
+    }
+    return self.cached ? [self withListens:self.cached] : nil;
+}
+
+- (void)refreshCounts {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSArray<YTMUTrack *> *tracks = [self knownTracks];
+        if (!tracks.count || self.analyzing) return; // a run keeps its own counts
+        self.total = tracks.count;
+        self.analyzed = [[YTMUFeatureStore shared] enrichedCountFor:tracks];
+        [self postProgress];
+    });
+}
+
+- (YTMULibraryInsights *)insights {
+    YTMUFeatureStore *store = [YTMUFeatureStore shared];
+    NSMutableArray<YTMUSongFeatures *> *songs = [NSMutableArray array];
+    for (YTMUTrack *t in [self knownTracks]) {
+        YTMUSongFeatures *f = t.videoId ? [store featuresFor:t.videoId] : nil; // never creates any
+        if (f) [songs addObject:f];
+    }
+    return [YTMULibraryInsights insightsFor:songs];
+}
+
+- (void)noteAnalyzed:(YTMUSongFeatures *)f {
+    if (![YTMULibraryInsights isAnalyzed:f]) return;
+    @synchronized (self) {
+        [self.recent removeObject:f];
+        [self.recent insertObject:f atIndex:0];
+        while (self.recent.count > kRecentCount) [self.recent removeLastObject];
+    }
+}
 
 - (void)postProgress {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -163,21 +236,33 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
         self.analyzing = YES;
         self.stopRequested = NO;
     }
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kStartedKey];
+    self.runStart = 0;
+    self.doneThisRun = 0;
     [self postProgress];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSArray *tracks = [self load:nil];
+        NSError *error = nil;
+        NSArray *tracks = [self load:&error];
+        if (!tracks) self.lastProblem = @"Couldn't read your library. Make sure you're signed in to YouTube Music, then try again.";
+        else if (!tracks.count) self.lastProblem = @"There are no liked songs or history to analyze yet. Like or play some songs, then try again.";
+        else self.lastProblem = nil;
         if (tracks.count) {
             YTMUFeatureStore *store = [YTMUFeatureStore shared];
             self.total = tracks.count;
             self.analyzed = [store enrichedCountFor:tracks];
+            self.runStart = [NSDate timeIntervalSinceReferenceDate];
             [self postProgress];
             [store enrich:tracks lookups:YTMULookupAll progress:^(NSUInteger done, NSUInteger todo) {
                 // done of the todo songs that still needed a lookup
                 self.analyzed = self.total - todo + done;
-                if (done % 10 == 0 || done == todo) [self postProgress];
+                self.doneThisRun = done;
+                NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+                if (now - self.lastPost > 0.5 || done == todo) { self.lastPost = now; [self postProgress]; }
             } shouldStop:^BOOL {
                 if (self.foreground) { self.interrupted = YES; return YES; }
                 return self.stopRequested;
+            } each:^(YTMUSongFeatures *f) {
+                [self noteAnalyzed:f];
             }];
         }
         BOOL again;

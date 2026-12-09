@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "YTMUInnerTube.h"
+#import "YTMUSongFeatures.h"
+#import "YTMULibraryInsights.h"
 
 // Posted on the main thread while the library is being read or analyzed.
 extern NSString *const YTMULibraryProgressNotification;
@@ -27,6 +29,21 @@ extern NSString *const YTMULibraryProgressNotification;
 - (BOOL)isAnalyzing;
 - (NSUInteger)analyzedCount;
 - (NSUInteger)totalCount;
+// Works out the counts from the copy on the phone, without going online, so
+// they can be shown before any run (in the background; posts progress).
+- (void)refreshCounts;
+- (BOOL)isComplete;        // every song analyzed
+- (BOOL)wasStarted;        // an analysis has run at least once
+// Whether the analysis carries on by itself whenever the app is open (on unless turned off).
++ (BOOL)autoAnalyze;
++ (void)setAutoAnalyze:(BOOL)on;
+// Main thread: starts again if it was started before, the switch is on and the app is open.
+- (void)resumeIfWanted;
+- (NSArray<YTMUSongFeatures *> *)recentlyAnalyzed; // newest first, at most 5
+- (NSTimeInterval)secondsLeft;                     // at this run's pace; -1 unknown
+- (NSString *)problem;                             // why the last run couldn't start, else nil
+// Facts about the songs analyzed so far. Blocking: off the main thread.
+- (YTMULibraryInsights *)insights;
 
 // While a playlist is being made, the background analysis steps aside so the
 // songs that playlist needs are looked up first. It carries on afterwards.
