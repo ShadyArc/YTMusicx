@@ -8,6 +8,8 @@ static NSString *const kProviderDefaultsKey = @"YTMUAIPlaylistProvider";
 static NSString *const kGeminiModelCacheKey = @"YTMUAIPlaylistGeminiModel";   // @{@"models": best first, @"at": when listed}
 static NSString *const kGeminiLimitsKey = @"YTMUAIPlaylistGeminiLimits";      // model -> when its free limit is back
 static NSString *const kGeminiThinkingKey = @"YTMUAIPlaylistGeminiThinking";  // model -> thinking settings it refused
+static NSString *const kKeyProblemsKey = @"YTMUAIPlaylistKeyProblems";         // provider -> why its saved key doesn't work
+static NSString *const kAnthropicVersion = @"2026-10-21";
 static NSString *const kModelDefaultsKey = @"YTMUAIPlaylistModel";
 static NSString *const kDefaultModel = @"claude-opus-5-5";
 
@@ -20,6 +22,48 @@ static NSTimeInterval Now(void) { return [[NSDate date] timeIntervalSince1970]; 
 // modelName's background lookup of the Gemini models (guarded by the class).
 static BOOL gLookingUpModels = NO;
 static NSTimeInterval gLastModelLookup = 0;
+
+// The models of the Gemini key checked last, so saving that key doesn't list them again.
+static NSString *gCheckedGeminiKey = nil;
+static NSArray<NSString *> *gCheckedGeminiModels = nil;
+
+static NSString *Sentence(NSString *text) {
+    text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return [text hasSuffix:@"."] || [text hasSuffix:@"!"] || [text hasSuffix:@"?"] ? text : [text stringByAppendingString:@"."];
+}
+
+// The message in an error answer from Google or Anthropic (both use {"error": {"message": …}}).
+static NSString *ErrorMessage(id json) {
+    id err = [json isKindOfClass:[NSDictionary class]] ? json[@"error"] : nil;
+    id msg = [err isKindOfClass:[NSDictionary class]] ? err[@"message"] : nil;
+    return [msg isKindOfClass:[NSString class]] && [msg length] ? msg : nil;
+}
+
+// Why Google refused a key, for the person; nil when the answer isn't about the key.
+static NSString *GeminiKeyRejection(NSInteger status, id json) {
+    NSString *msg = ErrorMessage(json);
+    id err = [json isKindOfClass:[NSDictionary class]] ? json[@"error"] : nil;
+    id state = [err isKindOfClass:[NSDictionary class]] ? err[@"status"] : nil;
+    if (status == 400 && [msg containsString:@"API key"])
+        return [msg.lowercaseString containsString:@"expired"]
+            ? @"Google says the Gemini key has expired. Make a new one at aistudio.google.com."
+            : @"Google says the Gemini key isn't valid. Copy it again from aistudio.google.com (it starts with “AIza”).";
+    if (status == 401 || status == 403)
+        return msg ? Sentence([NSString stringWithFormat:@"Google refused the Gemini key: %@", msg]) : @"Google refused the Gemini key.";
+    if (status == 400 && [state isEqual:@"FAILED_PRECONDITION"]) // e.g. not offered where you are
+        return Sentence([NSString stringWithFormat:@"Google doesn't allow the Gemini key to be used here: %@", msg ?: @"no reason given"]);
+    return nil;
+}
+
+// Why Anthropic refused a key, for the person; nil when the answer isn't about the key.
+static NSString *ClaudeKeyRejection(NSInteger status, id json) {
+    NSString *msg = ErrorMessage(json);
+    if (status == 401) return @"Anthropic says the Claude key isn't valid. Copy it again from console.anthropic.com (it starts with “sk-ant-”).";
+    if (status == 402) return Sentence([NSString stringWithFormat:@"Anthropic says the Claude key's account has a billing problem: %@", msg ?: @"check Plans & Billing at console.anthropic.com"]);
+    if (status == 403) return msg ? Sentence([NSString stringWithFormat:@"Anthropic refused the Claude key: %@", msg]) : @"Anthropic refused the Claude key.";
+    if (status == 400 && [msg.lowercaseString containsString:@"credit balance"]) return Sentence(msg);
+    return nil;
+}
 
 // For describing songs (many small requests): Flash-Lite first (fast, and it
 // usually has the most free requests), and never the best model when there are
@@ -67,6 +111,7 @@ static NSArray<NSString *> *GeminiBulkOrder(NSArray<NSString *> *best) {
 
 + (void)setClaudeKey:(NSString *)key {
     [self setKey:key for:kClaudeAccount];
+    [self setKeyProblem:nil for:YTMUAIProviderClaude];
     if ([self claudeKey].length) [self setProvider:YTMUAIProviderClaude];
     else if ([[self provider] isEqualToString:YTMUAIProviderClaude]) [self setProvider:[self geminiKey].length ? YTMUAIProviderGemini : YTMUAIProviderDevice];
 }
@@ -74,9 +119,17 @@ static NSArray<NSString *> *GeminiBulkOrder(NSArray<NSString *> *best) {
 + (void)setGeminiKey:(NSString *)key {
     [self setKey:key for:kGeminiAccount];
     // Another key can mean other models and fresh free limits.
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kGeminiModelCacheKey];
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kGeminiLimitsKey];
-    @synchronized (self) { gLastModelLookup = 0; } // look the new key's models up right away
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d removeObjectForKey:kGeminiModelCacheKey];
+    [d removeObjectForKey:kGeminiLimitsKey];
+    [self setKeyProblem:nil for:YTMUAIProviderGemini];
+    NSString *saved = [self geminiKey];
+    @synchronized (self) {
+        gLastModelLookup = 0; // look the new key's models up right away
+        // Just checked: keep the models the check found.
+        if (saved.length && [saved isEqualToString:gCheckedGeminiKey] && gCheckedGeminiModels.count)
+            [d setObject:@{@"models": gCheckedGeminiModels, @"at": @(Now())} forKey:kGeminiModelCacheKey];
+    }
     if ([self geminiKey].length) [self setProvider:YTMUAIProviderGemini];
     else if ([[self provider] isEqualToString:YTMUAIProviderGemini]) [self setProvider:[self claudeKey].length ? YTMUAIProviderClaude : YTMUAIProviderDevice];
 }
@@ -94,6 +147,37 @@ static NSArray<NSString *> *GeminiBulkOrder(NSArray<NSString *> *best) {
 
 + (BOOL)isConfigured {
     return ![[self provider] isEqualToString:YTMUAIProviderDevice];
+}
+
++ (NSString *)keyProblemFor:(NSString *)provider {
+    if (!provider.length) return nil;
+    id why = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kKeyProblemsKey][provider];
+    return [why isKindOfClass:[NSString class]] && [why length] ? why : nil;
+}
+
+// Remembers (or with nil forgets) why a provider's saved key doesn't work, and
+// tells the screens when that changes.
++ (void)setKeyProblem:(NSString *)why for:(NSString *)provider {
+    @synchronized (self) {
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        NSMutableDictionary *all = [[d dictionaryForKey:kKeyProblemsKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+        id known = all[provider];
+        if ((!why && !known) || [known isEqual:why]) return; // unchanged
+        if (why) all[provider] = why; else [all removeObjectForKey:provider];
+        [d setObject:all forKey:kKeyProblemsKey];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:YTMUAIModelDidChangeNotification object:nil];
+    });
+}
+
++ (NSString *)whyNotWorking {
+    NSString *p = [self provider];
+    if ([p isEqualToString:YTMUAIProviderDevice]) return nil;
+    NSString *problem = [self keyProblemFor:p];
+    if (problem) return [problem stringByAppendingString:@" Until then, your phone does it alone."];
+    NSString *limit = [self limitNote];
+    return limit ? [limit stringByAppendingString:@", so your phone does it alone until then."] : nil;
 }
 
 + (NSString *)providerName {
@@ -242,7 +326,7 @@ static NSString *ClaudeDisplayName(NSString *model) {
     req.timeoutInterval = 180;
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [req setValue:key forHTTPHeaderField:@"x-api-key"];
-    [req setValue:@"2026-10-21" forHTTPHeaderField:@"anthropic-version"];
+    [req setValue:kAnthropicVersion forHTTPHeaderField:@"anthropic-version"];
     if (useFallbacks) [req setValue:@"server-side-fallback-2026-07-01" forHTTPHeaderField:@"anthropic-beta"];
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
 
@@ -270,13 +354,15 @@ static NSString *ClaudeDisplayName(NSString *model) {
         return nil;
     }
     if (http.statusCode < 200 || http.statusCode >= 300) {
-        NSString *msg = json[@"error"][@"message"] ?: @"unknown error";
-        if (http.statusCode == 401) msg = @"Your Claude API key was rejected. Check it in settings.";
+        NSString *msg = ErrorMessage(json) ?: @"unknown error";
+        NSString *rejection = ClaudeKeyRejection(http.statusCode, json);
+        if (rejection) { [self setKeyProblem:rejection for:YTMUAIProviderClaude]; msg = rejection; }
         else if (http.statusCode == 429) msg = @"Claude is rate limiting this key. Wait a minute and try again.";
         else if (http.statusCode == 529) msg = @"Claude is overloaded right now. Try again shortly.";
         if (error) *error = AIError(msg);
         return nil;
     }
+    [self setKeyProblem:nil for:YTMUAIProviderClaude];
 
     NSString *stopReason = json[@"stop_reason"];
     if ([stopReason isEqualToString:@"refusal"]) {
@@ -358,17 +444,26 @@ static double GeminiRank(NSString *name) {
     return models.count ? models : nil;
 }
 
-// The models the key can use, best first, from Google's own list, so this keeps
-// working as Google adds and retires models. Cached a day.
-+ (NSArray<NSString *> *)geminiModels {
-    NSArray<NSString *> *known = [self knownGeminiModels];
-    NSDictionary *cached = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kGeminiModelCacheKey];
-    if (known && Now() - [cached[@"at"] doubleValue] < 86400) return known;
-
+// The models a key can use, best first, from Google's own list (so this keeps
+// working as Google adds and retires models). Nil when they couldn't be listed:
+// *problem says why, for the person, and *rejected is set when it's because of
+// the key (not the connection).
++ (NSArray<NSString *> *)listGeminiModelsWithKey:(NSString *)key problem:(NSString **)problem rejected:(BOOL *)rejected {
+    if (rejected) *rejected = NO;
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"]];
-    [req setValue:[self geminiKey] forHTTPHeaderField:@"x-goog-api-key"];
-    NSDictionary *json = HTTPJSON(req, NULL);
+    req.timeoutInterval = 30;
+    [req setValue:key forHTTPHeaderField:@"x-goog-api-key"];
+    NSInteger status = 0;
+    id json = HTTPJSON(req, &status);
     NSArray *models = [json isKindOfClass:[NSDictionary class]] && [json[@"models"] isKindOfClass:[NSArray class]] ? json[@"models"] : nil;
+    if (!models) {
+        NSString *why = GeminiKeyRejection(status, json);
+        if (rejected) *rejected = why != nil;
+        if (problem) *problem = why ?: status
+            ? [NSString stringWithFormat:@"Google couldn't list the key's models (error %ld). Try again in a little while.", (long)status]
+            : @"Couldn't reach Google. Check your internet connection and try again.";
+        return nil;
+    }
     NSMutableArray<NSDictionary *> *ranked = [NSMutableArray array];
     for (NSDictionary *m in models) {
         if (![m isKindOfClass:[NSDictionary class]] || ![m[@"name"] isKindOfClass:[NSString class]]) continue;
@@ -378,9 +473,6 @@ static double GeminiRank(NSString *name) {
         double rank = GeminiRank(name);
         if (rank >= 0) [ranked addObject:@{@"name": name, @"rank": @(rank)}];
     }
-    // Couldn't list them (offline, or the key was refused): use what was known,
-    // or the usual models, this time only, so the real ones are shown once known.
-    if (!ranked.count) return known ?: @[@"gemini-4-hydrogen", @"gemini-flash-latest"];
     [ranked sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [b[@"rank"] compare:a[@"rank"]];
     }];
@@ -393,6 +485,28 @@ static double GeminiRank(NSString *name) {
         [best addObject:r[@"name"]];
         if (best.count == 8) break;
     }
+    if (!best.count) {
+        if (rejected) *rejected = YES;
+        if (problem) *problem = @"The Gemini key works, but it can't use any of the models Musicx AI needs (Gemini Hydrogen or Flash).";
+        return nil;
+    }
+    return best;
+}
+
+// The saved key's models, best first. Cached a day.
++ (NSArray<NSString *> *)geminiModels {
+    NSArray<NSString *> *known = [self knownGeminiModels];
+    NSDictionary *cached = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kGeminiModelCacheKey];
+    if (known && Now() - [cached[@"at"] doubleValue] < 86400) return known;
+
+    NSString *problem = nil;
+    BOOL rejected = NO;
+    NSArray<NSString *> *best = [self listGeminiModelsWithKey:[self geminiKey] problem:&problem rejected:&rejected];
+    if (rejected) [self setKeyProblem:problem for:YTMUAIProviderGemini];
+    // Couldn't list them (offline, or the key was refused): use what was known,
+    // or the usual models, this time only, so the real ones are shown once known.
+    if (!best) return known ?: @[@"gemini-4-hydrogen", @"gemini-flash-latest"];
+    [self setKeyProblem:nil for:YTMUAIProviderGemini];
     [[NSUserDefaults standardUserDefaults] setObject:@{@"models": best, @"at": @(Now())} forKey:kGeminiModelCacheKey];
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:YTMUAIModelDidChangeNotification object:nil];
@@ -440,26 +554,46 @@ static NSTimeInterval NextMidnightInCalifornia(void) {
     return midnight ? midnight.timeIntervalSince1970 : Now() + 3600;
 }
 
-// When a model that answered "too many requests" can be asked again: after the
-// daily reset when its daily limit is used up (or it has no free requests at
-// all), otherwise after the wait Google gives (a minute when it gives none).
-static NSTimeInterval GeminiBackAt(id json) {
+// What a "too many requests" answer says: whether a daily limit is used up,
+// whether the key gets no free requests on that model at all ("limit: 0"), and
+// how long Google says to wait.
+static void GeminiLimitInfo(id json, BOOL *daily, BOOL *none, double *wait) {
+    *daily = NO; *none = NO; *wait = 0;
     NSDictionary *err = [json isKindOfClass:[NSDictionary class]] && [json[@"error"] isKindOfClass:[NSDictionary class]] ? json[@"error"] : nil;
     NSArray *details = [err[@"details"] isKindOfClass:[NSArray class]] ? err[@"details"] : nil;
-    BOOL daily = NO;
-    double wait = 0;
     for (NSDictionary *detail in details) {
         if (![detail isKindOfClass:[NSDictionary class]]) continue;
-        if ([detail[@"retryDelay"] isKindOfClass:[NSString class]]) wait = [detail[@"retryDelay"] doubleValue]; // "31s"
+        if ([detail[@"retryDelay"] isKindOfClass:[NSString class]]) *wait = [detail[@"retryDelay"] doubleValue]; // "31s"
         NSArray *violations = [detail[@"violations"] isKindOfClass:[NSArray class]] ? detail[@"violations"] : nil;
         for (NSDictionary *v in violations) {
             if (![v isKindOfClass:[NSDictionary class]]) continue;
             NSString *quota = [v[@"quotaId"] isKindOfClass:[NSString class]] ? v[@"quotaId"] : @""; // "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
-            if ([quota containsString:@"PerDay"] || [[v[@"quotaValue"] description] isEqualToString:@"0"]) daily = YES;
+            if ([quota containsString:@"PerDay"]) *daily = YES;
+            if ([[v[@"quotaValue"] description] isEqualToString:@"0"]) *none = YES;
         }
     }
-    if (daily) return NextMidnightInCalifornia();
+}
+
+// When a model that answered "too many requests" can be asked again: after the
+// daily reset when its daily limit is used up (or it has no free requests at
+// all), otherwise after the wait Google gives (a minute when it gives none).
+static NSTimeInterval GeminiBackAt(id json) {
+    BOOL daily, none;
+    double wait;
+    GeminiLimitInfo(json, &daily, &none, &wait);
+    if (daily || none) return NextMidnightInCalifornia();
     return Now() + (wait > 0 ? MIN(wait, 3600) + 1 : 60);
+}
+
+static NSMutableURLRequest *GeminiRequest(NSString *key, NSString *model, NSDictionary *body) {
+    NSString *url = [NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent", model];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = 120;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:key forHTTPHeaderField:@"x-goog-api-key"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+    return req;
 }
 
 // Gemini models think before they answer unless told not to. These are short
@@ -535,18 +669,9 @@ static id GeminiSchema(id node) {
                                @"contents": @[@{@"role": @"user", @"parts": @[@{@"text": user}]}],
                                @"generationConfig": gen};
 
-        NSString *url = [NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent", model];
-        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
-        req.HTTPMethod = @"POST";
-        req.timeoutInterval = 120;
-        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-        [req setValue:key forHTTPHeaderField:@"x-goog-api-key"];
-        req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-
         NSInteger status = 0;
-        NSDictionary *json = HTTPJSON(req, &status);
-        NSDictionary *problem = [json isKindOfClass:[NSDictionary class]] && [json[@"error"] isKindOfClass:[NSDictionary class]] ? json[@"error"] : nil;
-        NSString *msg = [problem[@"message"] isKindOfClass:[NSString class]] ? problem[@"message"] : nil;
+        NSDictionary *json = HTTPJSON(GeminiRequest(key, model, body), &status);
+        NSString *msg = ErrorMessage(json);
         if (status == 429) { // this model's free limit is used up: the next one takes over
             [self geminiModel:model isBackAt:GeminiBackAt(json)];
             continue;
@@ -560,9 +685,9 @@ static id GeminiSchema(id node) {
             [[NSUserDefaults standardUserDefaults] removeObjectForKey:kGeminiModelCacheKey];
             continue;
         }
-        BOOL badKey = (status == 400 && [msg containsString:@"API key"]) || status == 401 || status == 403;
         // Not fixable by changing the request: a bad key, or Gemini isn't offered where you are.
-        BOOL fixable = status == 400 && !badKey && ![problem[@"status"] isEqual:@"FAILED_PRECONDITION"];
+        NSString *rejection = GeminiKeyRejection(status, json);
+        BOOL fixable = status == 400 && !rejection;
         if (fixable && thinking && ([msg.lowercaseString containsString:@"thinking"] || !withSchema)) {
             // The model refused the thinking setting (or the request fails even
             // without the schema): use the next setting, with the schema again.
@@ -572,10 +697,11 @@ static id GeminiSchema(id node) {
         }
         if (fixable && withSchema) { withSchema = NO; continue; } // schema not accepted: put it in the prompt
         if (status < 200 || status >= 300 || ![json isKindOfClass:[NSDictionary class]]) {
-            if (badKey) msg = @"Your Gemini API key was rejected. Check it in settings.";
-            if (error) *error = AIError(msg ?: status ? [NSString stringWithFormat:@"Gemini request failed (HTTP %ld).", (long)status] : @"Gemini could not be reached.");
+            if (rejection) [self setKeyProblem:rejection for:YTMUAIProviderGemini];
+            if (error) *error = AIError(rejection ?: msg ?: status ? [NSString stringWithFormat:@"Gemini request failed (HTTP %ld).", (long)status] : @"Gemini could not be reached.");
             return nil;
         }
+        [self setKeyProblem:nil for:YTMUAIProviderGemini];
         NSDictionary *cand = [json[@"candidates"] isKindOfClass:[NSArray class]] ? [json[@"candidates"] firstObject] : nil;
         NSMutableString *text = [NSMutableString string];
         for (NSDictionary *part in cand[@"content"][@"parts"]) {
@@ -595,6 +721,91 @@ static id GeminiSchema(id node) {
     }
     if (error) *error = AIError(@"Gemini could not be reached.");
     return nil;
+}
+
+#pragma mark - Checking a key
+
++ (NSArray<NSDictionary *> *)checkKey:(NSString *)key provider:(NSString *)provider error:(NSError **)error {
+    key = [key stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!key.length) { if (error) *error = AIError(@"Enter a key first."); return nil; }
+    NSString *problem = nil;
+    NSArray<NSDictionary *> *models = [provider isEqualToString:YTMUAIProviderClaude] ? [self checkClaudeKey:key problem:&problem]
+                                                                                     : [self checkGeminiKey:key problem:&problem];
+    if (!models && error) *error = AIError(problem ?: @"The key couldn't be checked. Try again.");
+    return models;
+}
+
+// Lists the key's models, then sends one tiny request to the lightest one, so a
+// key that's valid but can't be used from here, or gets no free requests, is
+// caught too. A used-up limit or a busy Google still means the key works.
++ (NSArray<NSDictionary *> *)checkGeminiKey:(NSString *)key problem:(NSString **)problem {
+    NSArray<NSString *> *models = [self listGeminiModelsWithKey:key problem:problem rejected:NULL];
+    if (!models) return nil;
+    NSString *probe = GeminiBulkOrder(models).firstObject;
+    NSMutableDictionary *body = [@{@"contents": @[@{@"role": @"user", @"parts": @[@{@"text": @"Reply with the word OK."}]}]} mutableCopy];
+    NSDictionary *thinking = [self geminiThinkingFor:probe];
+    if (thinking) body[@"generationConfig"] = @{@"thinkingConfig": thinking};
+    NSInteger status = 0;
+    id json = HTTPJSON(GeminiRequest(key, probe, body), &status);
+    if (status == 400 && thinking && [ErrorMessage(json).lowercaseString containsString:@"thinking"]) { // the setting, not the key
+        [self geminiRefusedThinking:probe];
+        [body removeObjectForKey:@"generationConfig"];
+        json = HTTPJSON(GeminiRequest(key, probe, body), &status);
+    }
+    NSString *rejection = GeminiKeyRejection(status, json);
+    if (rejection) { if (problem) *problem = rejection; return nil; }
+    BOOL daily, none;
+    double wait;
+    GeminiLimitInfo(json, &daily, &none, &wait);
+    if (status == 429 && none) {
+        if (problem) *problem = [NSString stringWithFormat:@"The Gemini key is valid, but Google gives it no free requests on %@, so it can't be used for free.", GeminiDisplayName(probe)];
+        return nil;
+    }
+    @synchronized (self) { gCheckedGeminiKey = key; gCheckedGeminiModels = models; }
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    for (NSString *m in models) [out addObject:@{@"id": m, @"name": GeminiDisplayName(m)}];
+    return out;
+}
+
+// Asks Anthropic which models the key can use (this costs nothing) and keeps
+// the ones Musicx AI offers, in its order.
++ (NSArray<NSDictionary *> *)checkClaudeKey:(NSString *)key problem:(NSString **)problem {
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://api.anthropic.com/v1/models?limit=100"]];
+    req.timeoutInterval = 30;
+    [req setValue:key forHTTPHeaderField:@"x-api-key"];
+    [req setValue:kAnthropicVersion forHTTPHeaderField:@"anthropic-version"];
+    NSInteger status = 0;
+    id json = HTTPJSON(req, &status);
+    NSArray *data = [json isKindOfClass:[NSDictionary class]] && [json[@"data"] isKindOfClass:[NSArray class]] ? json[@"data"] : nil;
+    if (!data) {
+        NSString *why = ClaudeKeyRejection(status, json);
+        if (problem) *problem = why ?: !status ? @"Couldn't reach Anthropic. Check your internet connection and try again."
+            : ErrorMessage(json) ? Sentence(ErrorMessage(json))
+            : [NSString stringWithFormat:@"Anthropic couldn't check the key (error %ld). Try again in a little while.", (long)status];
+        return nil;
+    }
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    NSMutableArray<NSString *> *offered = [NSMutableArray array];
+    for (NSDictionary *m in [self availableModels]) {
+        NSString *title = m[@"title"];
+        NSRange r = [title rangeOfString:@" ("];
+        NSString *name = r.location != NSNotFound ? [title substringToIndex:r.location] : title;
+        [offered addObject:name];
+        for (NSDictionary *listed in data) {
+            NSString *lid = [listed isKindOfClass:[NSDictionary class]] && [listed[@"id"] isKindOfClass:[NSString class]] ? listed[@"id"] : nil;
+            if (![lid isEqualToString:m[@"id"]] && ![lid hasPrefix:[m[@"id"] stringByAppendingString:@"-"]]) continue;
+            [out addObject:@{@"id": m[@"id"], @"name": name}];
+            break;
+        }
+    }
+    if (!out.count) {
+        NSString *names = offered.count > 1
+            ? [NSString stringWithFormat:@"%@ or %@", [[offered subarrayWithRange:NSMakeRange(0, offered.count - 1)] componentsJoinedByString:@", "], offered.lastObject]
+            : offered.firstObject;
+        if (problem) *problem = [NSString stringWithFormat:@"The Claude key is valid, but it can't use %@, which Musicx AI needs.", names];
+        return nil;
+    }
+    return out;
 }
 
 + (NSDictionary *)nameForRequest:(NSString *)prompt summary:(NSString *)summary tracks:(NSArray<NSString *> *)tracks error:(NSError **)error {

@@ -115,15 +115,17 @@ static CABasicAnimation *Loop(NSString *keyPath, id from, id to, CFTimeInterval 
     if (!symbol) return nil;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:canvas];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGSize s = symbol.size;
+        [symbol drawInRect:CGRectMake((canvas.width - s.width) / 2, (canvas.height - s.height) / 2, s.width, s.height)];
+        // Then the gradient over the whole canvas, kept only where the symbol is,
+        // so nothing around the shape is filled in.
+        CGContextSetBlendMode(ctx.CGContext, kCGBlendModeSourceIn);
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
         CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)[MXDream accentCGColors], NULL);
-        CGContextDrawLinearGradient(ctx.CGContext, gradient, CGPointZero, CGPointMake(canvas.width, canvas.height), 0);
+        CGContextDrawLinearGradient(ctx.CGContext, gradient, CGPointZero, CGPointMake(canvas.width, canvas.height),
+                                    kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
         CGGradientRelease(gradient);
         CGColorSpaceRelease(space);
-        CGSize s = symbol.size;
-        // Keep the gradient only where the symbol is.
-        [symbol drawInRect:CGRectMake((canvas.width - s.width) / 2, (canvas.height - s.height) / 2, s.width, s.height)
-                 blendMode:kCGBlendModeDestinationIn alpha:1];
     }];
     return [image imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }

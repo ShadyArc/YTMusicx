@@ -33,9 +33,22 @@ static NSString *const YTMUAIModelDidChangeNotification = @"YTMUAIModelDidChange
 // lighter one (Flash-Lite first), so the best model's few free requests are
 // kept for reading requests; otherwise the same as modelName.
 + (NSString *)bulkModelName;
-// When Gemini's free limit is used up on every model the key can use, says
-// until when, e.g. "Gemini's free limit is used up until 1:30 PM"; else nil.
-+ (NSString *)limitNote;
+// Why the AI isn't used right now, as a sentence to show: the saved key was
+// refused (e.g. "Google says the Gemini key isn't valid. …"), or the free
+// limit is used up on every model the key can use ("Gemini's free limit is
+// used up until 1:30 PM, so your phone does it alone until then."). Nil when
+// it's working.
++ (NSString *)whyNotWorking;
+// Why a provider's saved key doesn't work, from the last time it was used
+// (invalid, expired, refused, out of credit); nil when it works.
++ (NSString *)keyProblemFor:(NSString *)provider;
+
+// Checks a key with Google or Anthropic before it's saved: that it's valid and
+// can really be used. Blocking: run off the main thread. Returns the models
+// the key can use for Musicx AI, best first, as @{@"id", @"name"} (e.g. "Gemini
+// 4 Hydrogen"), or nil with an error that says what's wrong, for the person.
+// Doesn't save the key.
++ (NSArray<NSDictionary *> *)checkKey:(NSString *)key provider:(NSString *)provider error:(NSError **)error;
 
 // Claude model ID, e.g. claude-opus-5-5 (default), claude-sonnet-5-5, claude-haiku-5-5.
 + (NSString *)model;

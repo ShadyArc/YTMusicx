@@ -107,7 +107,11 @@ static void MXCollectTappables(UIView *view, NSMutableArray<UIView *> *out) {
 static UIButton *MXMakeTopButton(void) {
     MXTopButton *b = [MXTopButton buttonWithType:UIButtonTypeCustom];
     b.tag = kMXTopButtonTag;
-    [b setImage:[MXDream sparklesWithPointSize:19 canvas:CGSizeMake(28, 28)] forState:UIControlStateNormal];
+    // Just the shape, in white, like the app's own buttons beside it.
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightRegular];
+    UIImage *icon = [[UIImage systemImageNamed:@"sparkles" withConfiguration:config] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    [b setImage:icon forState:UIControlStateNormal];
+    b.tintColor = [UIColor whiteColor];
     b.adjustsImageWhenHighlighted = YES;
     b.accessibilityLabel = @"Musicx AI";
     b.accessibilityHint = @"Make a playlist from a vibe";

@@ -694,10 +694,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 }
 
 - (void)updateFooter {
-    NSString *limit = [YTMUAIClient limitNote];
     NSString *ai = ![YTMUAIClient isConfigured] ? @"Everything runs on your phone."
-        : limit ? [limit stringByAppendingString:@", so everything runs on your phone until then."]
-        : [NSString stringWithFormat:@"%@ helps understand your words and songs.", [YTMUAIClient modelName]];
+        : [YTMUAIClient whyNotWorking] ?: [NSString stringWithFormat:@"%@ helps understand your words and songs.", [YTMUAIClient modelName]];
     YTMULibrary *library = [YTMULibrary shared];
     NSString *analysis = library.isAnalyzing && library.totalCount
         ? [NSString stringWithFormat:@"\nGetting to know your library · %lu of %lu songs", (unsigned long)library.analyzedCount, (unsigned long)library.totalCount]
@@ -1255,7 +1253,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         // The request is read while the library loads.
         __block YTMUVibeQuery *query = nil;
-        __block NSString *readBy = nil, *limitNote = nil; // the AI that read it, or why none did
+        __block NSString *readBy = nil, *whyNot = nil; // the AI that read it, or why none did
         dispatch_group_t reading = dispatch_group_create();
         dispatch_group_async(reading, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             BOOL ai = NO;
@@ -1263,7 +1261,9 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
             query = q;
             // Named now: another model can take over later if a free limit runs out.
             readBy = ai ? [YTMUAIClient modelName] : nil;
-            limitNote = ai ? nil : [YTMUAIClient limitNote];
+            if (!ai && [YTMUAIClient keyProblemFor:[YTMUAIClient provider]])
+                whyNot = [NSString stringWithFormat:@"Your %@ key isn't working, so your phone read this request. Musicx Settings says why.", [YTMUAIClient providerName]];
+            else if (!ai) whyNot = [YTMUAIClient whyNotWorking];
         });
 
         NSError *error = nil;
@@ -1279,7 +1279,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
         }
         [YTMUVibeInterpreter learnArtistsFrom:tracks];
         if (dispatch_group_wait(reading, DISPATCH_TIME_NOW) != 0) {
-            NSString *who = [YTMUAIClient isConfigured] && ![YTMUAIClient limitNote]
+            NSString *who = [YTMUAIClient isConfigured] && ![YTMUAIClient whyNotWorking]
                 ? [NSString stringWithFormat:@"%@ is reading your request…", [YTMUAIClient modelName]] : @"Reading your request…";
             report(who, 0.1);
             dispatch_group_wait(reading, DISPATCH_TIME_FOREVER);
@@ -1327,7 +1327,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
             [s.tableView setContentOffset:CGPointMake(0, -s.tableView.adjustedContentInset.top) animated:NO];
             [s setState:MXStudioStateResult animated:YES];
             [MXDream success];
-            if (limitNote) [MXToast show:[limitNote stringByAppendingString:@", so your phone read this request."] in:s.view];
+            if (whyNot) [MXToast show:whyNot in:s.view];
             [[YTMULibrary shared] analyzeInBackground]; // the rest of the library, for next time
         });
     });
@@ -1428,7 +1428,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     };
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        if ([YTMUAIClient isConfigured] && ![YTMUAIClient limitNote])
+        if ([YTMUAIClient isConfigured] && ![YTMUAIClient whyNotWorking])
             report([NSString stringWithFormat:@"%@ is reading your change…", [YTMUAIClient modelName]], 0.05);
         BOOL usedAI = NO;
         YTMURefinement *r = [YTMUVibeInterpreter refine:engine.query with:text currentTitles:titles usedAI:&usedAI];

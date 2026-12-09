@@ -18,6 +18,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
 
 @interface MXSettingsController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, copy) NSString *checkingProvider; // whose key is being checked right now
 @end
 
 @implementation MXSettingsController
@@ -193,15 +194,15 @@ typedef NS_ENUM(NSInteger, MXSection) {
         case MXSectionAI: {
             if (![YTMUAIClient isConfigured])
                 return @"Musicx AI works fully on your phone with no account. A free Gemini key makes it understand loose requests better and know more songs.";
-            NSString *reader = [YTMUAIClient modelName], *describer = [YTMUAIClient bulkModelName], *limit = [YTMUAIClient limitNote];
+            NSString *reader = [YTMUAIClient modelName], *describer = [YTMUAIClient bulkModelName], *why = [YTMUAIClient whyNotWorking];
             NSString *who = [reader isEqualToString:describer]
                 ? [NSString stringWithFormat:@"%@ reads your requests and describes songs.", reader]
                 : [NSString stringWithFormat:@"%@ reads your requests and %@ describes songs.", reader, describer];
             NSString *gemini = [[YTMUAIClient provider] isEqualToString:YTMUAIProviderGemini]
                 ? @" Each Gemini model has a small free daily limit; when one runs out, the next takes over. On Gemini's free tier, Google may use what's sent to improve its products."
                 : @"";
-            return [NSString stringWithFormat:@"%@ Songs are always picked from your music and YouTube Music, so nothing is made up.%@%@", who, gemini,
-                    limit ? [NSString stringWithFormat:@"\n\n%@, so your phone works alone until then.", limit] : @""];
+            return [NSString stringWithFormat:@"%@%@ Songs are always picked from your music and YouTube Music, so nothing is made up.%@",
+                    why ? [why stringByAppendingString:@"\n\n"] : @"", who, gemini];
         }
         case MXSectionListening:
             return [YTMUListenLog isEnabled]
@@ -235,11 +236,11 @@ typedef NS_ENUM(NSInteger, MXSection) {
             } else if (row == 1) {
                 cell.textLabel.text = @"Gemini API key (free)";
                 cell.imageView.image = [UIImage systemImageNamed:@"key"];
-                cell.detailTextLabel.text = [YTMUAIClient geminiKey].length ? @"Added" : @"Not added";
+                [self showKeyStateIn:cell provider:YTMUAIProviderGemini];
             } else if (row == 2) {
                 cell.textLabel.text = @"Claude API key (paid)";
                 cell.imageView.image = [UIImage systemImageNamed:@"key"];
-                cell.detailTextLabel.text = [YTMUAIClient claudeKey].length ? @"Added" : @"Not added";
+                [self showKeyStateIn:cell provider:YTMUAIProviderClaude];
             } else {
                 cell.textLabel.text = @"Claude model";
                 cell.imageView.image = [UIImage systemImageNamed:@"slider.horizontal.3"];
@@ -329,8 +330,10 @@ typedef NS_ENUM(NSInteger, MXSection) {
     switch (indexPath.section) {
         case MXSectionAI:
             if (row == 0) [self pickProviderFrom:indexPath];
-            else if (row == 1) [self askForKey:YTMUAIProviderGemini];
-            else if (row == 2) [self askForKey:YTMUAIProviderClaude];
+            else if (row == 1 || row == 2) {
+                NSString *provider = row == 1 ? YTMUAIProviderGemini : YTMUAIProviderClaude;
+                if (![self.checkingProvider isEqualToString:provider]) [self askForKey:provider];
+            }
             else [self pickModelFrom:indexPath];
             break;
         case MXSectionListening:
@@ -389,6 +392,11 @@ typedef NS_ENUM(NSInteger, MXSection) {
 }
 
 - (void)askForKey:(NSString *)provider {
+    [self askForKey:provider text:nil];
+}
+
+// text: what to show in the field (a key that didn't work, to fix); nil shows the saved key.
+- (void)askForKey:(NSString *)provider text:(NSString *)text {
     BOOL gemini = [provider isEqualToString:YTMUAIProviderGemini];
     NSString *title = gemini ? @"Gemini API key (free)" : @"Claude API key (paid)";
     NSString *message = gemini
@@ -400,7 +408,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
         f.secureTextEntry = YES;
         f.autocorrectionType = UITextAutocorrectionTypeNo;
         f.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        f.text = gemini ? [YTMUAIClient geminiKey] : [YTMUAIClient claudeKey];
+        f.text = text ?: (gemini ? [YTMUAIClient geminiKey] : [YTMUAIClient claudeKey]);
     }];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     if ((gemini ? [YTMUAIClient geminiKey] : [YTMUAIClient claudeKey]).length)
@@ -410,13 +418,95 @@ typedef NS_ENUM(NSInteger, MXSection) {
             [self.tableView reloadData];
         }]];
     __weak UIAlertController *weakAlert = a;
-    [a addAction:[UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    [a addAction:[UIAlertAction actionWithTitle:@"Check and Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         NSString *key = [weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (!key.length) return;
-        if (gemini) [YTMUAIClient setGeminiKey:key]; else [YTMUAIClient setClaudeKey:key];
-        [self.tableView reloadData];
+        if (key.length) [self checkKey:key provider:provider];
     }]];
-    [self presentViewController:a animated:YES completion:nil];
+    [self showAlert:a];
+}
+
+// The key row's right side: checking, not working, added or not.
+- (void)showKeyStateIn:(UITableViewCell *)cell provider:(NSString *)provider {
+    BOOL saved = ([provider isEqualToString:YTMUAIProviderGemini] ? [YTMUAIClient geminiKey] : [YTMUAIClient claudeKey]).length > 0;
+    if ([self.checkingProvider isEqualToString:provider]) {
+        cell.detailTextLabel.text = @"Checking…";
+        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [spinner startAnimating];
+        cell.accessoryView = spinner;
+    } else if (saved && [YTMUAIClient keyProblemFor:provider]) {
+        cell.detailTextLabel.text = @"Not working";
+        cell.detailTextLabel.textColor = [UIColor systemOrangeColor];
+    } else {
+        cell.detailTextLabel.text = saved ? @"Added" : @"Not added";
+    }
+}
+
+// Asks Google or Anthropic whether the key works, and only then saves it. Its
+// row says it's checking meanwhile.
+- (void)checkKey:(NSString *)key provider:(NSString *)provider {
+    self.checkingProvider = provider;
+    [self.tableView reloadData];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *error = nil;
+        NSArray<NSDictionary *> *models = [YTMUAIClient checkKey:key provider:provider error:&error];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BOOL gemini = [provider isEqualToString:YTMUAIProviderGemini];
+            if (models) { // it works: save it, even if this screen was closed meanwhile
+                if (gemini) [YTMUAIClient setGeminiKey:key];
+                else {
+                    [YTMUAIClient setClaudeKey:key];
+                    if (![[models valueForKey:@"id"] containsObject:[YTMUAIClient model]]) [YTMUAIClient setModel:models.firstObject[@"id"]];
+                }
+            }
+            MXSettingsController *s = weakSelf;
+            if (!s) return;
+            s.checkingProvider = nil;
+            [s.tableView reloadData];
+            if (models) [s keyWorksFor:provider models:models];
+            else [s key:key failedFor:provider because:error.localizedDescription];
+        });
+    });
+}
+
+- (void)keyWorksFor:(NSString *)provider models:(NSArray<NSDictionary *> *)models {
+    BOOL gemini = [provider isEqualToString:YTMUAIProviderGemini];
+    NSString *reader = [YTMUAIClient modelName], *describer = [YTMUAIClient bulkModelName], *uses;
+    if (!gemini) uses = [NSString stringWithFormat:@"Musicx AI uses %@. You can pick another under “Claude model”.", reader];
+    else if ([reader isEqualToString:describer]) uses = [NSString stringWithFormat:@"Musicx AI uses %@.", reader];
+    else uses = [NSString stringWithFormat:@"Musicx AI reads your requests with %@ and describes songs with %@. When a model's free daily limit runs out, the next one takes over.", reader, describer];
+    NSString *message = [NSString stringWithFormat:@"Models it can use for Musicx AI:\n%@\n\n%@", [[models valueForKey:@"name"] componentsJoinedByString:@"\n"], uses];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:gemini ? @"Your Gemini key works" : @"Your Claude key works"
+                                                               message:message preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [self showAlert:a];
+    [MXDream success];
+}
+
+- (void)key:(NSString *)key failedFor:(NSString *)provider because:(NSString *)why {
+    BOOL gemini = [provider isEqualToString:YTMUAIProviderGemini];
+    BOOL hasOld = (gemini ? [YTMUAIClient geminiKey] : [YTMUAIClient claudeKey]).length > 0;
+    NSString *message = [NSString stringWithFormat:@"%@\n\n%@", why.length ? why : @"The key couldn't be checked.",
+                         hasOld ? @"It wasn't saved. Your earlier key is still used." : @"It wasn't saved."];
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"That key didn't work" message:message preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Try Again" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [self askForKey:provider text:key];
+    }]];
+    [self showAlert:a];
+    [MXDream warning];
+}
+
+// Shows an alert over whatever is open, once an alert on its way out has gone.
+- (void)showAlert:(UIAlertController *)alert {
+    UIViewController *top = self;
+    while (top.presentedViewController && !top.presentedViewController.isBeingDismissed) top = top.presentedViewController;
+    if (top.presentedViewController.isBeingDismissed) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf showAlert:alert]; });
+        return;
+    }
+    [top presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)pickModelFrom:(NSIndexPath *)indexPath {
