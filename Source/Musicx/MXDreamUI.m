@@ -829,7 +829,8 @@ static const CGFloat kGlowSpots[4][3] = {
 }
 
 - (void)setProgress:(double)progress {
-    _target = MAX(_target, MAX(0, MIN(1, progress)));
+    double p = MAX(0, MIN(1, progress));
+    _target = _steady ? p : MAX(_target, p);
     [self run];
 }
 
@@ -873,11 +874,11 @@ static const CGFloat kGlowSpots[4][3] = {
     double dt = _lastTick > 0 ? MIN(0.1, now - _lastTick) : 1.0 / 30;
     _lastTick = now;
     double shown = _shown;
-    if (shown < _target) {
-        // A step finished: catch up within about half a second.
+    if (shown < _target || (_steady && shown > _target)) {
+        // A step finished (or the count changed): catch up within about half a second.
         shown += (_target - shown) * MIN(1, dt * 6);
-        if (_target - shown < 0.002) shown = _target;
-    } else {
+        if (fabs(_target - shown) < 0.002) shown = _target;
+    } else if (!_steady) {
         // Waiting for the next step: creep on toward a little past it, slower and slower.
         double ceiling = MIN(0.97, _target + 0.07);
         if (ceiling > shown) shown += (ceiling - shown) * dt * 0.08;

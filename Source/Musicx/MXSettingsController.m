@@ -2,6 +2,7 @@
 #import "MXStudioViewController.h"
 #import "MXDreamUI.h"
 #import "MXKeyFlow.h"
+#import "MXLibraryViewController.h"
 #import "MXPrefs.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMUListenLog.h"
@@ -358,9 +359,10 @@ typedef NS_ENUM(NSInteger, MXSection) {
             if (row == [self tableView:tableView numberOfRowsInSection:indexPath.section] - 1) [self showLearned];
             break;
         case MXSectionLibrary:
-            if (row == 0 && ![YTMULibrary shared].isAnalyzing) {
-                [[YTMULibrary shared] analyzeInBackground];
-                [self libraryProgress];
+            if (row == 0) {
+                MXLibraryViewController *library = [MXLibraryViewController new];
+                library.modalPresentationStyle = UIModalPresentationFullScreen;
+                [self presentViewController:library animated:YES completion:nil];
             }
             break;
         case MXSectionReset:

@@ -76,6 +76,9 @@
 // goes backwards until reset. With showsPercent the percentage sits beside it.
 @interface MXProgressBar : UIView
 @property (nonatomic) BOOL showsPercent;
+// For a count (songs analyzed) rather than steps: shows exactly the progress
+// set, without creeping ahead, and goes down when the count does.
+@property (nonatomic) BOOL steady;
 - (void)setProgress:(double)progress; // 0...1
 - (void)reset;                        // back to 0
 @end
