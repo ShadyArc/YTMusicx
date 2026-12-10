@@ -32,6 +32,10 @@
 @property (nonatomic, copy) NSArray<NSString *> *seeds;
 @property (nonatomic, copy) NSArray<NSString *> *similarArtists;
 
+// "My top songs", "my favs", "what I play most": their own favourites, ranked by how much
+// they listen to them lately, not by the request's wording.
+@property (nonatomic) BOOL favorites;
+
 @property (nonatomic) NSUInteger count;              // songs wanted, 1...100
 @property (nonatomic, copy) NSString *arc;           // "steady", "build", "peak", "winddown"
 @property (nonatomic) double discovery;              // share of songs from outside the library, 0...1 (only with YTMULibrarySourceEverywhere)

@@ -7,6 +7,8 @@
 @property (nonatomic, copy) NSString *artist;   // artist / album / extra info, joined
 @property (nonatomic, copy) NSString *source;   // "liked", "history" or "discovery"
 @property (nonatomic) NSUInteger playCount;      // times seen in history
+@property (nonatomic) NSUInteger recentRank;     // place in the history, newest first (1 = played last), 0 = not in it
+@property (nonatomic) NSUInteger replayRank;     // place in YouTube Music's Replay Mix (its most played lately), 0 = not in it
 @property (nonatomic) NSUInteger duration;       // length in seconds, 0 = unknown
 - (NSDictionary *)dictionaryValue;
 + (instancetype)trackWithDictionary:(NSDictionary *)dict;
@@ -40,6 +42,11 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 
 // Songs YouTube Music would play after this one (its "radio"). Used for
 // discovery picks outside the user's library.
+// Liked songs, then the history (newest first, so each song gets its recentRank), then the
+// songs of YouTube Music's Replay Mix (their replayRank; ones not already there join as history).
++ (NSArray<YTMUTrack *> *)mergeLiked:(NSArray<YTMUTrack *> *)liked history:(NSArray<YTMUTrack *> *)history replay:(NSArray<YTMUTrack *> *)replay;
+// The Replay Mix's playlist id on the home page's JSON, or nil.
++ (NSString *)replayPlaylistIdIn:(id)home;
 + (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error;
 
 // YouTube Music search, songs only. Used to find "songs like X" references and,

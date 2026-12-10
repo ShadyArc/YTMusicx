@@ -126,6 +126,15 @@ static BOOL Matches(NSString *text, NSString *pattern) {
     return FirstMatch(pattern, text) != nil;
 }
 
+// "My top songs", "my favs", "fav songs", "most played", "on repeat", "songs I play the most":
+// their own favourites. ("Top 10 hits of 2012" and "best rap songs" aren't: they aren't theirs.)
+static BOOL MeansFavorites(NSString *t) {
+    return Matches(t, @"\\bmy (all[- ]time )?(top|fav|fave|favs|faves|favorite|favourite|favorites|favourites|most[- ]played|most listened|best|go[- ]to|bangers|jams)\\b"
+                      @"|\\b(fav|fave|favs|faves|favorite|favourite|favorites|favourites) (songs|tracks|music)\\b"
+                      @"|\\bmost[- ](played|listened)\\b|\\bon repeat\\b"
+                      @"|\\bi (play|listen to|love|replay)( the)? most\\b|\\btop (songs|tracks) of mine\\b");
+}
+
 static NSString *Group(NSTextCheckingResult *m, NSUInteger i, NSString *text) {
     if (!m || i >= m.numberOfRanges) return nil;
     NSRange r = [m rangeAtIndex:i];
@@ -1049,6 +1058,7 @@ static NSString *EraText(YTMUVibeQuery *q) {
     NSString *withoutSeeds = q.prompt;
     q.seeds = ExtractSeeds(q.prompt, &withoutSeeds);
     NSString *t = [NSString stringWithFormat:@" %@ ", withoutSeeds.lowercaseString];
+    q.favorites = MeansFavorites(t);
 
     NSString *positive = t;
     NSArray *excluded = Exclusions(t, &positive);
@@ -1312,7 +1322,7 @@ static NSDictionary *QuerySchema(void) {
                             @"vocals": @{@"type": @"string", @"enum": @[@"any", @"female", @"male", @"instrumental"]},
                             @"year_from": intg, @"year_to": intg, @"allow_explicit": @{@"type": @"boolean"}, @"count": intg,
                             @"arc": @{@"type": @"string", @"enum": @[@"steady", @"build", @"peak", @"winddown"]},
-                            @"seeds": strs, @"similar_artists": strs};
+                            @"seeds": strs, @"similar_artists": strs, @"favorites": @{@"type": @"boolean"}};
     return @{@"type": @"object", @"properties": props, @"required": props.allKeys, @"additionalProperties": @NO};
 }
 
@@ -1340,6 +1350,9 @@ static NSString *const kInterpretPrompt =
     @"- vocals: female, male or instrumental only when the request says so; otherwise any.\n"
     @"- allow_explicit: false only if asked for clean music.\n"
     @"- arc: steady, build, peak (slow start, peak, cool down) or winddown.\n"
+    @"- favorites: true when the user wants their own favourite or most played songs, however they say it (\"my top songs\", "
+    @"\"my favs\", \"what I play most\", \"my bangers\", \"stuff I keep coming back to\"); the app ranks those by how much they listen. "
+    @"False for the best or top songs of a genre, an era or the charts (\"top 10 hits of 2012\").\n"
     @"Never guess a language, era, artist or vocal type the request doesn't mention.";
 
 static NSString *JSONText(id obj) {
@@ -1356,6 +1369,7 @@ static YTMUVibeQuery *MergeInterpretation(YTMUVibeQuery *ai, YTMUVibeQuery *loca
     q.excludeGenres = Union(ai.excludeGenres, local.excludeGenres);
     q.excludeLanguages = Union(local.excludeLanguages, HasLanguageCue(t) ? ai.excludeLanguages : @[]);
     q.seeds = ai.seeds.count ? ai.seeds : local.seeds;
+    q.favorites = ai.favorites || local.favorites;
     // Seeds are references for the sound, not artists the songs must be by.
     NSArray *artists = @[];
     for (NSString *a in UnionNames(local.artists, ai.artists)) {
@@ -1460,6 +1474,7 @@ static NSDictionary *AskAI(NSString *system, NSString *user, NSDictionary *schem
     // Count, sources and anything the rules caught come from the rules.
     q.count = lq.count;
     q.sources = lq.sources; q.discovery = lq.discovery;
+    q.favorites = ai.favorites || lq.favorites;
     q.excludeArtists = UnionNames(ai.excludeArtists, lq.excludeArtists);
     q.excludeTerms = Union(ai.excludeTerms, lq.excludeTerms);
     q.excludeGenres = Union(ai.excludeGenres, lq.excludeGenres);

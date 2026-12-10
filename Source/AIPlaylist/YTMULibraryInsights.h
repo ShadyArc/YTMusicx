@@ -52,9 +52,10 @@
 NSTimeInterval YTMUSecondsLeft(NSUInteger doneThisRun, NSTimeInterval elapsed, NSUInteger remaining);
 // "Less than a minute left", "About 7 min left", "About 1 h 5 min left"; nil when unknown (< 0).
 NSString *YTMUTimeLeftText(NSTimeInterval seconds);
-// The order songs are analyzed and listened to in: the songs this tweak saw them
-// really listen to most (listens: video id -> count) first, then the most history
-// plays, then liked songs, then the rest, each in their original order.
+// The order songs are analyzed and listened to in, what they play lately first: YouTube
+// Music's Replay Mix, then the songs this tweak saw them really listen to most (listens:
+// video id -> count), then the songs played most recently in the history, then the most
+// history plays, then liked songs, then the rest, each in their original order.
 NSArray<YTMUTrack *> *YTMUMostPlayedFirst(NSArray<YTMUTrack *> *tracks, NSDictionary<NSString *, NSNumber *> *listens);
 // Why an analysis couldn't start, or nil when it could: read is whether the
 // library could be read at all, songs how many it has, signedIn whether

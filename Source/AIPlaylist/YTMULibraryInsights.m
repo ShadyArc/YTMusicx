@@ -215,16 +215,20 @@ NSString *YTMUTimeLeftText(NSTimeInterval seconds) {
 NSArray<YTMUTrack *> *YTMUMostPlayedFirst(NSArray<YTMUTrack *> *tracks, NSDictionary<NSString *, NSNumber *> *listens) {
     // The original position breaks ties, so the order never depends on the sort.
     NSMutableArray<NSArray *> *keyed = [NSMutableArray arrayWithCapacity:tracks.count];
+    // What they play lately comes first: YouTube Music's Replay Mix (in its order), then real
+    // listens, then the songs played most recently in the history, then plays, then likes.
+    // Places are turned into "more first" keys: 0 (not there) sorts last.
     [tracks enumerateObjectsUsingBlock:^(YTMUTrack *t, NSUInteger i, BOOL *stop) {
         NSUInteger heard = [listens[t.videoId ?: @""] unsignedIntegerValue];
-        [keyed addObject:@[t, @(heard), @(t.playCount), @([t.source isEqualToString:@"liked"]), @(i)]];
+        long long replay = t.replayRank ? -(long long)t.replayRank : LLONG_MIN, recent = t.recentRank ? -(long long)t.recentRank : LLONG_MIN;
+        [keyed addObject:@[t, @(replay), @(heard), @(recent), @(t.playCount), @([t.source isEqualToString:@"liked"]), @(i)]];
     }];
     [keyed sortUsingComparator:^NSComparisonResult(NSArray *x, NSArray *y) {
-        for (NSUInteger k = 1; k <= 3; k++) {
+        for (NSUInteger k = 1; k <= 5; k++) {
             NSComparisonResult r = [y[k] compare:x[k]]; // more first
             if (r != NSOrderedSame) return r;
         }
-        return [x[4] compare:y[4]];
+        return [x[6] compare:y[6]];
     }];
     NSMutableArray<YTMUTrack *> *out = [NSMutableArray arrayWithCapacity:keyed.count];
     for (NSArray *k in keyed) [out addObject:k[0]];

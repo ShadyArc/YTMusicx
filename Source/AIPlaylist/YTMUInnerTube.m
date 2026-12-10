@@ -9,6 +9,8 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
     NSMutableDictionary *d = [@{@"videoId": self.videoId ?: @"", @"title": self.title ?: @"",
                                 @"artist": self.artist ?: @"", @"source": self.source ?: @"", @"plays": @(self.playCount)} mutableCopy];
     if (self.duration) d[@"dur"] = @(self.duration);
+    if (self.recentRank) d[@"rr"] = @(self.recentRank);
+    if (self.replayRank) d[@"rp"] = @(self.replayRank);
     return d;
 }
 + (instancetype)trackWithDictionary:(NSDictionary *)dict {
@@ -18,6 +20,8 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
     t.playCount = [dict[@"plays"] unsignedIntegerValue];
     id duration = dict[@"dur"]; // missing in libraries saved by earlier builds
     if ([duration isKindOfClass:[NSNumber class]] && [duration integerValue] > 0) t.duration = [duration unsignedIntegerValue];
+    if ([dict[@"rr"] isKindOfClass:[NSNumber class]]) t.recentRank = [dict[@"rr"] unsignedIntegerValue];
+    if ([dict[@"rp"] isKindOfClass:[NSNumber class]]) t.replayRank = [dict[@"rp"] unsignedIntegerValue];
     return t;
 }
 @end
@@ -322,30 +326,118 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
                                    page:^(NSUInteger n) { @synchronized (lock) { historyCount = n; } report(); } error:&e];
             @synchronized (lock) { history = got; historyError = e; }
         });
+    __block NSArray<YTMUTrack *> *replay = nil;
+    if (sources & YTMULibrarySourceHistory)
+        dispatch_group_async(group, queue, ^{
+            NSArray *got = [self replayMix];
+            @synchronized (lock) { replay = got; }
+        });
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 
     // Liked songs first; a liked song that is also in the history gets its plays.
-    NSMutableArray<YTMUTrack *> *all = [NSMutableArray array];
-    NSMutableDictionary<NSString *, YTMUTrack *> *byId = [NSMutableDictionary dictionary];
+    NSArray<YTMUTrack *> *all;
     @synchronized (lock) {
-        for (YTMUTrack *t in liked ?: @[]) {
-            if (!t.videoId.length || byId[t.videoId]) continue;
-            byId[t.videoId] = t;
-            [all addObject:t];
-        }
-        for (YTMUTrack *t in history ?: @[]) {
-            if (!t.videoId.length) continue;
-            YTMUTrack *have = byId[t.videoId];
-            if (have) { have.playCount += MAX((NSUInteger)1, t.playCount); continue; }
-            byId[t.videoId] = t;
-            [all addObject:t];
-        }
+        all = [self mergeLiked:liked history:history replay:replay];
         if (!all.count) {
             if (error) *error = historyError ?: likedError ?: ITError(@"No songs found in your liked songs or history.");
             return nil;
         }
     }
     return all;
+}
+
++ (NSArray<YTMUTrack *> *)mergeLiked:(NSArray<YTMUTrack *> *)liked history:(NSArray<YTMUTrack *> *)history replay:(NSArray<YTMUTrack *> *)replay {
+    NSMutableArray<YTMUTrack *> *all = [NSMutableArray array];
+    NSMutableDictionary<NSString *, YTMUTrack *> *byId = [NSMutableDictionary dictionary];
+    for (YTMUTrack *t in liked ?: @[]) {
+        if (!t.videoId.length || byId[t.videoId]) continue;
+        byId[t.videoId] = t;
+        [all addObject:t];
+    }
+    // History is newest first: where a song first shows up says how lately it was played.
+    NSUInteger rank = 0;
+    for (YTMUTrack *t in history ?: @[]) {
+        if (!t.videoId.length) continue;
+        rank++;
+        YTMUTrack *have = byId[t.videoId];
+        if (have) {
+            have.playCount += MAX((NSUInteger)1, t.playCount);
+            if (!have.recentRank) have.recentRank = rank;
+            continue;
+        }
+        t.recentRank = rank;
+        byId[t.videoId] = t;
+        [all addObject:t];
+    }
+    // YouTube Music's own most played lately, in its order.
+    rank = 0;
+    for (YTMUTrack *t in replay ?: @[]) {
+        if (!t.videoId.length) continue;
+        rank++;
+        YTMUTrack *have = byId[t.videoId];
+        if (have) { if (!have.replayRank) have.replayRank = rank; continue; }
+        t.source = @"history";
+        t.replayRank = rank;
+        byId[t.videoId] = t;
+        [all addObject:t];
+    }
+    return all;
+}
+
+// The first string under `key` anywhere in node.
+static NSString *YTMUFirstString(id node, NSString *key, int depth) {
+    if (depth > 12) return nil;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        id v = node[key];
+        if ([v isKindOfClass:[NSString class]] && [v length]) return v;
+        for (id child in [node allValues]) { NSString *s = YTMUFirstString(child, key, depth + 1); if (s) return s; }
+    } else if ([node isKindOfClass:[NSArray class]]) {
+        for (id child in node) { NSString *s = YTMUFirstString(child, key, depth + 1); if (s) return s; }
+    }
+    return nil;
+}
+
+static NSString *YTMUReplayIn(id node, int depth);
++ (NSString *)replayPlaylistIdIn:(id)node {
+    return YTMUReplayIn(node, 0);
+}
+
+// A card titled "… Replay …" (YouTube Music calls it "Replay Mix" or "My Replay Mix") and its playlist.
+static NSString *YTMUReplayIn(id node, int depth) {
+    if (depth > 40) return nil;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *d = node;
+        if ([d[@"title"] isKindOfClass:[NSDictionary class]]) {
+            NSMutableArray *texts = [NSMutableArray array];
+            YTMUCollectTexts(d[@"title"], texts, 0);
+            if ([[texts componentsJoinedByString:@" "] rangeOfString:@"replay" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                NSString *pid = YTMUFirstString(d, @"playlistId", 0);
+                if (!pid) {
+                    NSString *browse = YTMUFirstString(d, @"browseId", 0);
+                    if ([browse hasPrefix:@"VL"]) pid = [browse substringFromIndex:2];
+                }
+                if (pid.length) return pid;
+            }
+        }
+        for (id child in d.allValues) { NSString *s = YTMUReplayIn(child, depth + 1); if (s) return s; }
+    } else if ([node isKindOfClass:[NSArray class]]) {
+        for (id child in node) { NSString *s = YTMUReplayIn(child, depth + 1); if (s) return s; }
+    }
+    return nil;
+}
+
+// YouTube Music's Replay Mix: the songs they've played most lately, in its order, or nil when
+// the home page doesn't show one.
++ (NSArray<YTMUTrack *> *)replayMix {
+    NSDictionary *home = [self post:@"browse" body:@{@"browseId": @"FEmusic_home"} error:nil];
+    NSString *pid = home ? [self replayPlaylistIdIn:home] : nil;
+    if (!pid) return nil;
+    NSDictionary *json = [self post:@"next" body:@{@"playlistId": pid, @"isAudioOnly": @YES} error:nil];
+    if (!json) return nil;
+    NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
+    YTMUWalk(json, @"history", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
+    for (YTMUTrack *t in tracks) t.playCount = 0; // a place in the mix, not a play
+    return tracks;
 }
 
 + (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error {

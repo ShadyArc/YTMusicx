@@ -32,6 +32,7 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
 @property (nonatomic) NSUInteger searchRank;          // best place in a search's results (1 = top), 0 = none
 @property (nonatomic, copy) NSString *artistKey;      // main artist, normalized
 @property (nonatomic, copy) NSString *names;          // every artist name on the song, normalized
+@property (nonatomic) BOOL offTaste;                  // a new song that sounds like nothing they play lately: left out
 @end
 
 @implementation YTMUPlaylistItem
@@ -435,24 +436,39 @@ static NSString *Singer(YTMUSongFeatures *f) {
 
 #pragma mark - Scoring
 
-// What this person really listens to: liked songs, full listens, skips, and
-// how much they play the artist. Never what happened to earlier playlists.
-- (double)personalScore:(YTMUPlaylistItem *)it {
-    double p = 0;
-    if ([it.track.source isEqualToString:@"liked"]) p += 0.12;
-    // Only real listens count: skips count against, and previews or plays while
-    // nobody was there (asleep, autoplay running on) count for nothing.
-    YTMUListenStats *ls = [[YTMUListenLog shared] statsFor:it.track.videoId];
+// How much they're into a song now. YouTube Music's Replay Mix (its own most played lately)
+// counts most; then real listens this tweak saw, recent ones most (a month ago counts half;
+// skips count against, and plays while nobody was there count for nothing); then plays in the
+// history, the most recent most; then a like. What someone played a lot long ago says less
+// about their taste now.
+static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
+    double s = 0;
+    if (t.replayRank) s += 1.0 + 0.5 * MAX(0.0, 1.0 - (t.replayRank - 1) / 50.0);
     if (ls) {
-        p += 0.07 * log2(1 + ls.full) + 0.02 * MIN(3, ls.partial);
-        if (ls.skips > ls.full) p -= 0.1 * MIN(3, ls.skips - ls.full);
-    } else if (it.track.playCount) {
-        // Only YouTube's history (no way to tell skips from listens): a weaker signal.
-        p += 0.02 * log2(1 + it.track.playCount);
+        double days = ls.lastFull > 0 ? MAX(0.0, (now - ls.lastFull) / 86400.0) : 365;
+        double fresh = pow(0.5, days / 30.0);
+        s += (0.25 + 0.75 * fresh) * (0.5 * log2(1.0 + ls.full) + 0.1 * MIN(3, ls.partial));
+        if (ls.skips > ls.full) s -= 0.2 * MIN(3, ls.skips - ls.full);
     }
+    if (t.recentRank) s += (0.3 + 0.2 * log2(MAX(1, t.playCount))) / (1.0 + (t.recentRank - 1) / 50.0);
+    else if (t.playCount && !ls) s += 0.05 * log2(1.0 + t.playCount); // history from an older build: no order known
+    if ([t.source isEqualToString:@"liked"]) s += 0.4;
+    return s;
+}
+
+- (double)tasteOf:(YTMUTrack *)t {
+    return Taste(t, [[YTMUListenLog shared] statsFor:t.videoId], [[NSDate date] timeIntervalSince1970]);
+}
+
+- (double)artistScore:(YTMUPlaylistItem *)it {
     NSUInteger artistPlays = [self.artistListens[[self artistKeyOf:it]] unsignedIntegerValue];
-    if (artistPlays) p += MIN(0.12, 0.03 * log2(1 + artistPlays));
-    return p;
+    return artistPlays ? MIN(0.12, 0.03 * log2(1 + artistPlays)) : 0;
+}
+
+// What this person really listens to lately, and how much they play the artist. Never what
+// happened to earlier playlists.
+- (double)personalScore:(YTMUPlaylistItem *)it {
+    return 0.2 * MIN(2.0, [self tasteOf:it.track]) + [self artistScore:it];
 }
 
 - (void)score {
@@ -472,6 +488,23 @@ static NSString *Singer(YTMUSongFeatures *f) {
     // hasn't heard get neither, so they score as they would without it.
     NSDictionary<NSString *, NSNumber *> *targets = [YTMUSoundLabels targetsForWords:[(q.moods ?: @[]) arrayByAddingObjectsFromArray:q.genres ?: @[]]];
     NSMutableArray<YTMUSoundLabels *> *named = [NSMutableArray array];
+    double *taste = calloc(n ? n : 1, sizeof(double));
+    double maxTaste = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        taste[i] = items[i].discovery ? 0 : [self tasteOf:items[i].track];
+        maxTaste = MAX(maxTaste, taste[i]);
+    }
+    // "My top songs" with no songs named: new songs should sound like what they play most lately.
+    if (q.favorites && !self.seedItems.count) {
+        NSMutableArray<NSNumber *> *order = [NSMutableArray array];
+        for (NSUInteger i = 0; i < n; i++) if (taste[i] > 0 && items[i].features.sound.fingerprint) [order addObject:@(i)];
+        [order sortUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
+            double x = taste[a.unsignedIntegerValue], y = taste[b.unsignedIntegerValue];
+            return x > y ? NSOrderedAscending : x < y ? NSOrderedDescending : NSOrderedSame;
+        }];
+        for (NSNumber *i in [order subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)8, order.count))])
+            [named addObject:items[i.unsignedIntegerValue].features.sound];
+    }
     for (YTMUPlaylistItem *s in self.seedItems) {
         YTMUSoundLabels *heard = s.features.sound;
         if (heard.fingerprint) [named addObject:heard];
@@ -487,6 +520,17 @@ static NSString *Singer(YTMUSongFeatures *f) {
         near[i] = best;
         nearLo = MIN(nearLo, best); nearHi = MAX(nearHi, best);
     }
+    // For their favourites, a new song in the bottom third of how close the new songs sound to
+    // them is left out, once there are enough heard to tell (and they aren't all alike).
+    double newLo = 1, newHi = -1; NSUInteger newHeard = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        items[i].offTaste = NO;
+        if (!items[i].discovery || isnan(near[i])) continue;
+        newHeard++; newLo = MIN(newLo, near[i]); newHi = MAX(newHi, near[i]);
+    }
+    if (q.favorites && newHeard >= 3 && newHi - newLo > 0.2)
+        for (NSUInteger i = 0; i < n; i++)
+            if (items[i].discovery && !isnan(near[i]) && near[i] < newLo + (newHi - newLo) / 3) items[i].offTaste = YES;
 
     for (NSUInteger i = 0; i < n; i++) {
         YTMUPlaylistItem *it = items[i];
@@ -523,7 +567,7 @@ static NSString *Singer(YTMUSongFeatures *f) {
         if ([q.vocals isEqualToString:@"instrumental"]) extra += Instrumental(f) == 1 ? 0.15 : -0.2;
         // The moods asked for, as the music model heard them, and how close it sounds to the songs named.
         if (heard && targets.count) extra += 0.2 * [heard fitTo:targets];
-        if (!isnan(near[i]) && nearHi > nearLo) extra += 0.3 * (2 * (near[i] - nearLo) / (nearHi - nearLo) - 1);
+        if (!isnan(near[i]) && nearHi > nearLo && (!q.favorites || it.discovery)) extra += 0.3 * (2 * (near[i] - nearLo) / (nearHi - nearLo) - 1);
         if (q.minValence >= 0 && f.valence < q.minValence) extra -= 0.2;
         if (q.maxEnergy >= 0 && f.energy > q.maxEnergy) extra -= 0.2;
         // Songs by the artist asked for, ahead of songs they're only featured on.
@@ -536,16 +580,20 @@ static NSString *Singer(YTMUSongFeatures *f) {
         // Near the top of a YouTube Music search made from the request.
         if (it.searchRank) extra += 0.12 * (1 - MIN(25.0, (double)it.searchRank - 1) / 25.0);
 
-        it.score = 0.40 * sim + 0.30 * fitScore + extra + [self personalScore:it];
+        if (q.favorites) // their favourites: how much they're into it lately, not the request's wording
+            it.score = 0.30 * fitScore + extra + (maxTaste > 0 ? 1.2 * MAX(0.0, taste[i]) / maxTaste : 0) + [self artistScore:it];
+        else
+            it.score = 0.40 * sim + 0.30 * fitScore + extra + [self personalScore:it];
     }
     free(sims);
     free(near);
+    free(taste);
 }
 
 // Songs that can be picked (or, up to YTMUFitIfChecked, looked up), best first.
 - (NSArray<YTMUPlaylistItem *> *)rankedUpTo:(YTMUFit)maxFit {
     NSMutableArray *out = [NSMutableArray array];
-    for (YTMUPlaylistItem *it in self.candidates) if (it.fit <= maxFit) [out addObject:it];
+    for (YTMUPlaylistItem *it in self.candidates) if (it.fit <= maxFit && !it.offTaste) [out addObject:it];
     [out sortUsingComparator:^NSComparisonResult(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
         return a.score > b.score ? NSOrderedAscending : a.score < b.score ? NSOrderedDescending : NSOrderedSame;
     }];
@@ -853,6 +901,8 @@ static BOOL SoundsClassic(NSString *prompt) {
     NSMutableArray<NSArray *> *plan = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];
     NSSet *done = everywhere ? self.searchedEverywhere : self.searched;
+    // "My top songs" alone: nothing to search for; new songs come from what plays after them.
+    if (q.favorites && !q.genres.count && !q.moods.count && !q.artists.count && !q.languages.count && !q.yearFrom && !q.yearTo) return plan;
     NSCharacterSet *ws = [NSCharacterSet whitespaceCharacterSet];
     void (^add)(NSString *, YTMUSearchKind, NSString *) = ^(NSString *text, YTMUSearchKind kind, NSString *lang) {
         NSString *t = [[[text componentsSeparatedByCharactersInSet:ws] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]]
@@ -912,7 +962,7 @@ static BOOL SoundsClassic(NSString *prompt) {
             if ([artists containsObject:artist]) continue;
             [artists addObject:artist];
             [jobs addObject:@[it.track.videoId, @(YTMUSearchRadio), @""]];
-            if (++radios >= 3) break;
+            if (++radios >= (q.favorites ? 5 : 3)) break; // their favourites: from more of them
         }
     }
     if (everywhere && self.seedRadio.count) { [self addTracks:self.seedRadio discovery:YES]; self.seedRadio = @[]; }

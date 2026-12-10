@@ -32,7 +32,7 @@
              @"vocals": self.vocals ?: @"any", @"year_from": @(self.yearFrom), @"year_to": @(self.yearTo),
              @"seeds": self.seeds ?: @[], @"similar_artists": self.similarArtists ?: @[],
              @"allow_explicit": @(self.allowExplicit), @"count": @(self.count), @"arc": self.arc ?: @"steady",
-             @"discovery": @(self.discovery), @"sources": @(self.sources)};
+             @"discovery": @(self.discovery), @"sources": @(self.sources), @"favorites": @(self.favorites)};
 }
 
 static NSArray *StrArr(id v) {
@@ -85,6 +85,7 @@ static NSString *Str(id v, NSString *def) { return [v isKindOfClass:[NSString cl
     q.count = (NSUInteger)MAX(1, MIN(100, Num(d[@"count"], 25)));
     q.arc = Str(d[@"arc"], @"steady").lowercaseString;
     q.discovery = MAX(0, MIN(1, Num(d[@"discovery"], 0)));
+    q.favorites = [d[@"favorites"] isKindOfClass:[NSNumber class]] && [d[@"favorites"] boolValue];
     NSUInteger sources = (NSUInteger)Num(d[@"sources"], YTMULibrarySourceBoth);
     if (!(sources & YTMULibrarySourceBoth)) sources |= YTMULibrarySourceBoth; // there's always some library to start from
     q.sources = sources;
