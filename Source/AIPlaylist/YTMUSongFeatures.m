@@ -138,13 +138,34 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
         data = d;
         if ([r isKindOfClass:[NSHTTPURLResponse class]]) status = ((NSHTTPURLResponse *)r).statusCode;
+        else if (e) status = [e.domain isEqualToString:NSURLErrorDomain] ? e.code : NSURLErrorUnknown;
         dispatch_semaphore_signal(sem);
     }] resume];
-    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC));
-    if (statusOut) *statusOut = status;
+    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC))) {
+        if (statusOut) *statusOut = NSURLErrorTimedOut;
+        return nil;
+    }
+    if (statusOut) *statusOut = status; // an HTTP status, or (0 or less) the reason there was none
     if (!data || status < 200 || status >= 300) return nil;
     return [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
 }
+
+// Whether a service answered. "Nothing found" is an answer; no answer leaves the song to
+// be looked up again later, so a song is never saved as not found for want of a network.
+typedef NS_ENUM(NSInteger, YTMUAnswer) {
+    YTMUAnswered,  // including "nothing found"
+    YTMUNoAnswer,  // a timeout, or a service that's down or too busy: try this song again later
+    YTMUOffline,   // no network at all: try again later, and look nothing more up this run
+};
+static YTMUAnswer AnswerFor(NSInteger status) {
+    if (status <= 0) {
+        NSArray *offline = @[@(NSURLErrorNotConnectedToInternet), @(NSURLErrorNetworkConnectionLost), @(NSURLErrorDataNotAllowed),
+                             @(NSURLErrorInternationalRoamingOff), @(NSURLErrorCallIsActive)];
+        return [offline containsObject:@(status)] ? YTMUOffline : YTMUNoAnswer;
+    }
+    return status == 429 || status >= 500 ? YTMUNoAnswer : YTMUAnswered;
+}
+static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer before a song is given up on
 
 #pragma mark - YTMUSongFeatures
 
@@ -174,6 +195,7 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     if (self.isrc) d[@"isrc"] = self.isrc;
     if (self.soundDone) d[@"sd"] = @YES;
     if (self.soundTries) d[@"st"] = @(self.soundTries);
+    if (self.lookupTries) d[@"lt"] = @(self.lookupTries);
     if (self.lyrics) d[@"lyrics"] = self.lyrics;
     if (self.vocalGender) d[@"gender"] = self.vocalGender;
     if (self.language) d[@"lang"] = self.language;
@@ -209,6 +231,7 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
     BOOL otherModel = d[@"snd"] && !f.sound;
     f.soundDone = [d[@"sd"] boolValue] && !otherModel;
     f.soundTries = !otherModel && [d[@"st"] isKindOfClass:[NSNumber class]] ? MAX(0, [d[@"st"] integerValue]) : 0;
+    f.lookupTries = [d[@"lt"] isKindOfClass:[NSNumber class]] ? MAX(0, [d[@"lt"] integerValue]) : 0;
     NSDictionary *ai = d[@"ai"];
     if ([ai isKindOfClass:[NSDictionary class]]) {
         f.aiDone = YES; f.aiKnown = [ai[@"known"] boolValue];
@@ -570,6 +593,27 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
 
 static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per 5 seconds
 
+// The code of Deezer's error reply ({"error": {"code": 800, "message": "no data"}}), 0 when it
+// isn't one.
+static NSInteger DeezerError(id reply) {
+    id error = [reply isKindOfClass:[NSDictionary class]] ? reply[@"error"] : nil;
+    if (!error) return 0;
+    id code = [error isKindOfClass:[NSDictionary class]] ? error[@"code"] : nil;
+    return [code isKindOfClass:[NSNumber class]] && [code integerValue] ? [code integerValue] : -1;
+}
+
+// A Deezer request. Deezer says "too many requests" (4) and "busy" (700) with a normal
+// reply, which isn't an answer either.
+static id DeezerJSON(NSString *url, YTMUAnswer *answer) {
+    NSInteger status = 0;
+    id reply = GetJSON(url, kDeezerPace, &status);
+    YTMUAnswer a = AnswerFor(status);
+    NSInteger error = DeezerError(reply);
+    if (a == YTMUAnswered && (error == 4 || error == 700)) a = YTMUNoAnswer;
+    *answer = a;
+    return reply;
+}
+
 // Deezer: release year, album genres and the explicit flag. One search, plus the
 // album (cached, so songs from the same album cost nothing more).
 + (NSDictionary *)pickDeezerHit:(NSArray *)hits title:(NSString *)title version:(NSString *)version
@@ -602,18 +646,22 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
     return best;
 }
 
-- (void)lookUpMetadata:(YTMUSongFeatures *)f {
+- (YTMUAnswer)lookUpMetadata:(YTMUSongFeatures *)f {
     NSString *q1 = [NSString stringWithFormat:@"artist:\"%@\" track:\"%@\"", f.artist ?: @"", f.title ?: @""];
     NSString *q2 = [NSString stringWithFormat:@"%@ %@", f.artist ?: @"", f.title ?: @""];
     NSDictionary *hit = nil;
+    YTMUAnswer worst = YTMUAnswered;
     for (NSString *q in @[q1, q2]) {
-        id res = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/search?limit=10&q=%@", EncParam(q)], kDeezerPace, NULL);
+        YTMUAnswer answer;
+        id res = DeezerJSON([NSString stringWithFormat:@"https://api.deezer.com/search?limit=10&q=%@", EncParam(q)], &answer);
+        if (answer != YTMUAnswered) { worst = MAX(worst, answer); if (answer == YTMUOffline) break; continue; }
         hit = [YTMUFeatureStore pickDeezerHit:([res isKindOfClass:[NSDictionary class]] ? res[@"data"] : nil)
                                         title:f.title version:f.version artist:f.artist duration:f.duration];
         if (hit) break;
     }
+    if (!hit && worst != YTMUAnswered) return worst; // not "not on Deezer": looked up again later
     f.metadataDone = YES;
-    if (!hit) { f.detailsDone = YES; return; } // nothing more to find on Deezer
+    if (!hit) { f.detailsDone = YES; return YTMUAnswered; } // nothing more to find on Deezer
 
     if ([hit[@"explicit_lyrics"] isKindOfClass:[NSNumber class]]) f.explicitFlag = [hit[@"explicit_lyrics"] boolValue] ? 1 : 0;
     if (hit[@"id"]) f.deezerId = [NSString stringWithFormat:@"%@", hit[@"id"]];
@@ -622,11 +670,13 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
 
     id albumIdObj = hit[@"album"][@"id"];
     NSString *albumId = albumIdObj ? [NSString stringWithFormat:@"%@", albumIdObj] : nil;
-    if (!albumId.length) return;
+    if (!albumId.length) return YTMUAnswered;
     NSArray *genres; NSNumber *year;
     @synchronized (self) { genres = self.albumGenres[albumId]; year = self.albumYears[albumId]; }
     if (!genres || !year) {
-        NSDictionary *album = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/album/%@", albumId], kDeezerPace, NULL);
+        YTMUAnswer answer;
+        NSDictionary *album = DeezerJSON([NSString stringWithFormat:@"https://api.deezer.com/album/%@", albumId], &answer);
+        if (answer != YTMUAnswered) { f.metadataDone = NO; return answer; } // genres and year come next time
         NSMutableArray *g = [NSMutableArray array];
         for (NSDictionary *gen in ([album[@"genres"][@"data"] isKindOfClass:[NSArray class]] ? album[@"genres"][@"data"] : @[]))
             if ([gen isKindOfClass:[NSDictionary class]] && [gen[@"name"] isKindOfClass:[NSString class]]) [g addObject:[gen[@"name"] lowercaseString]];
@@ -639,11 +689,12 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
     }
     if (genres) f.genres = genres;
     if (year.integerValue > 0) f.year = year.integerValue;
+    return YTMUAnswered;
 }
 
-// Deezer's page for the song's track: nil when Deezer can't be reached.
-- (NSDictionary *)deezerTrack:(YTMUSongFeatures *)f {
-    id reply = GetJSON([NSString stringWithFormat:@"https://api.deezer.com/track/%@", f.deezerId], kDeezerPace, NULL);
+// Deezer's page for the song's track (nil when there's none), and whether Deezer answered.
+- (NSDictionary *)deezerTrack:(YTMUSongFeatures *)f answer:(YTMUAnswer *)answer {
+    id reply = DeezerJSON([NSString stringWithFormat:@"https://api.deezer.com/track/%@", f.deezerId], answer);
     return [reply isKindOfClass:[NSDictionary class]] ? reply : nil;
 }
 
@@ -660,10 +711,19 @@ static const NSTimeInterval kDeezerPace = 0.11; // Deezer allows 50 requests per
 }
 
 // Deezer: BPM, loudness and the rest of the track page (one more request).
-- (void)lookUpDetails:(YTMUSongFeatures *)f {
-    if (!f.metadataDone) [self lookUpMetadata:f];
-    if (!f.detailsDone && f.deezerId.length) [self applyTrack:[self deezerTrack:f] to:f];
+- (YTMUAnswer)lookUpDetails:(YTMUSongFeatures *)f {
+    if (!f.metadataDone) {
+        YTMUAnswer answer = [self lookUpMetadata:f];
+        if (answer != YTMUAnswered) return answer;
+    }
+    if (!f.detailsDone && f.deezerId.length) {
+        YTMUAnswer answer;
+        NSDictionary *track = [self deezerTrack:f answer:&answer];
+        if (answer != YTMUAnswered) return answer;
+        [self applyTrack:track to:f];
+    }
     f.detailsDone = YES;
+    return YTMUAnswered;
 }
 
 #pragma mark Listening
@@ -675,21 +735,17 @@ typedef NS_ENUM(NSInteger, YTMUListened) {
 };
 static const NSInteger kMaxSoundTries = 3;
 
+// A Deezer lookup with no answer: not this time; with no network, no more listening this run.
+static YTMUListened ListenedFor(YTMUAnswer answer) {
+    return answer == YTMUOffline ? YTMUListenedNoNetwork : YTMUListenedLater;
+}
+
 // Deezer's preview links say when they stop working: "…?hdnea=exp=1733750000~acl=…".
 static BOOL PreviewStillWorks(NSString *url) {
     NSRange r = [url ?: @"" rangeOfString:@"exp="];
     if (r.location == NSNotFound) return NO;
     long long expires = [[url substringFromIndex:NSMaxRange(r)] longLongValue];
     return expires > (long long)[[NSDate date] timeIntervalSince1970] + 120;
-}
-
-// The code of Deezer's error reply ({"error": {"code": 800, "message": "no data"}}), 0 when it
-// isn't one.
-static NSInteger DeezerError(NSDictionary *reply) {
-    id error = reply[@"error"];
-    if (!error) return 0;
-    id code = [error isKindOfClass:[NSDictionary class]] ? error[@"code"] : nil;
-    return [code isKindOfClass:[NSNumber class]] && [code integerValue] ? [code integerValue] : -1;
 }
 
 // Whether Deezer's track can't be this song: another length, or another recording.
@@ -771,27 +827,33 @@ static dispatch_semaphore_t ListenSlots(void) {
     // No model, or "Listen to songs" turned off (also while a run is listening): nothing is downloaded.
     if (![YTMUFeatureStore canListen]) return YTMUListenedLater;
     YTMUSoundModel *model = [YTMUSoundModel shared];
-    if (!f.metadataDone) [self lookUpMetadata:f];
+    if (!f.metadataDone) {
+        YTMUAnswer answer = [self lookUpMetadata:f];
+        if (answer != YTMUAnswered) return ListenedFor(answer); // not "not on Deezer"
+    }
     // A preview link that still works is used as it is; else the track page gives a
     // fresh one, and shows whether the match is really this song.
     NSString *link = PreviewStillWorks(f.previewURL) ? f.previewURL : nil;
     for (int round = 0; !link && round < 2; round++) {
         if (!f.deezerId.length) { f.soundDone = YES; return YTMUListenedDone; } // not on Deezer: nothing to listen to
-        NSDictionary *track = [self deezerTrack:f];
-        if (!track) return YTMUListenedNoNetwork;
+        YTMUAnswer answer;
+        NSDictionary *track = [self deezerTrack:f answer:&answer];
+        // Deezer can't be reached, or is too busy (4) or busy (700): later, and no more listening this run.
+        if (answer != YTMUAnswered) return YTMUListenedNoNetwork;
         NSInteger error = DeezerError(track);
-        if (error == 4 || error == 700) return YTMUListenedNoNetwork; // too many requests, or busy: later
         if (error == 800) { // "no data": Deezer no longer has the track, so look the song up again
             if (round) break;
             f.deezerId = nil; f.previewURL = nil;
-            [self lookUpMetadata:f]; // keeps what the song has when nothing is found
+            answer = [self lookUpMetadata:f]; // keeps what the song has when nothing is found
+            if (answer != YTMUAnswered) { f.metadataDone = NO; return ListenedFor(answer); }
             continue;
         }
-        if (error) break; // anything else: a failed try
+        if (error || !track) break; // anything else: a failed try
         if (TrackIsOff(track, f)) {
             if (round) break; // looked up again, and still not it
             [self forgetDeezerMatch:f];
-            [self lookUpMetadata:f];
+            answer = [self lookUpMetadata:f];
+            if (answer != YTMUAnswered) return ListenedFor(answer);
             continue;
         }
         [self applyTrack:track to:f];
@@ -823,12 +885,16 @@ static dispatch_semaphore_t ListenSlots(void) {
 }
 
 // LRCLIB: lyrics excerpt and the instrumental flag.
-- (void)lookUpLyrics:(YTMUSongFeatures *)f {
+- (YTMUAnswer)lookUpLyrics:(YTMUSongFeatures *)f {
     NSInteger status = 0;
     NSString *url = [NSString stringWithFormat:@"https://lrclib.net/api/get?artist_name=%@&track_name=%@", EncParam(f.artist ?: @""), EncParam(f.title ?: @"")];
     NSDictionary *hit = GetJSON(url, 0.1, &status);
+    YTMUAnswer answer = AnswerFor(status); // 404: no exact match, which is an answer
+    if (answer != YTMUAnswered) return answer;
     if (![hit isKindOfClass:[NSDictionary class]]) {
-        NSArray *results = GetJSON([NSString stringWithFormat:@"https://lrclib.net/api/search?q=%@", EncParam([NSString stringWithFormat:@"%@ %@", f.artist ?: @"", f.title ?: @""])], 0.1, NULL);
+        NSArray *results = GetJSON([NSString stringWithFormat:@"https://lrclib.net/api/search?q=%@", EncParam([NSString stringWithFormat:@"%@ %@", f.artist ?: @"", f.title ?: @""])], 0.1, &status);
+        answer = AnswerFor(status);
+        if (answer != YTMUAnswered) return answer;
         NSString *wantTitle = Normalize(f.title);
         for (NSDictionary *r in ([results isKindOfClass:[NSArray class]] ? results : @[])) {
             NSString *title = Normalize(r[@"trackName"]);
@@ -836,7 +902,7 @@ static dispatch_semaphore_t ListenSlots(void) {
         }
     }
     f.lyricsDone = YES;
-    if (![hit isKindOfClass:[NSDictionary class]]) return;
+    if (![hit isKindOfClass:[NSDictionary class]]) return YTMUAnswered;
     if ([hit[@"instrumental"] isKindOfClass:[NSNumber class]]) f.instrumental = [hit[@"instrumental"] boolValue] ? 1 : 0;
     NSString *plain = [hit[@"plainLyrics"] isKindOfClass:[NSString class]] ? hit[@"plainLyrics"] : nil;
     if (plain.length) {
@@ -844,17 +910,21 @@ static dispatch_semaphore_t ListenSlots(void) {
         NSString *flat = [[plain componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
         f.lyrics = flat.length > 800 ? [flat substringToIndex:800] : flat;
     }
+    return YTMUAnswered;
 }
 
 // MusicBrainz: whether the artist is a woman, a man or a group.
-- (void)lookUpGender:(YTMUSongFeatures *)f {
+- (YTMUAnswer)lookUpGender:(YTMUSongFeatures *)f {
     NSString *key = Normalize(f.artist);
-    if (!key.length) { f.genderDone = YES; return; }
+    if (!key.length) { f.genderDone = YES; return YTMUAnswered; }
     NSString *cached;
     @synchronized (self) { cached = self.artistGender[key]; }
     if (!cached) {
         NSString *q = [NSString stringWithFormat:@"artist:\"%@\"", f.artist];
-        NSDictionary *res = GetJSON([NSString stringWithFormat:@"https://musicbrainz.org/ws/2/artist/?fmt=json&limit=1&query=%@", EncParam(q)], 1.1, NULL);
+        NSInteger status = 0;
+        NSDictionary *res = GetJSON([NSString stringWithFormat:@"https://musicbrainz.org/ws/2/artist/?fmt=json&limit=1&query=%@", EncParam(q)], 1.1, &status);
+        YTMUAnswer answer = AnswerFor(status); // MusicBrainz answers 503 when asked too often
+        if (answer != YTMUAnswered) return answer;
         NSDictionary *a = [res[@"artists"] isKindOfClass:[NSArray class]] ? [res[@"artists"] firstObject] : nil;
         cached = @"";
         if (a && [a[@"score"] integerValue] >= 90) {
@@ -867,6 +937,18 @@ static dispatch_semaphore_t ListenSlots(void) {
     }
     f.vocalGender = cached.length ? cached : nil;
     f.genderDone = YES;
+    return YTMUAnswered;
+}
+
+// Lookups that went unanswered too many times in a row: the song keeps what it has, as
+// when nothing is found.
+- (void)giveUpLookups:(YTMULookup)lookups for:(YTMUSongFeatures *)f {
+    if (lookups & (YTMULookupMetadata | YTMULookupDetails)) {
+        f.metadataDone = YES;
+        if ((lookups & YTMULookupDetails) || !f.deezerId.length) f.detailsDone = YES; // no match: nothing more to find
+    }
+    if (lookups & YTMULookupLyrics) f.lyricsDone = YES;
+    if (lookups & YTMULookupGender) f.genderDone = YES;
 }
 
 - (void)enrich:(NSArray<YTMUTrack *> *)tracks gender:(BOOL)includeGender
@@ -890,6 +972,7 @@ static dispatch_semaphore_t ListenSlots(void) {
     __block NSUInteger done = 0;
     __block BOOL returned = NO; // the caller has moved on: no more progress calls
     __block BOOL offline = NO;  // a preview couldn't be downloaded for want of Wi-Fi: no more listening this run
+    __block BOOL noNetwork = NO; // a lookup found no network at all: nothing more is looked up this run
     NSObject *lock = [NSObject new];
     NSOperationQueue *queue = [NSOperationQueue new];
     queue.maxConcurrentOperationCount = 8; // each service is paced on its own, so this only hides waiting
@@ -918,14 +1001,35 @@ static dispatch_semaphore_t ListenSlots(void) {
                 mine = ![self.inFlight containsObject:vid];
                 if (mine) [self.inFlight addObject:vid];
             }
-            BOOL hear = NO;
-            if (mine) {
-                BOOL looked = NO;
-                if ((lookups & YTMULookupMetadata) && !f.metadataDone) { [self lookUpMetadata:f]; looked = YES; }
-                if ((lookups & YTMULookupDetails) && !f.detailsDone) { [self lookUpDetails:f]; looked = YES; }
-                if ((lookups & YTMULookupLyrics) && !f.lyricsDone) { [self lookUpLyrics:f]; looked = YES; }
-                if ((lookups & YTMULookupGender) && !f.genderDone) { [self lookUpGender:f]; looked = YES; }
-                hear = (lookups & YTMULookupSound) && !f.soundDone;
+            BOOL hear = NO, counted = mine;
+            BOOL skip;
+            @synchronized (lock) { skip = noNetwork; }
+            if (mine && skip) { // no network: left for a later run, nothing counted
+                counted = NO;
+                @synchronized (self) { [self.inFlight removeObject:vid]; }
+            } else if (mine) {
+                BOOL looked = NO, deezerFailed = NO;
+                YTMUAnswer worst = YTMUAnswered, answer;
+                if ((lookups & YTMULookupMetadata) && !f.metadataDone) {
+                    answer = [self lookUpMetadata:f]; looked = YES;
+                    worst = MAX(worst, answer); deezerFailed = answer != YTMUAnswered;
+                }
+                if (worst != YTMUOffline && !deezerFailed && (lookups & YTMULookupDetails) && !f.detailsDone) {
+                    answer = [self lookUpDetails:f]; looked = YES; worst = MAX(worst, answer);
+                }
+                if (worst != YTMUOffline && (lookups & YTMULookupLyrics) && !f.lyricsDone) {
+                    answer = [self lookUpLyrics:f]; looked = YES; worst = MAX(worst, answer);
+                }
+                if (worst != YTMUOffline && (lookups & YTMULookupGender) && !f.genderDone) {
+                    answer = [self lookUpGender:f]; looked = YES; worst = MAX(worst, answer);
+                }
+                // No answer isn't "nothing found": the song is looked up again later, and given up
+                // on after a few tries in a row; with no network at all the run stops looking up.
+                if (worst == YTMUOffline) @synchronized (lock) { noNetwork = YES; }
+                else if (worst == YTMUNoAnswer && ++f.lookupTries >= kMaxLookupTries) [self giveUpLookups:lookups for:f];
+                else if (worst == YTMUAnswered && looked) f.lookupTries = 0;
+                counted = !NeedsLookup(f, lookups & ~(YTMULookupSound | YTMULookupSoundAlongside)); // left for later: not counted
+                hear = worst != YTMUOffline && (lookups & YTMULookupSound) && !f.soundDone;
                 if (looked || !hear) [self recompute:f]; // in use from now on, while the song waits to be heard
                 @synchronized (self) { [self.inFlight removeObject:vid]; self.dirty = YES; }
                 if (hear) {
@@ -933,7 +1037,7 @@ static dispatch_semaphore_t ListenSlots(void) {
                     // stopped (or, alongside, moved on) before its turn.
                     [listening addOperationWithBlock:^{
                         BOOL go, again = NO;
-                        @synchronized (lock) { go = !offline && (waitToListen || !returned); }
+                        @synchronized (lock) { go = !offline && !noNetwork && (waitToListen || !returned); }
                         if (go && shouldStop && shouldStop()) go = NO;
                         if (go) @synchronized (self) {
                             again = !f.soundDone && ![self.inFlight containsObject:vid];
@@ -949,7 +1053,7 @@ static dispatch_semaphore_t ListenSlots(void) {
                     }];
                 }
             }
-            if (!hear || !waitToListen) finished(f, mine);
+            if (!hear || !waitToListen) finished(f, counted);
         }];
     }
     // Wait for all of them, or until told to stop.

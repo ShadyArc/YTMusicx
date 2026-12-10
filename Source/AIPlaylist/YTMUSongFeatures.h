@@ -42,6 +42,7 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 // Listened to, or given up on (not on Deezer, or 3 failed tries); sound is nil when given up on.
 @property (nonatomic) BOOL soundDone;
 @property (nonatomic) NSInteger soundTries;          // failed tries so far: a preview that couldn't be had or used
+@property (nonatomic) NSInteger lookupTries;         // lookups that got no answer (a service down or too busy); given up on at 3
 @property (atomic, copy) NSString *deezerId;      // Deezer track, once found
 @property (nonatomic) NSUInteger duration;           // length on YouTube Music in seconds, 0 = unknown
 @property (atomic, copy) NSString *version;       // which recording: "live", "remix", "sped up"…; "" = the usual one

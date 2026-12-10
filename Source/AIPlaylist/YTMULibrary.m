@@ -284,6 +284,9 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
             } shouldStop:stop each:^(YTMUSongFeatures *f) {
                 [self noteAnalyzed:f];
             }];
+            // Songs whose lookups got no answer (no network, a service down) are left for a later run.
+            self.analyzed = [store enrichedCountFor:tracks];
+            [self postProgress];
             // Then listening, in the same order, once the details are in: it takes
             // longer, and it waits for Wi-Fi.
             if (!self.stopRequested && !self.foreground && [YTMUFeatureStore canListen]) {
