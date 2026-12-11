@@ -435,7 +435,7 @@ static UIView *SongRow(YTMUSongFeatures *f) {
 }
 
 - (void)showInsights:(YTMULibraryInsights *)in {
-    BOOL any = in.analyzedCount > 0 || in.listenedCount > 0;
+    BOOL any = in.analyzedCount > 0 || in.listenedCount > 0 || in.unheardCount > 0;
     self.soundHeader.hidden = !any;
     self.footnote.hidden = !any;
     [self.genresCard setRows:BarRows(in.genres)];
@@ -454,6 +454,12 @@ static UIView *SongRow(YTMUSongFeatures *f) {
             [sound addObject:FactRow(@"music.mic", [NSString stringWithFormat:@"Of the songs with a clear lead voice, %@ are sung by women and %@ by men.",
                                                     Percent(in.femaleShare), Percent(1 - in.femaleShare)])];
     }
+    // Songs it can't hear: matched on their details only.
+    if (in.unheardCount)
+        [sound addObject:FactRow(@"speaker.slash",
+                                 [NSString stringWithFormat:@"It can't hear %@ %@: Deezer has no preview of %@. %@ matched on %@ details only.",
+                                  Number(in.unheardCount), in.unheardCount == 1 ? @"song" : @"songs", in.unheardCount == 1 ? @"it" : @"them",
+                                  in.unheardCount == 1 ? @"It's" : @"They're", in.unheardCount == 1 ? @"its" : @"their"])];
     [self.soundCard setRows:sound];
     [self.decadesCard setRows:BarRows(in.decades)];
     [self.languagesCard setRows:BarRows(in.languages)];

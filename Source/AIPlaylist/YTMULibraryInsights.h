@@ -30,6 +30,7 @@
 
 // What the music model heard, from every song it has listened to (looked up or not).
 @property (nonatomic, readonly) NSUInteger listenedCount;
+@property (nonatomic, readonly) NSUInteger unheardCount;  // tried, but it can't hear them: no preview to listen to
 @property (nonatomic, readonly) NSArray<YTMUInsightRow *> *styles;     // each song's top style ("House"), top 5, most first
 @property (nonatomic, readonly) NSArray<YTMUInsightRow *> *soundMoods; // songs that sound danceable, relaxed, happy, sad, party or intense: top 4, most first
 @property (nonatomic, readonly) double femaleShare;                    // of the songs with a singer it's sure of, sung by women; -1 = unknown

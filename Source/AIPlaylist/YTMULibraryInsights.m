@@ -84,10 +84,18 @@ static NSArray<YTMUInsightRow *> *Rows(NSDictionary<NSString *, NSNumber *> *cou
                                                         @"sad": @"Sad", @"party": @"Party", @"aggressive": @"Intense"};
     NSMutableDictionary<NSString *, NSNumber *> *styles = [NSMutableDictionary dictionary], *moods = [NSMutableDictionary dictionary];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
-    NSUInteger heard = 0, withStyle = 0, singers = 0, women = 0, electronicKnown = 0, electronic = 0;
+    NSUInteger heard = 0, unheard = 0, withStyle = 0, singers = 0, women = 0, electronicKnown = 0, electronic = 0;
+    NSMutableSet<NSString *> *unheardSeen = [NSMutableSet set];
     for (YTMUSongFeatures *f in songs) {
         YTMUSoundLabels *s = f.sound;
-        if (!s) continue;
+        if (!s) {
+            // Tried, but nothing to listen to (no preview found).
+            if (f.soundDone && !(f.videoId.length && [unheardSeen containsObject:f.videoId])) {
+                unheard++;
+                if (f.videoId.length) [unheardSeen addObject:f.videoId];
+            }
+            continue;
+        }
         if (f.videoId.length) {
             if ([seen containsObject:f.videoId]) continue;
             [seen addObject:f.videoId];
@@ -102,6 +110,7 @@ static NSArray<YTMUInsightRow *> *Rows(NSDictionary<NSString *, NSNumber *> *cou
         if (e >= 0) { electronicKnown++; if (e >= 0.5) electronic++; }
     }
     _listenedCount = heard;
+    _unheardCount = unheard;
     _styles = Rows(styles, withStyle, 5, NO, nil);
     _soundMoods = Rows(moods, heard, 4, NO, nil);
     _femaleShare = singers ? (double)women / singers : -1;
