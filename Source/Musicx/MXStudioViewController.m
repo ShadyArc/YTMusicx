@@ -1481,6 +1481,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
         if (weakSelf.generation != token) return;
 
         YTMUPlaylistEngine *engine = [[YTMUPlaylistEngine alloc] initWithLibrary:tracks];
+        engine.playlistLabels = [[YTMULibrary shared] playlistLabels]; // their own playlists, by name
         weakSelf.buildingEngine = engine;
         if (weakSelf.generation != token) return; // cancelled just now
         NSArray *items = [engine buildFor:query progress:^(NSString *text, double fraction) {
@@ -1833,6 +1834,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
             if (!current || !self.view.window) return;
             self.saved = YES;
             self.savedPlaylistId = playlistId;
+            [YTMUInnerTube noteMadePlaylist:playlistId]; // never read back as one of theirs
             [MXDream success];
             [self rebuildHero];
             [MXToast show:@"Saved to your library ✨" in:self.view];

@@ -54,4 +54,12 @@
 
 // Genre words and the metadata genres they match.
 + (NSArray<NSString *> *)genreSynonyms:(NSString *)genre;
+
+// The part of the day a request names: 0 night, 1 morning, 2 afternoon, 3 evening
+// (YTMUDayPart), -1 none. "morning coffee", "late night drive", "dinner", "3am".
++ (NSInteger)dayPartIn:(NSString *)prompt;
+
+// Their playlists whose name the request uses: every word of the name that says something
+// (not "my", "playlist", numbers or emoji) is in the request. "gym songs" -> "Gym 💪".
++ (NSArray<NSString *> *)playlistNames:(NSArray<NSString *> *)names matching:(NSString *)prompt;
 @end

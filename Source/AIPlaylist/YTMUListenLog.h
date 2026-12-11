@@ -22,9 +22,18 @@
 // each fading by half every 60 days. Skipping a song the first time it's heard counts 0.4.
 @property (nonatomic) double skipWeight;
 @property (nonatomic) NSTimeInterval lastSkip; // the latest of those skips, 0 when none
+// Real listens (full or partial, someone there, not tried out) by part of the day,
+// indexed by YTMUDayPart; nil when none.
+@property (nonatomic, copy) NSArray<NSNumber *> *dayParts;
 @property (nonatomic) NSTimeInterval lastFull;
 - (NSUInteger)attended;  // full + partial
 @end
+
+// Parts of the day, by the phone's clock: night 21-4, morning 5-11, afternoon 12-16, evening 17-20.
+typedef NS_ENUM(NSInteger, YTMUDayPart) {
+    YTMUDayPartNone = -1, YTMUDayPartNight = 0, YTMUDayPartMorning, YTMUDayPartAfternoon, YTMUDayPartEvening,
+};
+FOUNDATION_EXPORT YTMUDayPart YTMUDayPartAt(NSTimeInterval time);
 
 // Posted on the main queue each time a play is recorded.
 extern NSString *const YTMUListenLogDidRecordNotification;

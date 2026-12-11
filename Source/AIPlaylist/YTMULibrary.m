@@ -3,6 +3,7 @@
 #import "YTMUSongFeatures.h"
 #import "YTMUListenLog.h"
 #import "YTMUSoundModel.h"
+#import "YTMUTasteMemory.h"
 
 NSString *const YTMULibraryProgressNotification = @"YTMULibraryProgressNotification";
 
@@ -23,6 +24,8 @@ static const NSUInteger kRecentCount = 5;
 @property (atomic) NSUInteger analyzed, total, foreground, listened;
 @property (atomic) NSTimeInterval lastPost;
 @property (nonatomic, strong) NSObject *loadLock;
+@property (nonatomic, copy) NSDictionary<NSString *, NSArray<NSString *> *> *labels; // their playlists
+@property (nonatomic) BOOL readingLabels;
 @property (atomic, copy) NSString *lastProblem;
 @property (atomic) NSTimeInterval runStart;            // when this run started looking songs up
 @property (atomic) NSUInteger doneThisRun;
@@ -136,6 +139,37 @@ static const NSUInteger kRecentCount = 5;
     return [dir stringByAppendingPathComponent:@"library.plist"];
 }
 
+- (NSString *)playlistsPath {
+    return [[[self savePath] stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"playlists.plist"];
+}
+
+- (NSDictionary<NSString *, NSArray<NSString *> *> *)playlistLabels {
+    @synchronized (self) {
+        if (!self.labels) {
+            NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:[self playlistsPath]];
+            self.labels = [saved isKindOfClass:[NSDictionary class]] ? saved : @{};
+        }
+        // Playlists Musicx saved before it kept their ids: known by the names in its Recent list.
+        NSMutableDictionary *theirs = [self.labels mutableCopy];
+        for (NSDictionary *session in [YTMUTasteMemory shared].sessions)
+            if ([session[@"name"] isKindOfClass:[NSString class]]) [theirs removeObjectForKey:session[@"name"]];
+        return theirs.count ? theirs : nil;
+    }
+}
+
+// Their playlists, read again after the library: a few dozen requests, so in the background.
+- (void)refreshPlaylistLabels {
+    @synchronized (self) { if (self.readingLabels) return; self.readingLabels = YES; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSDictionary *labels = [YTMUInnerTube fetchPlaylistLabels];
+        @synchronized (self) {
+            self.readingLabels = NO;
+            if (labels) self.labels = labels;
+        }
+        if (labels) [labels writeToFile:[self playlistsPath] atomically:YES];
+    });
+}
+
 - (BOOL)hasSavedCopy {
     return self.cached != nil || [[NSFileManager defaultManager] fileExistsAtPath:[self savePath]];
 }
@@ -196,6 +230,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
         [YTMUInnerTube carryLikesInto:fresh dates:dates unliked:unliked now:now.timeIntervalSince1970 cap:kMaxLibraryTracks];
         [d setObject:dates forKey:kLikeDatesKey];
         [d setObject:unliked forKey:kUnlikedKey];
+        [self refreshPlaylistLabels];
         self.cached = fresh;
         self.loadedAt = now;
         [self writeSavedCopy:fresh at:now];

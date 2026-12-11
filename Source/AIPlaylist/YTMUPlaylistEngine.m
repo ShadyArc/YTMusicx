@@ -41,6 +41,8 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
 @property (nonatomic, copy) NSString *recordingKey;        // the recording (YTMUSongCopies): copies of it are this song
 @property (nonatomic) double heardNear;                // how close it sounds to the songs named or their favourites, 0-1 in this pool; -1 not known
 @property (nonatomic) double heardMood;                // how well its sound fits the moods asked for; -1 not compared
+@property (nonatomic, copy) NSString *playlistName;    // in their playlist of this name, which the request used
+@property (nonatomic) double dayLift;                  // how much more than usual they play it at the part of day asked for, -1...1
 @end
 
 @implementation YTMUPlaylistItem
@@ -71,6 +73,11 @@ static YTMUListenStats *StatsOf(YTMUTrack *t) {
         sum.full += s.full; sum.partial += s.partial; sum.skips += s.skips;
         sum.sampled += s.sampled; sum.unattended += s.unattended;
         sum.lastFull = MAX(sum.lastFull, s.lastFull);
+        if (s.dayParts.count == 4) {
+            NSMutableArray *parts = [(sum.dayParts ?: @[@0, @0, @0, @0]) mutableCopy];
+            for (NSUInteger p = 0; p < 4; p++) parts[p] = @([parts[p] unsignedIntegerValue] + [s.dayParts[p] unsignedIntegerValue]);
+            sum.dayParts = parts;
+        }
     }
     // A full listen of any copy cancels the skips of the others before it.
     for (NSString *vid in vids) {
@@ -571,6 +578,29 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         for (NSNumber *i in [order subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)8, order.count))])
             [named addObject:items[i.unsignedIntegerValue].features.sound];
     }
+    // Their playlists the request names: their songs, and how those sound.
+    NSMutableDictionary<NSString *, NSString *> *inPlaylist = [NSMutableDictionary dictionary];
+    for (NSString *name in [YTMUVibeInterpreter playlistNames:self.playlistLabels.allKeys matching:q.prompt])
+        for (NSString *vid in self.playlistLabels[name]) if (!inPlaylist[vid]) inPlaylist[vid] = name;
+    for (NSUInteger i = 0; i < n; i++) {
+        items[i].playlistName = nil;
+        YTMUTrack *t = items[i].track;
+        for (NSString *vid in [@[t.videoId ?: @""] arrayByAddingObjectsFromArray:t.otherCopies ?: @[]])
+            if (inPlaylist[vid]) { items[i].playlistName = inPlaylist[vid]; break; }
+        if (items[i].playlistName && items[i].features.sound.fingerprint && named.count < 16) [named addObject:items[i].features.sound];
+    }
+    // Time of day: the part asked for, else now (counting less). Against how much they listen
+    // at that time overall, from the songs in this pool.
+    NSInteger askedPart = [YTMUVibeInterpreter dayPartIn:q.prompt];
+    NSInteger part = askedPart >= 0 ? askedPart : YTMUDayPartAt([[NSDate date] timeIntervalSince1970]);
+    double partAll = 0, totalAll = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        NSArray *parts = StatsOf(items[i].track).dayParts;
+        if (parts.count != 4) continue;
+        for (NSNumber *c in parts) totalAll += c.doubleValue;
+        partAll += [parts[part] doubleValue];
+    }
+    double usual = (partAll + 1) / (totalAll + 4);
     for (YTMUPlaylistItem *s in self.seedItems) {
         YTMUSoundLabels *heard = s.features.sound;
         if (heard.fingerprint) [named addObject:heard];
@@ -653,6 +683,8 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         // their songs agree on.
         if (it.pickRank) extra += 0.15 * (1 - MIN(49.0, it.pickRank - 1.0) / 50.0);
         if (it.radioVotes >= 2) extra += 0.08 * MIN(3, it.radioVotes - 1);
+        // In their playlist whose name the request used.
+        if (it.playlistName) extra += 0.4;
         // Near the top of a YouTube Music search made from the request.
         if (it.searchRank) extra += 0.12 * (1 - MIN(25.0, (double)it.searchRank - 1) / 25.0);
 
@@ -662,6 +694,16 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         } else {
             it.match = words + 0.30 * fitScore + extra;
             it.score = it.match + [self personalScore:it];
+        }
+        // Played more (or less) than usual at this time of day, once there are a few listens.
+        it.dayLift = 0;
+        NSArray *parts = StatsOf(it.track).dayParts;
+        double heardTotal = 0;
+        for (NSNumber *c in parts) heardTotal += c.doubleValue;
+        if (parts.count == 4 && heardTotal >= 3) {
+            double share = ([parts[part] doubleValue] + 0.5) / (heardTotal + 2);
+            it.dayLift = MAX(-1.0, MIN(1.0, log2(share / usual))) * MIN(1.0, heardTotal / 6);
+            it.score += (askedPart >= 0 ? 0.15 : 0.06) * it.dayLift;
         }
     }
     free(sims);
@@ -677,7 +719,11 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     YTMUTrack *t = it.track;
     YTMUVibeQuery *q = self.query;
     NSString *sounds = nil;
-    if (it.heardNear >= 0.6) sounds = self.seedItems.count ? @"sounds like the songs you named" : q.favorites ? @"sounds like your favourites" : nil;
+    NSString *list = nil;
+    for (NSString *name in [YTMUVibeInterpreter playlistNames:self.playlistLabels.allKeys matching:q.prompt]) { list = name; break; }
+    if (it.heardNear >= 0.6) sounds = self.seedItems.count ? @"sounds like the songs you named"
+                                    : list ? [NSString stringWithFormat:@"sounds like your “%@” playlist", list]
+                                    : q.favorites ? @"sounds like your favourites" : nil;
     if (!sounds && it.heardMood >= 0.6 && q.moods.count) sounds = [@"sounds " stringByAppendingString:q.moods.firstObject];
     if (it.discovery) {
         if (it.pickRank) return @"New: one of YouTube Music's picks for you";
@@ -686,6 +732,10 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         return @"New to you";
     }
     if (it.secondChance) return @"Second chance: skipped before, never heard through";
+    if (it.playlistName) return [NSString stringWithFormat:@"In your “%@” playlist", it.playlistName];
+    NSInteger askedPart = [YTMUVibeInterpreter dayPartIn:q.prompt];
+    if (askedPart >= 0 && it.dayLift >= 0.5)
+        return [@"You often play it " stringByAppendingString:@[@"at night", @"in the morning", @"in the afternoon", @"in the evening"][askedPart]];
     if (t.replayRank) return @"In your Replay Mix";
     YTMUListenStats *ls = StatsOf(t);
     if (ls.full >= 2) return [NSString stringWithFormat:@"You played it through %lu times", (unsigned long)ls.full];

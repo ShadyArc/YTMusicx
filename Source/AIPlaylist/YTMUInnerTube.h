@@ -82,6 +82,15 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 
 + (BOOL)deletePlaylist:(NSString *)playlistId error:(NSError **)error;
 
+// Their library's playlists in a browse page: @[@{@"title", @"id"}], without Liked Music,
+// Episodes for Later, repeats or the ids in skip.
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)playlistsIn:(id)page skipping:(NSSet<NSString *> *)skip;
+// Their playlists and the songs in each (name -> video ids), at most 30 playlists of
+// 300 songs; Musicx's own playlists are left out. Blocking.
++ (NSDictionary<NSString *, NSArray<NSString *> *> *)fetchPlaylistLabels;
+// Remembers a playlist the studio saved, so it's never read back as theirs.
++ (void)noteMadePlaylist:(NSString *)playlistId;
+
 // Puts the songs in the private "Musicx preview" playlist, replacing the last one,
 // and returns its ID. Used to play a made playlist without saving it.
 + (NSString *)replacePreviewPlaylistWith:(NSArray<NSString *> *)videoIds error:(NSError **)error;

@@ -22,6 +22,8 @@ extern NSString *const YTMULibraryProgressNotification;
 - (NSArray<YTMUTrack *> *)load:(NSError **)error progress:(void (^)(NSString *text))progress;
 - (NSArray<YTMUTrack *> *)load:(NSError **)error;
 - (BOOL)hasSavedCopy;       // read before, in this run or an earlier one
+// Their own playlists, name -> video ids, as last read (with the library, in the background); nil until read once.
+- (NSDictionary<NSString *, NSArray<NSString *> *> *)playlistLabels;
 - (NSString *)loadingText;  // while fetching for someone who waits, e.g. "Reading your music… 300 liked", else nil
 
 // Looks up every song not looked up yet, most played first, then has the music

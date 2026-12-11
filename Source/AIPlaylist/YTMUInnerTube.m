@@ -604,6 +604,68 @@ static BOOL gSongsFilterRejected = NO;
 }
 
 static NSString *const kPreviewPlaylistKey = @"MXPreviewPlaylistId";
+static NSString *const kMadePlaylistsKey = @"MXMadePlaylistIds";
+
+static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *seen, NSSet *skip, int depth) {
+    if (depth > 40) return;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *d = node;
+        for (NSString *key in d) {
+            id v = d[key];
+            if ([key hasSuffix:@"ItemRenderer"] && [v isKindOfClass:[NSDictionary class]] && [v[@"title"] isKindOfClass:[NSDictionary class]]) {
+                NSMutableArray *texts = [NSMutableArray array];
+                YTMUCollectTexts(v[@"title"], texts, 0);
+                NSString *title = [[texts componentsJoinedByString:@" "] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                NSString *browse = YTMUFirstString(v[@"navigationEndpoint"], @"browseId", 0);
+                NSString *pid = [browse hasPrefix:@"VL"] ? [browse substringFromIndex:2] : YTMUFirstString(v, @"playlistId", 0);
+                if (title.length && pid.length && ![pid isEqualToString:@"LM"] && ![pid isEqualToString:@"SE"] &&
+                    ![skip containsObject:pid] && ![seen containsObject:pid]) {
+                    [seen addObject:pid];
+                    [out addObject:@{@"title": title, @"id": pid}];
+                }
+                continue;
+            }
+            YTMUCollectPlaylists(v, out, seen, skip, depth + 1);
+        }
+    } else if ([node isKindOfClass:[NSArray class]]) {
+        for (id v in node) YTMUCollectPlaylists(v, out, seen, skip, depth + 1);
+    }
+}
+
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)playlistsIn:(id)page skipping:(NSSet<NSString *> *)skip {
+    NSMutableArray *out = [NSMutableArray array];
+    YTMUCollectPlaylists(page, out, [NSMutableSet set], skip ?: [NSSet set], 0);
+    return out;
+}
+
++ (void)noteMadePlaylist:(NSString *)playlistId {
+    if (!playlistId.length) return;
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSMutableArray *made = [([d arrayForKey:kMadePlaylistsKey] ?: @[]) mutableCopy];
+    if (![made containsObject:playlistId]) [made addObject:playlistId];
+    if (made.count > 500) [made removeObjectsInRange:NSMakeRange(0, made.count - 500)];
+    [d setObject:made forKey:kMadePlaylistsKey];
+}
+
++ (NSDictionary<NSString *, NSArray<NSString *> *> *)fetchPlaylistLabels {
+    NSDictionary *page = [self post:@"browse" body:@{@"browseId": @"FEmusic_liked_playlists"} error:nil];
+    if (!page) return nil;
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSMutableSet *skip = [NSMutableSet setWithArray:[d arrayForKey:kMadePlaylistsKey] ?: @[]];
+    if ([d stringForKey:kPreviewPlaylistKey]) [skip addObject:[d stringForKey:kPreviewPlaylistKey]];
+    NSArray *lists = [self playlistsIn:page skipping:skip];
+    NSMutableDictionary *labels = [NSMutableDictionary dictionary];
+    for (NSDictionary *pl in [lists subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)30, lists.count))]) {
+        if ([pl[@"title"] isEqualToString:@"Musicx preview"]) continue;
+        NSArray<YTMUTrack *> *songs = [self browse:[@"VL" stringByAppendingString:pl[@"id"]] source:@"playlist" maxTracks:300 page:nil error:nil];
+        NSMutableArray *ids = [NSMutableArray array];
+        for (YTMUTrack *t in songs) if (t.videoId) [ids addObject:t.videoId];
+        if (!ids.count) continue;
+        NSString *name = pl[@"title"];
+        labels[name] = labels[name] ? [labels[name] arrayByAddingObjectsFromArray:ids] : ids;
+    }
+    return labels;
+}
 
 // One private playlist that holds whatever the studio is playing. Each new one replaces
 // the last, so the library never fills up with previews.

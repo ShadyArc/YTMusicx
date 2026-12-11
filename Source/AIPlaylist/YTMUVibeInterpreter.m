@@ -988,6 +988,61 @@ static NSString *EraText(YTMUVibeQuery *q) {
     return code.length ? LanguageNames()[code.lowercaseString] : nil;
 }
 
++ (NSInteger)dayPartIn:(NSString *)prompt {
+    NSString *p = prompt.lowercaseString ?: @"";
+    // A clock time: "3am", "7 am", "10pm".
+    NSRegularExpression *clock = [NSRegularExpression regularExpressionWithPattern:@"\\b(\\d{1,2})\\s?(am|pm)\\b" options:0 error:nil];
+    NSTextCheckingResult *m = [clock firstMatchInString:p options:0 range:NSMakeRange(0, p.length)];
+    if (m) {
+        NSInteger h = [[p substringWithRange:[m rangeAtIndex:1]] integerValue] % 12;
+        if ([[p substringWithRange:[m rangeAtIndex:2]] isEqualToString:@"pm"]) h += 12;
+        return h >= 5 && h <= 11 ? 1 : h >= 12 && h <= 16 ? 2 : h >= 17 && h <= 20 ? 3 : 0;
+    }
+    NSArray<NSArray *> *words = @[@[@1, @"\\b(morning|mornings|sunrise|breakfast|wake up|waking up)\\b"],
+                                  @[@2, @"\\b(afternoon|afternoons|lunch|midday)\\b"],
+                                  @[@3, @"\\b(evening|evenings|sunset|dusk|dinner|after work)\\b"],
+                                  @[@0, @"\\b(night|nights|late night|midnight|bedtime|tonight|after dark)\\b"]];
+    for (NSArray *w in words)
+        if ([p rangeOfString:w[1] options:NSRegularExpressionSearch].location != NSNotFound) return [w[0] integerValue];
+    return -1;
+}
+
+static NSArray<NSString *> *NameWords(NSString *text) {
+    NSMutableArray *out = [NSMutableArray array];
+    NSMutableString *cur = [NSMutableString string];
+    NSString *lower = text.lowercaseString ?: @"";
+    NSCharacterSet *letters = [NSCharacterSet alphanumericCharacterSet];
+    for (NSUInteger i = 0; i <= lower.length; i++) {
+        unichar c = i < lower.length ? [lower characterAtIndex:i] : ' ';
+        if ([letters characterIsMember:c]) { [cur appendFormat:@"%C", c]; continue; }
+        if (cur.length) { [out addObject:[cur copy]]; [cur setString:@""]; }
+    }
+    return out;
+}
+
++ (NSArray<NSString *> *)playlistNames:(NSArray<NSString *> *)names matching:(NSString *)prompt {
+    static NSSet *filler; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        filler = [NSSet setWithArray:@[@"my", @"playlist", @"playlists", @"song", @"songs", @"music", @"mix", @"the", @"a", @"an",
+                                       @"of", @"for", @"and", @"to", @"in", @"on", @"new", @"untitled"]];
+    });
+    NSSet *asked = [NSSet setWithArray:NameWords(prompt)];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *name in names) {
+        NSMutableArray *meaning = [NSMutableArray array];
+        for (NSString *w in NameWords(name)) {
+            if ([filler containsObject:w]) continue;
+            if ([w rangeOfString:@"^\\d+$" options:NSRegularExpressionSearch].location != NSNotFound) continue;
+            [meaning addObject:w];
+        }
+        if (!meaning.count) continue;
+        BOOL all = YES;
+        for (NSString *w in meaning) if (![asked containsObject:w]) { all = NO; break; }
+        if (all && ![out containsObject:name]) [out addObject:name];
+    }
+    return out;
+}
+
 + (NSArray<NSString *> *)genreSynonyms:(NSString *)genre {
     return Genres()[genre] ?: @[genre];
 }

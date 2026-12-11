@@ -116,6 +116,16 @@ static NSString *Kind(NSDictionary *p) { return [p[@"k"] isKindOfClass:[NSString
 
 static const double kSkipHalfLifeDays = 60, kFirstHearingSkip = 0.4;
 
+YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:time];
+    double local = time + [[NSTimeZone localTimeZone] secondsFromGMTForDate:date];
+    NSInteger hour = (NSInteger)floor(fmod(fmod(local, 86400) + 86400, 86400) / 3600);
+    if (hour >= 5 && hour <= 11) return YTMUDayPartMorning;
+    if (hour >= 12 && hour <= 16) return YTMUDayPartAfternoon;
+    if (hour >= 17 && hour <= 20) return YTMUDayPartEvening;
+    return YTMUDayPartNight;
+}
+
 + (NSDictionary<NSString *, YTMUListenStats *> *)statsFromPlays:(NSArray<NSDictionary *> *)plays now:(NSTimeInterval)now {
     NSMutableDictionary<NSString *, YTMUListenStats *> *stats = [NSMutableDictionary dictionary];
     // Per song, the skip days since its last full listen: day -> weight (the most a skip that day counts).
@@ -131,6 +141,12 @@ static const double kSkipHalfLifeDays = 60, kFirstHearingSkip = 0.4;
         if ([p[@"y"] boolValue]) { s.tried++; continue; } // trying it out: neither a skip nor taste
         NSString *k = Kind(p);
         NSTimeInterval t = [p[@"t"] doubleValue];
+        if ([k isEqualToString:@"full"] || [k isEqualToString:@"partial"]) {
+            NSMutableArray *parts = [(s.dayParts ?: @[@0, @0, @0, @0]) mutableCopy];
+            YTMUDayPart part = YTMUDayPartAt(t);
+            parts[part] = @([parts[part] unsignedIntegerValue] + 1);
+            s.dayParts = parts;
+        }
         if ([k isEqualToString:@"full"]) {
             s.full++; s.lastFull = MAX(s.lastFull, t);
             [skipDays removeObjectForKey:vid]; // listened through: earlier skips no longer count

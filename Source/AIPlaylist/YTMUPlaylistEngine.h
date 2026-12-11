@@ -31,6 +31,9 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 // language unknown), then loosens mood limits, and says so in shortfallNote.
 // Keeps its scored candidates so refinements tweak instead of starting over.
 @interface YTMUPlaylistEngine : NSObject
+// Their own playlists, name -> video ids (YTMULibrary). A request using a playlist's name
+// favours its songs and songs that sound like them.
+@property (nonatomic, copy) NSDictionary<NSString *, NSArray<NSString *> *> *playlistLabels;
 
 - (instancetype)initWithLibrary:(NSArray<YTMUTrack *> *)library;
 
