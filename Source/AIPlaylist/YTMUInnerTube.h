@@ -12,6 +12,9 @@
 @property (nonatomic) NSUInteger duration;       // length in seconds, 0 = unknown
 @property (nonatomic, copy) NSString *kind;      // "song" (the audio), "video" (a music video or upload), nil unknown
 @property (nonatomic, copy) NSArray<NSString *> *otherCopies; // ids of copies merged into this one (YTMUSongCopies), not saved
+@property (nonatomic) NSUInteger likedRank;      // place in the liked songs, newest first (1 = liked last), 0 = not liked or order unknown
+@property (nonatomic) NSTimeInterval likedSince; // when the like was first seen; 0 = from before it started watching
+@property (nonatomic) NSTimeInterval unlikedAt;  // when it was seen no longer liked, 0 = never
 @property (nonatomic) NSUInteger pickRank;       // place in YouTube Music's own picks for them (Discover Mix, My Supermix), 0 = not in them; not saved
 - (NSDictionary *)dictionaryValue;
 + (instancetype)trackWithDictionary:(NSDictionary *)dict;
@@ -48,6 +51,14 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 // Liked songs, then the history (newest first, so each song gets its recentRank), then the
 // songs of YouTube Music's Replay Mix (their replayRank; ones not already there join as history).
 + (NSArray<YTMUTrack *> *)mergeLiked:(NSArray<YTMUTrack *> *)liked history:(NSArray<YTMUTrack *> *)history replay:(NSArray<YTMUTrack *> *)replay;
+// Liked songs are listed newest first, so each gets its likedRank, unless the list is
+// sorted A to Z, which says nothing about when.
++ (BOOL)looksAlphabetical:(NSArray<YTMUTrack *> *)tracks;
+// From the last library to a fresh one: when each like was first seen, and songs no longer
+// liked (into unliked, video id -> when; kept a year). Unlikes are only noted when the fresh
+// liked list looks complete: not cut at cap, and not much shorter than before.
++ (void)carryLikesFrom:(NSArray<YTMUTrack *> *)previous into:(NSArray<YTMUTrack *> *)fresh now:(NSTimeInterval)now
+               unliked:(NSMutableDictionary<NSString *, NSNumber *> *)unliked cap:(NSUInteger)cap;
 // The Replay Mix's playlist id on the home page's JSON, or nil.
 + (NSString *)replayPlaylistIdIn:(id)home;
 // Discover Mix and My Supermix (YouTube Music's picks for them) on the home page's JSON: their

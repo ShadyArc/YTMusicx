@@ -7,6 +7,7 @@
 NSString *const YTMULibraryProgressNotification = @"YTMULibraryProgressNotification";
 
 static const NSUInteger kMaxLibraryTracks = 2500;
+static NSString *const kUnlikedKey = @"MXUnlikedSongs"; // video id -> when it was seen no longer liked
 static const NSTimeInterval kLibraryMaxAge = 30 * 60;           // refreshed in the background after this
 static const NSTimeInterval kSavedCopyMaxAge = 3 * 24 * 60 * 60; // older than this: wait for a fresh copy
 static NSString *const kStartedKey = @"YTMUAIPlaylistAnalysisStarted";
@@ -187,6 +188,12 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
     if (!quiet) { self.fetchText = nil; [self postProgress]; }
     if (fresh.count) {
         NSDate *now = [NSDate date];
+        // When each like was first seen, and songs no longer liked, carried from the last copy.
+        if (!self.cached && !self.triedSavedCopy) @synchronized (self.loadLock) { if (!self.cached && !self.triedSavedCopy) [self readSavedCopy]; }
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        NSMutableDictionary *unliked = [([d dictionaryForKey:kUnlikedKey] ?: @{}) mutableCopy];
+        [YTMUInnerTube carryLikesFrom:self.cached into:fresh now:now.timeIntervalSince1970 unliked:unliked cap:kMaxLibraryTracks];
+        [d setObject:unliked forKey:kUnlikedKey];
         self.cached = fresh;
         self.loadedAt = now;
         [self writeSavedCopy:fresh at:now];

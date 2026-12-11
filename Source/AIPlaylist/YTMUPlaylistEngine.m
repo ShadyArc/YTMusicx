@@ -508,7 +508,15 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     }
     if (t.recentRank) s += (0.3 + 0.2 * log2(MAX(1, t.playCount))) / (1.0 + (t.recentRank - 1) / 50.0);
     else if (t.playCount && !ls) s += 0.05 * log2(1.0 + t.playCount); // history from an older build: no order known
-    if ([t.source isEqualToString:@"liked"]) s += 0.4;
+    // A like counts more the newer it is: by when it was first seen, else by its place in the
+    // liked songs (newest first), else as much as before likes were dated.
+    if ([t.source isEqualToString:@"liked"]) {
+        double fresh = t.likedSince > 0 ? pow(0.5, MAX(0.0, now - t.likedSince) / 86400.0 / 60.0)
+                     : t.likedRank ? 1.0 / (1.0 + (t.likedRank - 1) / 100.0) : 0.5;
+        s += 0.3 + 0.2 * fresh;
+    }
+    // Unliked lately: they went off it.
+    if (t.unlikedAt > 0) s -= 0.3 * pow(0.5, MAX(0.0, now - t.unlikedAt) / 86400.0 / 90.0);
     return s;
 }
 

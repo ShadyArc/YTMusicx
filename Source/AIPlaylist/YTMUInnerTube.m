@@ -12,6 +12,9 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
     if (self.recentRank) d[@"rr"] = @(self.recentRank);
     if (self.replayRank) d[@"rp"] = @(self.replayRank);
     if (self.kind) d[@"k"] = self.kind;
+    if (self.likedRank) d[@"lr"] = @(self.likedRank);
+    if (self.likedSince > 0) d[@"ls"] = @(self.likedSince);
+    if (self.unlikedAt > 0) d[@"ul"] = @(self.unlikedAt);
     return d;
 }
 + (instancetype)trackWithDictionary:(NSDictionary *)dict {
@@ -24,6 +27,9 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
     if ([dict[@"rr"] isKindOfClass:[NSNumber class]]) t.recentRank = [dict[@"rr"] unsignedIntegerValue];
     if ([dict[@"rp"] isKindOfClass:[NSNumber class]]) t.replayRank = [dict[@"rp"] unsignedIntegerValue];
     if ([dict[@"k"] isKindOfClass:[NSString class]]) t.kind = dict[@"k"];
+    if ([dict[@"lr"] isKindOfClass:[NSNumber class]]) t.likedRank = [dict[@"lr"] unsignedIntegerValue];
+    if ([dict[@"ls"] isKindOfClass:[NSNumber class]]) t.likedSince = [dict[@"ls"] doubleValue];
+    if ([dict[@"ul"] isKindOfClass:[NSNumber class]]) t.unlikedAt = [dict[@"ul"] doubleValue];
     return t;
 }
 @end
@@ -374,9 +380,12 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
 + (NSArray<YTMUTrack *> *)mergeLiked:(NSArray<YTMUTrack *> *)liked history:(NSArray<YTMUTrack *> *)history replay:(NSArray<YTMUTrack *> *)replay {
     NSMutableArray<YTMUTrack *> *all = [NSMutableArray array];
     NSMutableDictionary<NSString *, YTMUTrack *> *byId = [NSMutableDictionary dictionary];
+    BOOL dated = ![self looksAlphabetical:liked];
+    NSUInteger likedPlace = 0;
     for (YTMUTrack *t in liked ?: @[]) {
         if (!t.videoId.length || byId[t.videoId]) continue;
         byId[t.videoId] = t;
+        t.likedRank = dated ? ++likedPlace : 0;
         [all addObject:t];
     }
     // History is newest first: where a song first shows up says how lately it was played.
@@ -407,6 +416,34 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
         [all addObject:t];
     }
     return all;
+}
+
++ (BOOL)looksAlphabetical:(NSArray<YTMUTrack *> *)tracks {
+    if (tracks.count < 10) return NO;
+    NSUInteger inOrder = 0;
+    for (NSUInteger i = 1; i < tracks.count; i++)
+        if ([tracks[i - 1].title ?: @"" localizedCaseInsensitiveCompare:tracks[i].title ?: @""] != NSOrderedDescending) inOrder++;
+    return inOrder >= 0.9 * (tracks.count - 1); // shuffled titles are in order about half the time
+}
+
++ (void)carryLikesFrom:(NSArray<YTMUTrack *> *)previous into:(NSArray<YTMUTrack *> *)fresh now:(NSTimeInterval)now
+               unliked:(NSMutableDictionary<NSString *, NSNumber *> *)unliked cap:(NSUInteger)cap {
+    NSMutableDictionary<NSString *, YTMUTrack *> *wasLiked = [NSMutableDictionary dictionary];
+    for (YTMUTrack *t in previous) if (t.videoId && [t.source isEqualToString:@"liked"]) wasLiked[t.videoId] = t;
+    NSMutableSet<NSString *> *likedNow = [NSMutableSet set];
+    for (YTMUTrack *t in fresh) {
+        if (!t.videoId || ![t.source isEqualToString:@"liked"]) continue;
+        [likedNow addObject:t.videoId];
+        YTMUTrack *before = wasLiked[t.videoId];
+        t.likedSince = before ? before.likedSince : previous.count ? now : 0;
+        t.unlikedAt = 0;
+        [unliked removeObjectForKey:t.videoId];
+    }
+    BOOL complete = likedNow.count && likedNow.count < cap && likedNow.count >= 0.8 * wasLiked.count;
+    if (complete)
+        for (NSString *vid in wasLiked) if (![likedNow containsObject:vid] && !unliked[vid]) unliked[vid] = @(now);
+    for (NSString *vid in unliked.allKeys) if (now - unliked[vid].doubleValue > 365 * 86400) [unliked removeObjectForKey:vid];
+    for (YTMUTrack *t in fresh) if (t.videoId && unliked[t.videoId]) t.unlikedAt = unliked[t.videoId].doubleValue;
 }
 
 // The first string under `key` anywhere in node.

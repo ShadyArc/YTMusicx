@@ -123,11 +123,17 @@ static int KindRank(YTMUTrack *t) {
             m.playCount += t.playCount;
             if (t.recentRank && (!m.recentRank || t.recentRank < m.recentRank)) m.recentRank = t.recentRank;
             if (t.replayRank && (!m.replayRank || t.replayRank < m.replayRank)) m.replayRank = t.replayRank;
-            if ([t.source isEqualToString:@"liked"]) m.source = @"liked";
+            if ([t.source isEqualToString:@"liked"]) {
+                m.source = @"liked";
+                if (t.likedRank && (!m.likedRank || t.likedRank < m.likedRank)) m.likedRank = t.likedRank;
+                m.likedSince = MAX(m.likedSince, t.likedSince);
+            }
+            m.unlikedAt = MAX(m.unlikedAt, t.unlikedAt);
             if (!m.duration) m.duration = t.duration;
             if (t != best && t.videoId.length) [others addObject:t.videoId];
             for (NSString *o in t.otherCopies ?: @[]) [others addObject:o];
         }
+        if ([m.source isEqualToString:@"liked"]) m.unlikedAt = 0; // still liked as another copy
         m.otherCopies = others;
         [out addObject:m];
     }
