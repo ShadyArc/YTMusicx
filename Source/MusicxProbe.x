@@ -1,0 +1,233 @@
+#import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <CoreMedia/CoreMedia.h>
+#import <objc/runtime.h>
+#import "Headers/YTPlayerViewController.h"
+#import "Musicx/MXProbe.h"
+
+// Temporary test build. While songs play, writes down how YouTube Music gets
+// their audio: whether its player has plain audio links, and which audio
+// player it uses. Holds no song names, song ids or full links: only kinds,
+// counts and the last part of a host name (e.g. googlevideo.com).
+
+static const NSUInteger kMaxSongs = 20;
+static const unsigned long long kMaxBytes = 300 * 1024;
+
+NSString *MXProbeLogPath(void) {
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return [docs stringByAppendingPathComponent:@"Musicx test log.txt"];
+}
+
+static dispatch_queue_t ProbeQueue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("musicx.probe", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+
+static void ProbeLog(NSString *line) {
+    if (!line.length) return;
+    NSString *stamp = [NSDateFormatter localizedStringFromDate:[NSDate date] dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle];
+    NSData *data = [[NSString stringWithFormat:@"%@  %@\n", stamp, line] dataUsingEncoding:NSUTF8StringEncoding];
+    dispatch_async(ProbeQueue(), ^{
+        NSString *path = MXProbeLogPath();
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:nil attributes:nil];
+        if ([[fm attributesOfItemAtPath:path error:nil] fileSize] > kMaxBytes) return;
+        NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (!h) return;
+        @try { [h seekToEndOfFile]; [h writeData:data]; } @catch (__unused NSException *e) {}
+        [h closeFile];
+    });
+}
+
+// True the first time a key is seen.
+static BOOL ProbeFirst(NSString *key) {
+    static NSMutableSet *seen;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ seen = [NSMutableSet set]; });
+    @synchronized (seen) {
+        if ([seen containsObject:key]) return NO;
+        [seen addObject:key];
+        return YES;
+    }
+}
+
+// Last two labels of a host: "rr3---sn-abc.googlevideo.com" -> "googlevideo.com".
+static NSString *HostTail(NSString *host) {
+    NSArray *parts = [host componentsSeparatedByString:@"."];
+    if (parts.count <= 2) return host ?: @"-";
+    return [[parts subarrayWithRange:NSMakeRange(parts.count - 2, 2)] componentsJoinedByString:@"."];
+}
+
+static NSString *URLKind(NSString *s) {
+    if (![s isKindOfClass:[NSString class]] || !s.length) return @"none";
+    NSURL *u = [NSURL URLWithString:s];
+    if (!u) return [NSString stringWithFormat:@"unreadable(%lu chars)", (unsigned long)s.length];
+    NSString *query = u.query ?: @"";
+    NSMutableArray *flags = [NSMutableArray array];
+    for (NSString *k in @[@"sabr", @"n=", @"sig=", @"lsig=", @"ump", @"mime="]) // which parts the link carries, not their values
+        if ([query rangeOfString:k].location != NSNotFound) [flags addObject:[k stringByReplacingOccurrencesOfString:@"=" withString:@""]];
+    return [NSString stringWithFormat:@"%@://%@ [%@]", u.scheme ?: @"?", HostTail(u.host), [flags componentsJoinedByString:@","]];
+}
+
+static NSArray<NSString *> *PropertyNames(Class cls) {
+    NSMutableArray *names = [NSMutableArray array];
+    for (Class c = cls; c && c != [NSObject class]; c = class_getSuperclass(c)) {
+        NSString *cn = NSStringFromClass(c);
+        if ([cn isEqualToString:@"GPBMessage"]) break;
+        unsigned int n = 0;
+        objc_property_t *props = class_copyPropertyList(c, &n);
+        for (unsigned int i = 0; i < n; i++) [names addObject:@(property_getName(props[i]))];
+        free(props);
+    }
+    return names;
+}
+
+static id Value(id obj, NSString *name) {
+    if (!obj || ![obj respondsToSelector:NSSelectorFromString(name)]) return nil;
+    @try { return [obj valueForKey:name]; } @catch (__unused NSException *e) { return nil; }
+}
+
+static NSString *Describe(id v) {
+    if (!v) return @"-";
+    if ([v isKindOfClass:[NSString class]]) return [v length] ? [NSString stringWithFormat:@"yes(%lu chars)", (unsigned long)[v length]] : @"empty";
+    if ([v isKindOfClass:[NSNumber class]]) return [v stringValue];
+    if ([v respondsToSelector:@selector(count)]) return [NSString stringWithFormat:@"%lu items", (unsigned long)[v count]];
+    return NSStringFromClass([v class]);
+}
+
+static void ProbeFormat(id f, NSUInteger i) {
+    NSString *mime = Value(f, @"mimeType");
+    NSString *url = Value(f, @"URL") ?: Value(f, @"url");
+    NSMutableString *line = [NSMutableString stringWithFormat:@"   format %lu: itag=%@ mime=%@ link=%@",
+                             (unsigned long)i, Describe(Value(f, @"itag")), [mime isKindOfClass:[NSString class]] ? mime : @"-", URLKind(url)];
+    for (NSString *k in @[@"signatureCipher", @"cipher", @"bitrate", @"contentLength", @"approxDurationMs", @"audioQuality", @"drmFamiliesArray"]) {
+        id v = Value(f, k);
+        if (v) [line appendFormat:@" %@=%@", k, [k isEqualToString:@"bitrate"] || [k isEqualToString:@"contentLength"] || [k isEqualToString:@"approxDurationMs"] ? Describe(v) : ([v isKindOfClass:[NSString class]] && [v length] < 40 ? v : Describe(v))];
+    }
+    ProbeLog(line);
+}
+
+static void ProbeSong(YTPlayerViewController *player) {
+    static NSUInteger songs = 0;
+    NSString *videoId = [player currentVideoID];
+    if (!videoId.length || songs >= kMaxSongs) return;
+    id response = nil, data = nil, streaming = nil;
+    @try {
+        response = [player respondsToSelector:@selector(playerResponse)] ? player.playerResponse : nil;
+        data = Value(response, @"playerData");
+        streaming = Value(data, @"streamingData");
+    } @catch (__unused NSException *e) {}
+    NSString *shownId = Value(Value(data, @"videoDetails"), @"videoId");
+    if ([shownId isKindOfClass:[NSString class]] && ![shownId isEqualToString:videoId]) return; // still the previous song's
+    if (!ProbeFirst([@"song:" stringByAppendingString:videoId])) return;
+    songs++;
+    ProbeLog([NSString stringWithFormat:@"Song %lu: response=%@ data=%@ streamingData=%@",
+              (unsigned long)songs, response ? NSStringFromClass([response class]) : @"-",
+              data ? NSStringFromClass([data class]) : @"-", streaming ? NSStringFromClass([streaming class]) : @"-"]);
+    if (!streaming) return;
+    if (ProbeFirst(@"fields:streaming"))
+        ProbeLog([@"  streamingData fields: " stringByAppendingString:[PropertyNames([streaming class]) componentsJoinedByString:@", "]]);
+    for (NSString *k in @[@"hlsManifestURL", @"dashManifestURL", @"serverAbrStreamingURL", @"serverAbrStreamingUrl", @"expiresInSeconds"]) {
+        id v = Value(streaming, k);
+        if (v) ProbeLog([NSString stringWithFormat:@"  %@ = %@", k, [v isKindOfClass:[NSString class]] ? URLKind(v) : Describe(v)]);
+    }
+    NSArray *adaptive = Value(streaming, @"adaptiveFormatsArray");
+    NSArray *muxed = Value(streaming, @"formatsArray");
+    ProbeLog([NSString stringWithFormat:@"  adaptive formats: %@, muxed formats: %@", Describe(adaptive), Describe(muxed)]);
+    if ([adaptive isKindOfClass:[NSArray class]]) {
+        if (adaptive.count && ProbeFirst(@"fields:format"))
+            ProbeLog([@"  format fields: " stringByAppendingString:[PropertyNames([adaptive.firstObject class]) componentsJoinedByString:@", "]]);
+        NSUInteger i = 0;
+        for (id f in adaptive) {
+            NSString *mime = Value(f, @"mimeType");
+            if (songs <= 3 || ([mime isKindOfClass:[NSString class]] && [mime hasPrefix:@"audio"])) ProbeFormat(f, i); // all formats for the first songs, then audio only
+            i++;
+        }
+    }
+}
+
+%hook YTPlayerViewController
+- (void)singleVideo:(id)video currentVideoTimeDidChange:(id)time {
+    %orig;
+    @try { ProbeSong(self); } @catch (__unused NSException *e) {}
+}
+- (void)potentiallyMutatedSingleVideo:(id)video currentVideoTimeDidChange:(id)time {
+    %orig;
+    @try { ProbeSong(self); } @catch (__unused NSException *e) {}
+}
+%end
+
+// Which audio players are in use.
+
+static void ProbePlayer(AVPlayer *p, NSString *how) {
+    AVAsset *asset = p.currentItem.asset;
+    NSString *link = [asset isKindOfClass:[AVURLAsset class]] ? URLKind(((AVURLAsset *)asset).URL.absoluteString) : @"-";
+    NSString *key = [NSString stringWithFormat:@"player:%@:%@:%@", NSStringFromClass([p class]), NSStringFromClass([asset class]), link];
+    if (ProbeFirst(key)) ProbeLog([NSString stringWithFormat:@"%@ %@: item asset=%@ link=%@", NSStringFromClass([p class]), how, asset ? NSStringFromClass([asset class]) : @"none", link]);
+}
+
+%hook AVPlayer
+- (void)play { %orig; ProbePlayer(self, @"play"); }
+- (void)setRate:(float)rate { %orig; if (rate > 0) ProbePlayer(self, @"setRate"); }
+%end
+
+%hook AVURLAsset
+- (instancetype)initWithURL:(NSURL *)URL options:(NSDictionary *)options {
+    id me = %orig;
+    NSString *kind = URLKind(URL.absoluteString);
+    if (ProbeFirst([@"asset:" stringByAppendingString:kind]))
+        ProbeLog([NSString stringWithFormat:@"AVURLAsset made: %@ (file type .%@)", kind, URL.pathExtension.length ? URL.pathExtension : @"-"]);
+    return me;
+}
+%end
+
+static NSString *FourCC(FourCharCode c) {
+    char s[5] = { (char)(c >> 24), (char)(c >> 16), (char)(c >> 8), (char)c, 0 };
+    return [NSString stringWithFormat:@"'%s'", s];
+}
+
+%hook AVSampleBufferAudioRenderer
+- (void)enqueueSampleBuffer:(CMSampleBufferRef)buffer {
+    %orig;
+    CMFormatDescriptionRef desc = buffer ? CMSampleBufferGetFormatDescription(buffer) : NULL;
+    NSString *codec = desc ? FourCC(CMFormatDescriptionGetMediaSubType(desc)) : @"?";
+    if (ProbeFirst([@"renderer:" stringByAppendingString:codec])) {
+        const AudioStreamBasicDescription *asbd = desc ? CMAudioFormatDescriptionGetStreamBasicDescription(desc) : NULL;
+        ProbeLog([NSString stringWithFormat:@"AVSampleBufferAudioRenderer gets audio: codec %@, %.0f Hz, %u channels",
+                  codec, asbd ? asbd->mSampleRate : 0, asbd ? (unsigned)asbd->mChannelsPerFrame : 0]);
+    }
+}
+%end
+
+%hook AVAudioEngine
+- (BOOL)startAndReturnError:(NSError **)error {
+    BOOL ok = %orig;
+    if (ProbeFirst(@"engine")) ProbeLog([NSString stringWithFormat:@"AVAudioEngine started (%@)", ok ? @"ok" : @"failed"]);
+    return ok;
+}
+%end
+
+// Player classes the app has, by name.
+static void ProbeClasses(void) {
+    NSArray *words = @[@"HAM", @"Sabr", @"SABR", @"ServerAbr", @"Onesie", @"MLAV", @"AudioRenderer", @"Cronet"];
+    unsigned int n = 0;
+    Class *classes = objc_copyClassList(&n);
+    NSMutableArray *hits = [NSMutableArray array];
+    for (unsigned int i = 0; i < n; i++) {
+        NSString *name = NSStringFromClass(classes[i]);
+        for (NSString *w in words) if ([name rangeOfString:w].location != NSNotFound) { [hits addObject:name]; break; }
+    }
+    free(classes);
+    [hits sortUsingSelector:@selector(compare:)];
+    NSArray *shown = hits.count > 120 ? [hits subarrayWithRange:NSMakeRange(0, 120)] : hits;
+    ProbeLog([NSString stringWithFormat:@"Player classes (%lu): %@", (unsigned long)hits.count, [shown componentsJoinedByString:@", "]]);
+}
+
+%ctor {
+    NSDictionary *info = [NSBundle mainBundle].infoDictionary;
+    ProbeLog([NSString stringWithFormat:@"--- YouTube Music %@ (%@), iOS %@ ---", info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"], [NSProcessInfo processInfo].operatingSystemVersionString]);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ ProbeClasses(); });
+    %init;
+}

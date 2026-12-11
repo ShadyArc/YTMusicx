@@ -9,12 +9,14 @@
 #import "../AIPlaylist/YTMUTasteMemory.h"
 #import "../AIPlaylist/YTMULibrary.h"
 #import "../AIPlaylist/YTMUSoundModel.h"
+#import "MXProbe.h"
 
 typedef NS_ENUM(NSInteger, MXSection) {
     MXSectionAI,
     MXSectionListening,
     MXSectionLibrary,
     MXSectionHome,
+    MXSectionTest,
     MXSectionReset,
     MXSectionCount
 };
@@ -200,6 +202,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
         case MXSectionListening: return [YTMUListenLog isEnabled] ? 7 : 2;
         case MXSectionLibrary: return [[YTMUSoundModel shared] isAvailable] ? 3 : 2; // "Listen to songs" when the model is there
         case MXSectionHome: return 1;
+        case MXSectionTest: return 1;
         case MXSectionReset: return 2;
     }
     return 0;
@@ -211,6 +214,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
         case MXSectionListening: return @"Learning from your listening";
         case MXSectionLibrary: return @"Your library";
         case MXSectionHome: return @"Home screen";
+        case MXSectionTest: return @"Test";
     }
     return nil;
 }
@@ -243,6 +247,8 @@ typedef NS_ENUM(NSInteger, MXSection) {
         }
         case MXSectionHome:
             return @"A ✨ button in the top bar, next to cast and search, opens Musicx AI.";
+        case MXSectionTest:
+            return @"Temporary. Notes how YouTube Music gets each song's audio, for the first 20 songs you play. It holds no song names or links.";
     }
     return nil;
 }
@@ -359,6 +365,11 @@ typedef NS_ENUM(NSInteger, MXSection) {
             break;
         }
 
+        case MXSectionTest:
+            cell.textLabel.text = @"Share test log";
+            cell.imageView.image = [UIImage systemImageNamed:@"square.and.arrow.up"];
+            cell.detailTextLabel.text = [[NSFileManager defaultManager] fileExistsAtPath:MXProbeLogPath()] ? nil : @"Nothing yet";
+            break;
         case MXSectionReset:
             cell.textLabel.text = row == 0 ? @"Clear recent requests" : @"Clear listening log";
             cell.textLabel.textColor = [UIColor systemRedColor];
@@ -394,6 +405,9 @@ typedef NS_ENUM(NSInteger, MXSection) {
                 library.modalPresentationStyle = UIModalPresentationFullScreen;
                 [self presentViewController:library animated:YES completion:nil];
             }
+            break;
+        case MXSectionTest:
+            [self shareTestLogFrom:indexPath];
             break;
         case MXSectionReset:
             [self confirmReset:row == 0];
@@ -515,6 +529,14 @@ typedef NS_ENUM(NSInteger, MXSection) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"What it has learned" message:text preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)shareTestLogFrom:(NSIndexPath *)indexPath {
+    NSString *path = MXProbeLogPath();
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return;
+    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
+    share.popoverPresentationController.sourceView = [self.tableView cellForRowAtIndexPath:indexPath] ?: self.view;
+    [self presentViewController:share animated:YES completion:nil];
 }
 
 - (void)confirmReset:(BOOL)recents {
