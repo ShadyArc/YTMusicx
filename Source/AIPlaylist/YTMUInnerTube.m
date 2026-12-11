@@ -11,6 +11,7 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
     if (self.duration) d[@"dur"] = @(self.duration);
     if (self.recentRank) d[@"rr"] = @(self.recentRank);
     if (self.replayRank) d[@"rp"] = @(self.replayRank);
+    if (self.kind) d[@"k"] = self.kind;
     return d;
 }
 + (instancetype)trackWithDictionary:(NSDictionary *)dict {
@@ -22,6 +23,7 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
     if ([duration isKindOfClass:[NSNumber class]] && [duration integerValue] > 0) t.duration = [duration unsignedIntegerValue];
     if ([dict[@"rr"] isKindOfClass:[NSNumber class]]) t.recentRank = [dict[@"rr"] unsignedIntegerValue];
     if ([dict[@"rp"] isKindOfClass:[NSNumber class]]) t.replayRank = [dict[@"rp"] unsignedIntegerValue];
+    if ([dict[@"k"] isKindOfClass:[NSString class]]) t.kind = dict[@"k"];
     return t;
 }
 @end
@@ -191,6 +193,28 @@ static NSString *YTMUFindVideoId(id node, int depth) {
     return nil;
 }
 
+// Whether a list item is the song itself (YouTube Music's "ATV", the audio) or a video of it
+// (an official video or an upload): its musicVideoType, outside the menu. nil when not said.
+static NSString *YTMUKindOf(id node, int depth) {
+    if (depth > 12) return nil;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        id type = node[@"musicVideoType"];
+        if ([type isKindOfClass:[NSString class]]) {
+            if ([type hasSuffix:@"_ATV"]) return @"song";
+            if ([type hasSuffix:@"_OMV"] || [type hasSuffix:@"_UGC"] || [type hasSuffix:@"_OFFICIAL_SOURCE_MUSIC"]) return @"video";
+            return nil;
+        }
+        for (NSString *key in node) {
+            if ([key isEqualToString:@"menu"]) continue;
+            NSString *found = YTMUKindOf(node[key], depth + 1);
+            if (found) return found;
+        }
+    } else if ([node isKindOfClass:[NSArray class]]) {
+        for (id v in node) { NSString *found = YTMUKindOf(v, depth + 1); if (found) return found; }
+    }
+    return nil;
+}
+
 // Builds one track from a list-item renderer, title first then artist info.
 static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source) {
     NSString *videoId = YTMUFindVideoId(renderer, 0);
@@ -231,6 +255,7 @@ static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source
     track.artist = clean.count > 1 ? [[clean subarrayWithRange:NSMakeRange(1, MIN(clean.count - 1, 3))] componentsJoinedByString:@" · "] : @"";
     track.source = source;
     track.duration = duration;
+    track.kind = YTMUKindOf(renderer, 0);
     return track;
 }
 

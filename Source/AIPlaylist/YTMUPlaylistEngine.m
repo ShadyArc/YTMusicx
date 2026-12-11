@@ -2,6 +2,7 @@
 #import "YTMUAIClient.h"
 #import "YTMULibrary.h"
 #import "YTMUListenLog.h"
+#import "YTMUSongCopies.h"
 #import "../Musicx/MXDreamUI.h"
 
 static const double kRejected = -1000;
@@ -33,6 +34,7 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
 @property (nonatomic, copy) NSString *artistKey;      // main artist, normalized
 @property (nonatomic, copy) NSString *names;          // every artist name on the song, normalized
 @property (nonatomic) BOOL offTaste;                  // a new song that sounds like nothing they play lately: left out
+@property (nonatomic, copy) NSString *recordingKey;        // the recording (YTMUSongCopies): copies of it are this song
 @end
 
 @implementation YTMUPlaylistItem
@@ -50,6 +52,22 @@ static double EnergyOf(YTMUSongFeatures *f) {
     double heard = f.sound ? f.sound.energy : -1;
     return heard >= 0 ? heard : f.energy;
 }
+// What they did with a song, with every copy of it (its video, a lyrics upload…) counted.
+static YTMUListenStats *StatsOf(YTMUTrack *t) {
+    YTMUListenLog *log = [YTMUListenLog shared];
+    if (!t.otherCopies.count) return [log statsFor:t.videoId];
+    YTMUListenStats *sum = nil;
+    for (NSString *vid in [@[t.videoId ?: @""] arrayByAddingObjectsFromArray:t.otherCopies]) {
+        YTMUListenStats *s = [log statsFor:vid];
+        if (!s) continue;
+        if (!sum) sum = [YTMUListenStats new];
+        sum.full += s.full; sum.partial += s.partial; sum.skips += s.skips;
+        sum.sampled += s.sampled; sum.unattended += s.unattended;
+        sum.lastFull = MAX(sum.lastFull, s.lastFull);
+    }
+    return sum;
+}
+
 static double ValenceOf(YTMUSongFeatures *f) {
     double heard = f.sound ? f.sound.valence : -1;
     return heard >= 0 ? heard : f.valence;
@@ -152,12 +170,13 @@ static NSString *WhereText(NSUInteger sources) {
 @property (nonatomic, strong) NSData *queryVector;
 @property (nonatomic, strong) NSMutableArray<YTMUPlaylistItem *> *candidates; // library + new finds, scored
 @property (nonatomic, strong) NSMutableDictionary<NSString *, YTMUPlaylistItem *> *byId;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, YTMUPlaylistItem *> *byRecording; // one song per recording
 @property (nonatomic, strong) NSMutableSet<NSString *> *dropped;  // taken out by the user: never back
 // The rules of the request, normalized once.
 @property (nonatomic, copy) NSArray<NSString *> *wanted, *excludedArtists, *excludedTerms, *similar;
 // "Songs like X": the resolved seed songs, their artists and what YouTube Music plays after them.
 @property (nonatomic, strong) NSArray<YTMUPlaylistItem *> *seedItems;
-@property (nonatomic, strong) NSSet<NSString *> *seedIds, *seedArtists;
+@property (nonatomic, strong) NSSet<NSString *> *seedIds, *seedArtists, *seedRecordings;
 @property (nonatomic, strong) NSMutableSet<NSString *> *radioArtists;
 @property (nonatomic, copy) NSArray<YTMUTrack *> *seedRadio;
 @property (nonatomic, copy) NSArray<NSString *> *preparedSeeds;
@@ -182,16 +201,20 @@ static NSString *WhereText(NSUInteger sources) {
 
 - (instancetype)initWithLibrary:(NSArray<YTMUTrack *> *)library {
     if ((self = [super init])) {
-        _library = library ?: @[];
+        // Copies of one recording are one song: the most played kept, plays and listens added up.
+        _library = [YTMUSongCopies mergeCopies:library ?: @[] plays:^NSUInteger(YTMUTrack *t) {
+            return t.playCount + [[YTMUListenLog shared] statsFor:t.videoId].full;
+        }];
         _candidates = [NSMutableArray array];
         _byId = [NSMutableDictionary dictionary];
+        _byRecording = [NSMutableDictionary dictionary];
         _dropped = [NSMutableSet set];
         _radioArtists = [NSMutableSet set];
         _searched = [NSMutableSet set];
         _searchedEverywhere = [NSMutableSet set];
         _radioFetched = [NSMutableSet set];
         _searchArtistVotes = [NSMutableDictionary dictionary];
-        _seedItems = @[]; _seedIds = [NSSet set]; _seedArtists = [NSSet set]; _seedRadio = @[];
+        _seedItems = @[]; _seedIds = [NSSet set]; _seedArtists = [NSSet set]; _seedRecordings = [NSSet set]; _seedRadio = @[];
         NSMutableDictionary *listens = [NSMutableDictionary dictionary];
         for (NSArray *pair in [[YTMUListenLog shared] topArtists:300]) {
             if (pair.count < 2) continue;
@@ -390,7 +413,7 @@ static NSString *Singer(YTMUSongFeatures *f) {
     if ((s & YTMULibrarySourceLiked) && [t.source isEqualToString:@"liked"]) return YES;
     if (!(s & YTMULibrarySourceHistory)) return NO;
     if ([t.source isEqualToString:@"history"] || t.playCount > 0) return YES;
-    return [[YTMUListenLog shared] statsFor:t.videoId].attended > 0;
+    return StatsOf(t).attended > 0;
 }
 
 // The rules: what the user asked for and ruled out is never broken. What
@@ -400,6 +423,7 @@ static NSString *Singer(YTMUSongFeatures *f) {
     YTMUSongFeatures *f = it.features;
     NSString *vid = it.track.videoId ?: @"";
     if ([self.seedIds containsObject:vid] || [self.dropped containsObject:vid]) return YTMUFitNo; // "like X" means other songs than X
+    if (it.recordingKey.length && [self.seedRecordings containsObject:it.recordingKey]) return YTMUFitNo;  // nor X's video
     if (it.discovery ? !Everywhere(q) : ![self inSources:it.track]) return YTMUFitNo;
     if (self.wanted.count && ![self item:it isBy:self.wanted]) return YTMUFitNo;
     if (self.excludedArtists.count && [self item:it isBy:self.excludedArtists]) return YTMUFitNo;
@@ -415,7 +439,7 @@ static NSString *Singer(YTMUSongFeatures *f) {
         if (l && LanguageIn(l, q.excludeLanguages)) return YTMUFitNo;
     }
     // Skipped again and again and never listened through: not a song they like.
-    YTMUListenStats *ls = [[YTMUListenLog shared] statsFor:vid];
+    YTMUListenStats *ls = StatsOf(it.track);
     if (ls && ls.skips >= 3 && ls.full == 0 && ![it.track.source isEqualToString:@"liked"]) return YTMUFitNo;
 
     // Years and languages asked for are never guessed: a song whose year isn't
@@ -468,7 +492,7 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
 }
 
 - (double)tasteOf:(YTMUTrack *)t {
-    return Taste(t, [[YTMUListenLog shared] statsFor:t.videoId], [[NSDate date] timeIntervalSince1970]);
+    return Taste(t, StatsOf(t), [[NSDate date] timeIntervalSince1970]);
 }
 
 - (double)artistScore:(YTMUPlaylistItem *)it {
@@ -635,20 +659,27 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
 // Adds songs to the candidates (once each), with their on-device features.
 - (NSArray<YTMUPlaylistItem *> *)addTracks:(NSArray<YTMUTrack *> *)tracks discovery:(BOOL)discovery {
     NSMutableArray<YTMUTrack *> *fresh = [NSMutableArray array];
-    NSMutableSet *seen = [NSMutableSet set];
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set], *seenKeys = [NSMutableSet set];
     for (YTMUTrack *t in tracks) {
         if (!t.videoId.length || self.byId[t.videoId] || [seen containsObject:t.videoId]) continue;
+        // Another copy of a song already in (its video, a lyrics upload): the same song.
+        NSString *k = [YTMUSongCopies keyForTitle:t.title artist:t.artist];
+        if (k.length && (self.byRecording[k] || [seenKeys containsObject:k])) continue;
         [seen addObject:t.videoId];
+        if (k.length) [seenKeys addObject:k];
         [fresh addObject:t];
+        [keys addObject:k];
     }
     if (!fresh.count) return @[];
     NSArray<YTMUSongFeatures *> *features = [[YTMUFeatureStore shared] baseFeaturesFor:fresh];
     NSMutableArray *items = [NSMutableArray arrayWithCapacity:fresh.count];
     for (NSUInteger i = 0; i < fresh.count; i++) {
         YTMUPlaylistItem *it = [YTMUPlaylistItem new];
-        it.track = fresh[i]; it.features = features[i]; it.discovery = discovery;
+        it.track = fresh[i]; it.features = features[i]; it.discovery = discovery; it.recordingKey = keys[i];
         if (discovery && !it.track.source) it.track.source = @"discovery";
         self.byId[fresh[i].videoId] = it;
+        if (keys[i].length) self.byRecording[keys[i]] = it;
         [items addObject:it];
     }
     [self.candidates addObjectsFromArray:items];
@@ -663,8 +694,16 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         if (![self inSources:t]) continue;
         total++;
         YTMUPlaylistItem *known = self.byId[t.videoId];
+        NSString *k = known ? nil : [YTMUSongCopies keyForTitle:t.title artist:t.artist];
+        if (!known && k.length) known = self.byRecording[k]; // a search found another copy of it
         if (known) {
-            if (known.discovery) { known.discovery = NO; known.track = t; known.names = nil; known.artistKey = nil; } // found by a search, but one of theirs
+            if (known.discovery) { // found by a search, but one of theirs: their copy, as theirs
+                if (![known.track.videoId isEqualToString:t.videoId]) {
+                    known.features = [[YTMUFeatureStore shared] baseFeaturesFor:@[t]].firstObject;
+                    self.byId[t.videoId] = known;
+                }
+                known.discovery = NO; known.track = t; known.names = nil; known.artistKey = nil;
+            }
             continue;
         }
         [pool addObject:t];
@@ -722,7 +761,7 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     NSArray *seeds = self.query.seeds ?: @[];
     if ([self.preparedSeeds isEqualToArray:seeds]) return;
     self.preparedSeeds = seeds;
-    self.seedItems = @[]; self.seedIds = [NSSet set]; self.seedArtists = [NSSet set]; self.seedRadio = @[];
+    self.seedItems = @[]; self.seedIds = [NSSet set]; self.seedArtists = [NSSet set]; self.seedRecordings = [NSSet set]; self.seedRadio = @[];
     [self.radioArtists removeAllObjects];
     if (!seeds.count) { self.queryVector = [YTMUFeatureStore embed:self.query.vibeText.length ? self.query.vibeText : self.query.prompt]; return; }
 
@@ -740,15 +779,17 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
 
     NSArray *features = [[YTMUFeatureStore shared] baseFeaturesFor:tracks];
     NSMutableArray *items = [NSMutableArray array];
-    NSMutableSet *artists = [NSMutableSet set];
+    NSMutableSet *artists = [NSMutableSet set], *copyKeys = [NSMutableSet set];
     for (NSUInteger i = 0; i < tracks.count; i++) {
         YTMUPlaylistItem *it = [YTMUPlaylistItem new];
         it.track = tracks[i]; it.features = features[i];
         [items addObject:it];
         NSString *a = [self artistKeyOf:it];
         if (a.length) [artists addObject:a];
+        NSString *k = [YTMUSongCopies keyForTitle:tracks[i].title artist:tracks[i].artist];
+        if (k.length) [copyKeys addObject:k];
     }
-    self.seedItems = items; self.seedIds = ids; self.seedArtists = artists;
+    self.seedItems = items; self.seedIds = ids; self.seedArtists = artists; self.seedRecordings = copyKeys;
 
     // What YouTube Music plays after the seeds: the artists near them, and for Everywhere, songs.
     NSArray *radios = ParallelMap(ids.allObjects, 5, 15, ^id(NSString *vid) { return [YTMUInnerTube radioForVideoId:vid limit:25 error:nil]; }, nil);
@@ -1039,6 +1080,7 @@ static BOOL SoundsClassic(NSString *prompt) {
     self.naming = nil; self.aiName = nil; self.namingQuery = nil;
     [self.candidates removeAllObjects];
     [self.byId removeAllObjects];
+    [self.byRecording removeAllObjects];
     [self.searched removeAllObjects];
     [self.searchedEverywhere removeAllObjects];
     [self.radioFetched removeAllObjects];

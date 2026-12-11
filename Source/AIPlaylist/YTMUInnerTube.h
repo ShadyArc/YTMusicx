@@ -10,6 +10,8 @@
 @property (nonatomic) NSUInteger recentRank;     // place in the history, newest first (1 = played last), 0 = not in it
 @property (nonatomic) NSUInteger replayRank;     // place in YouTube Music's Replay Mix (its most played lately), 0 = not in it
 @property (nonatomic) NSUInteger duration;       // length in seconds, 0 = unknown
+@property (nonatomic, copy) NSString *kind;      // "song" (the audio), "video" (a music video or upload), nil unknown
+@property (nonatomic, copy) NSArray<NSString *> *otherCopies; // ids of copies merged into this one (YTMUSongCopies), not saved
 - (NSDictionary *)dictionaryValue;
 + (instancetype)trackWithDictionary:(NSDictionary *)dict;
 @end

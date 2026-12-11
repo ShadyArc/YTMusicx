@@ -1,4 +1,5 @@
 #import "YTMUSongFeatures.h"
+#import "YTMUSongCopies.h"
 #import <NaturalLanguage/NaturalLanguage.h>
 #import "YTMUAIClient.h"
 #import "YTMUSoundModel.h"
@@ -41,34 +42,9 @@ static NSString *Normalize(NSString *s) {
     return out;
 }
 
-// A title's decorations, joined: its (…) and […] parts and what follows its last
-// " - ". *base gets the title without them, and without the artist's name in front
-// ("Artist - Song" video titles).
+// A title's decorations, joined (see YTMUSongCopies).
 static NSString *Decorations(NSString *title, NSString *artist, NSString **base) {
-    static NSRegularExpression *groups; static dispatch_once_t once;
-    dispatch_once(&once, ^{ groups = [NSRegularExpression regularExpressionWithPattern:@"[\\(\\[]([^\\)\\]]*)[\\)\\]]" options:0 error:nil]; });
-    NSString *t = title ?: @"";
-    NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    NSMutableString *plain = [NSMutableString string];
-    NSUInteger at = 0;
-    for (NSTextCheckingResult *m in [groups matchesInString:t options:0 range:NSMakeRange(0, t.length)]) {
-        [plain appendString:[t substringWithRange:NSMakeRange(at, m.range.location - at)]];
-        [parts addObject:[t substringWithRange:[m rangeAtIndex:1]]];
-        at = NSMaxRange(m.range);
-    }
-    [plain appendString:[t substringFromIndex:at]];
-    NSString *rest = plain;
-    NSRange first = [rest rangeOfString:@" - "];
-    NSString *who = Normalize(artist);
-    if (first.location != NSNotFound && who.length && [Normalize([rest substringToIndex:first.location]) containsString:who])
-        rest = [rest substringFromIndex:NSMaxRange(first)];
-    NSRange dash = [rest rangeOfString:@" - " options:NSBackwardsSearch];
-    if (dash.location != NSNotFound && dash.location > 0) {
-        [parts addObject:[rest substringFromIndex:NSMaxRange(dash)]];
-        rest = [rest substringToIndex:dash.location];
-    }
-    if (base) *base = [rest stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    return [parts componentsJoinedByString:@" "];
+    return [YTMUSongCopies decorationsOf:title artist:artist base:base];
 }
 
 // The words in text that mean another recording of a song, in a fixed order:
