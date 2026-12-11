@@ -276,7 +276,8 @@ static MXGlassView *StepCard(NSString *step, NSString *title, NSString *why, NSA
 // YES once the step needs nothing more from them: done, or running and carrying on by itself.
 - (BOOL)showLibrary {
     YTMULibrary *library = [YTMULibrary shared];
-    BOOL running = library.isAnalyzing, complete = [library isComplete];
+    // The step is done once the details are in; listening carries on by itself.
+    BOOL complete = library.stage != YTMULibraryStageDetails, running = library.isAnalyzing && !complete;
     NSUInteger total = library.totalCount, done = MIN(library.analyzedCount, total);
     NSString *problem = running ? nil : library.problem;
     BOOL paused = !running && !complete && !problem && [library wasStarted] && total > 0;

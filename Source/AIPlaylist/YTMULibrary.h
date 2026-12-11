@@ -35,10 +35,12 @@ extern NSString *const YTMULibraryProgressNotification;
 - (NSUInteger)totalCount;
 - (BOOL)isListening;         // the listening part of a run is going on
 - (NSUInteger)listenedCount; // songs the music model has listened to
+- (NSUInteger)heardCount;    // songs whose listening is done: heard, nothing to hear, or given up on
+- (YTMULibraryStage)stage;   // details to look up, still listening, or done
 // Works out the counts from the copy on the phone, without going online, so
 // they can be shown before any run (in the background; posts progress).
 - (void)refreshCounts;
-- (BOOL)isComplete;        // every song analyzed
+- (BOOL)isComplete;        // every song analyzed, and heard when listening is on
 - (BOOL)wasStarted;        // an analysis has run at least once
 // Whether the analysis carries on by itself whenever the app is open (on unless turned off).
 + (BOOL)autoAnalyze;

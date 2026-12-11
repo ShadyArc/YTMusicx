@@ -24,14 +24,15 @@ static const NSUInteger kRecentCount = 5;
 @property (atomic, strong) NSDate *loadedAt;
 @property (atomic, copy) NSString *fetchText;
 @property (atomic) BOOL analyzing, stopRequested, interrupted, refreshing, triedSavedCopy, listening;
-@property (atomic) NSUInteger analyzed, total, foreground, listened;
+@property (atomic) NSUInteger analyzed, total, foreground, listened, heard; // heard: listening done (heard, nothing to hear, or given up)
 @property (atomic) NSTimeInterval lastPost;
 @property (nonatomic, strong) NSObject *loadLock;
 @property (nonatomic, copy) NSDictionary<NSString *, NSArray<NSString *> *> *labels; // their playlists
 @property (nonatomic) BOOL readingLabels;
 @property (atomic, copy) NSString *lastProblem;
 @property (atomic) NSTimeInterval runStart;            // when this run started looking songs up
-@property (atomic) NSUInteger doneThisRun;
+@property (atomic) NSUInteger doneThisRun, heardThisRun;
+@property (atomic) NSTimeInterval listenStart;           // when this run started listening
 @property (nonatomic, strong) NSMutableArray<YTMUSongFeatures *> *recent; // guarded by @synchronized (self)
 // Off screen the analysis carries on while music plays (YouTube Music is awake for it).
 @property (atomic) BOOL offScreen, stoppedOffScreen;      // stopped off screen for want of music
@@ -131,9 +132,11 @@ static const NSUInteger kRecentCount = 5;
 - (NSUInteger)totalCount { return self.total; }
 - (BOOL)isListening { return self.listening; }
 - (NSUInteger)listenedCount { return self.listened; }
+- (NSUInteger)heardCount { return self.heard; }
+- (YTMULibraryStage)stage { return YTMULibraryStageFor(self.total, self.analyzed, self.heard, [YTMUFeatureStore canListen]); }
 - (NSString *)loadingText { return self.fetchText; }
 - (NSString *)problem { return self.lastProblem; }
-- (BOOL)isComplete { return self.total > 0 && self.analyzed >= self.total; }
+- (BOOL)isComplete { return [self stage] == YTMULibraryStageDone; }
 - (BOOL)wasStarted { return [[NSUserDefaults standardUserDefaults] boolForKey:kStartedKey]; }
 
 + (BOOL)autoAnalyze {
@@ -157,8 +160,14 @@ static const NSUInteger kRecentCount = 5;
 
 - (NSTimeInterval)secondsLeft {
     if (!self.analyzing || !self.runStart) return -1;
-    NSUInteger total = self.total, done = self.analyzed;
-    return YTMUSecondsLeft(self.doneThisRun, [NSDate timeIntervalSinceReferenceDate] - self.runStart, total > done ? total - done : 0);
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    NSUInteger total = self.total;
+    if (self.listening) {
+        NSUInteger heard = self.heard;
+        return self.listenStart ? YTMUSecondsLeft(self.heardThisRun, now - self.listenStart, total > heard ? total - heard : 0) : -1;
+    }
+    NSUInteger done = self.analyzed;
+    return YTMUSecondsLeft(self.doneThisRun, now - self.runStart, total > done ? total - done : 0);
 }
 
 // The library's songs, from YouTube Music or the copy on the phone; nil when neither is there.
@@ -176,6 +185,7 @@ static const NSUInteger kRecentCount = 5;
         self.total = tracks.count;
         self.analyzed = [[YTMUFeatureStore shared] enrichedCountFor:tracks];
         self.listened = [[YTMUFeatureStore shared] listenedCountFor:tracks];
+        self.heard = [[YTMUFeatureStore shared] heardOrSettledCountFor:tracks];
         [self postProgress];
     });
 }
@@ -376,7 +386,9 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
     }
     [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kStartedKey];
     self.runStart = 0;
+    self.listenStart = 0;
     self.doneThisRun = 0;
+    self.heardThisRun = 0;
     [self postProgress];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *error = nil;
@@ -393,19 +405,18 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
             self.total = library.count;
             self.analyzed = [store enrichedCountFor:library];
             self.listened = [store listenedCountFor:library];
+            self.heard = [store heardOrSettledCountFor:library];
             self.runStart = [NSDate timeIntervalSinceReferenceDate];
             [self postProgress];
             BOOL (^stop)(void) = ^BOOL { return [self shouldStopNow]; };
-            [store enrich:tracks lookups:YTMULookupAll progress:^(NSUInteger done, NSUInteger todo) {
-                // done of the todo songs that still needed a lookup
-                // Played songs outside the library come first: until they're done this
-                // can't go up, after that what's left is all library.
-                NSInteger left = (NSInteger)todo - (NSInteger)done;
-                self.analyzed = (NSUInteger)MAX((NSInteger)self.analyzed, (NSInteger)self.total - MAX((NSInteger)0, left));
-                self.doneThisRun = done;
+            void (^posted)(NSUInteger, NSUInteger) = ^(NSUInteger done, NSUInteger todo) {
                 NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
                 if (now - self.lastPost > 0.5 || done == todo) { self.lastPost = now; [self postProgress]; }
-            } shouldStop:stop each:^(YTMUSongFeatures *f) {
+            };
+            // Counted as each library song is really done: a song whose lookup got no answer
+            // isn't, so the count never runs ahead and then drops back.
+            [store enrichUntilSettled:tracks lookups:YTMULookupAll progress:posted shouldStop:stop each:^(YTMUSongFeatures *f) {
+                if ([inLibrary containsObject:f.videoId]) @synchronized (self) { self.analyzed++; self.doneThisRun++; }
                 [self noteAnalyzed:f];
             }];
             // Songs whose lookups got no answer (no network, a service down) are left for a later run.
@@ -415,14 +426,18 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
             // longer, and it waits for Wi-Fi.
             if (![self shouldStopNow] && [YTMUFeatureStore canListen]) {
                 self.listening = YES;
+                self.listenStart = [NSDate timeIntervalSinceReferenceDate];
                 [self postProgress];
-                [store enrich:tracks lookups:YTMULookupSound progress:^(NSUInteger done, NSUInteger todo) {
-                    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-                    if (now - self.lastPost > 0.5 || done == todo) { self.lastPost = now; [self postProgress]; }
-                } shouldStop:stop each:^(YTMUSongFeatures *f) {
-                    if (f.sound && [inLibrary containsObject:f.videoId]) @synchronized (self) { self.listened++; }
+                [store enrichUntilSettled:tracks lookups:YTMULookupSound progress:posted shouldStop:stop each:^(YTMUSongFeatures *f) {
+                    if (![inLibrary containsObject:f.videoId]) return;
+                    @synchronized (self) {
+                        if (f.sound) self.listened++;
+                        if (f.soundDone) { self.heard++; self.heardThisRun++; }
+                    }
                 }];
                 self.listening = NO;
+                self.listened = [store listenedCountFor:library];
+                self.heard = [store heardOrSettledCountFor:library];
                 [[YTMUSoundModel shared] unload]; // about 30 MB, loaded again when needed
             }
         }

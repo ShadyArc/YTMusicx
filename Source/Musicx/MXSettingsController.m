@@ -473,6 +473,8 @@ typedef NS_ENUM(NSInteger, MXSection) {
     NSString *done = [f stringFromNumber:@(library.analyzedCount)], *total = [f stringFromNumber:@(library.totalCount)];
     if (library.isAnalyzing && !library.totalCount) return @"Starting…";
     if ([library isComplete]) return [NSString stringWithFormat:@"All %@ done", total];
+    if (library.stage == YTMULibraryStageListening)
+        return [NSString stringWithFormat:@"%@ of %@ heard", [f stringFromNumber:@(MIN(library.heardCount, library.totalCount))], total];
     if (library.totalCount && (library.analyzedCount || library.isAnalyzing)) return [NSString stringWithFormat:@"%@ of %@", done, total];
     return @"Not analyzed";
 }

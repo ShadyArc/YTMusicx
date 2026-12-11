@@ -851,8 +851,14 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 // What the library bubble says, or nil when the library is analyzed.
 - (NSString *)libraryBubbleText {
     YTMULibrary *library = [YTMULibrary shared];
-    if ([library isComplete]) return nil;
+    YTMULibraryStage stage = library.stage;
+    if (stage == YTMULibraryStageDone) return nil;
     NSUInteger total = library.totalCount;
+    if (stage == YTMULibraryStageListening) { // the details are in: listening is a bonus, said quietly
+        long heard = total ? (long)floor(100.0 * MIN(library.heardCount, total) / total) : 0;
+        return library.isAnalyzing ? [NSString stringWithFormat:@"Listening to your songs · %ld%%", heard]
+                                   : [NSString stringWithFormat:@"Songs %ld%% heard · tap to continue", heard];
+    }
     long percent = total ? (long)floor(100.0 * MIN(library.analyzedCount, total) / total) : 0;
     if (library.isAnalyzing) return total ? [NSString stringWithFormat:@"Analyzing your library · %ld%%", percent] : @"Analyzing your library…";
     if (![library wasStarted] || (!total && library.problem)) return @"Library not analyzed · needed for good results";

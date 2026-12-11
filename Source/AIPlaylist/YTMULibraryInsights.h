@@ -66,6 +66,16 @@ NSArray<YTMUTrack *> *YTMUPlayedFirst(NSArray<YTMUTrack *> *tracks, NSArray<YTMU
 // music plays (YouTube Music is kept awake by it), i.e. the player moved in the last
 // few seconds. `sinceMusic`: seconds since the player last moved.
 BOOL YTMUAnalysisMayGoOn(BOOL onScreen, NSTimeInterval sinceMusic);
+
+// Where the library analysis stands: details (tempo, genre, lyrics…) still to look up,
+// details done and the music model still listening, or done. With listening off,
+// done once the details are.
+typedef NS_ENUM(NSInteger, YTMULibraryStage) {
+    YTMULibraryStageDetails,
+    YTMULibraryStageListening,
+    YTMULibraryStageDone,
+};
+YTMULibraryStage YTMULibraryStageFor(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen);
 // Why an analysis couldn't start, or nil when it could: read is whether the
 // library could be read at all, songs how many it has, signedIn whether
 // YouTube Music has a signed-in account to read it with.

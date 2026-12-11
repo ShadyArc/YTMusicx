@@ -373,21 +373,28 @@ static UIView *SongRow(YTMUSongFeatures *f) {
 
 - (NSString *)statusText {
     YTMULibrary *library = [YTMULibrary shared];
+    YTMULibraryStage stage = library.stage;
+    NSString *heard = [NSString stringWithFormat:@"%@ of %@", Number(MIN(library.heardCount, library.totalCount)), Number(library.totalCount)];
     if (library.isAnalyzing) {
         if (!library.totalCount) return @"Getting the list from YouTube Music first.";
         NSString *left = YTMUTimeLeftText(library.secondsLeft);
-        NSString *keepOpen = [YTMULibrary autoAnalyze] ? @"Keep YouTube Music open: it pauses when you leave and carries on when you're back."
-                                                       : @"Keep YouTube Music open: it stops when you leave.";
+        NSString *keepOpen = [YTMULibrary autoAnalyze] ? @"It carries on while music plays, even from the home screen. Otherwise it pauses when you leave and carries on when you're back."
+                                                       : @"It carries on while music plays, even from the home screen. Otherwise it stops when you leave.";
         if (library.isListening)
-            return [NSString stringWithFormat:@"Listening to your songs on Wi-Fi · %@ heard so far, most played first. %@", Number(library.listenedCount), keepOpen];
+            return [NSString stringWithFormat:@"The music model is listening on Wi-Fi · %@ heard, most played first · %@. %@", heard, left ?: @"working out how long it takes", keepOpen];
         return [NSString stringWithFormat:@"Analyzing · %@. %@", left ?: @"working out how long it takes", keepOpen];
     }
     if (library.problem) return library.problem;
-    if ([library isComplete]) {
+    if (stage == YTMULibraryStageDone) {
         NSString *done = @"Every song is analyzed. New songs you like or play get analyzed later, while the app is open.";
-        if (![YTMUFeatureStore canListen] || !library.listenedCount) return done;
-        return [NSString stringWithFormat:@"%@ The music model has heard %@ of them so far and keeps listening on Wi-Fi while the app is open.", done, Number(library.listenedCount)];
+        if (![YTMUFeatureStore canListen]) return done;
+        NSUInteger total = library.totalCount, listened = MIN(library.listenedCount, total);
+        if (listened >= total) return [done stringByAppendingString:@" The music model has heard all of them."];
+        return [NSString stringWithFormat:@"%@ The music model has heard %@ of them; the other %@ had no preview it could hear.", done, Number(listened), Number(total - listened)];
     }
+    if (stage == YTMULibraryStageListening)
+        return [NSString stringWithFormat:@"Every song's details are in. The music model has heard %@ so far. %@", heard,
+                [YTMULibrary autoAnalyze] ? @"It carries on by itself on Wi-Fi next time YouTube Music opens, or carry on now." : @"Carry on whenever you like, on Wi-Fi."];
     if (library.totalCount && library.analyzedCount)
         return [YTMULibrary autoAnalyze] ? @"Paused · it carries on by itself next time YouTube Music opens, or carry on now."
                                          : @"Paused · carry on whenever you like.";
@@ -398,16 +405,20 @@ static UIView *SongRow(YTMUSongFeatures *f) {
 - (void)refresh {
     if (!self.isViewLoaded) return;
     YTMULibrary *library = [YTMULibrary shared];
-    NSUInteger total = library.totalCount, done = MIN(library.analyzedCount, total);
-    BOOL running = library.isAnalyzing, complete = [library isComplete];
+    YTMULibraryStage stage = library.stage;
+    BOOL listeningStage = stage == YTMULibraryStageListening;
+    NSUInteger total = library.totalCount;
+    // Once the details are in, the bar and count follow the listening.
+    NSUInteger done = MIN(listeningStage ? library.heardCount : library.analyzedCount, total);
+    BOOL running = library.isAnalyzing, complete = stage == YTMULibraryStageDone;
 
-    if (total) self.countLabel.text = [NSString stringWithFormat:@"%@ of %@ songs", Number(done), Number(total)];
+    if (total) self.countLabel.text = [NSString stringWithFormat:listeningStage ? @"%@ of %@ songs heard" : @"%@ of %@ songs", Number(done), Number(total)];
     else self.countLabel.text = running ? (library.loadingText ?: @"Reading your liked songs and history…") : @"Your liked songs and history";
     self.bar.hidden = total == 0;
     [self.bar setProgress:total ? (double)done / total : 0];
     self.statusLabel.text = [self statusText];
     self.startButton.hidden = running || complete;
-    self.startButton.title = done ? @"Carry on analyzing" : @"Analyze my library";
+    self.startButton.title = listeningStage ? @"Carry on listening" : done ? @"Carry on analyzing" : @"Analyze my library";
 
     NSMutableArray *recent = [NSMutableArray array];
     for (YTMUSongFeatures *f in library.recentlyAnalyzed) [recent addObject:SongRow(f)];

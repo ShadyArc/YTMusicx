@@ -265,6 +265,11 @@ NSArray<YTMUTrack *> *YTMUPlayedFirst(NSArray<YTMUTrack *> *tracks, NSArray<YTMU
     return out;
 }
 
+YTMULibraryStage YTMULibraryStageFor(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen) {
+    if (!total || analyzed < total) return YTMULibraryStageDetails;
+    return canListen && heard < total ? YTMULibraryStageListening : YTMULibraryStageDone;
+}
+
 BOOL YTMUAnalysisMayGoOn(BOOL onScreen, NSTimeInterval sinceMusic) {
     // The player moves about once a second while playing; 8 s allows for a slow moment.
     return onScreen || (sinceMusic >= 0 && sinceMusic < 8);

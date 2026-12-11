@@ -236,6 +236,9 @@ static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *artistGender;  // normalized artist -> gender or ""
 @property (nonatomic) BOOL dirty;
 @property (nonatomic, strong) NSMutableSet<NSString *> *inFlight; // songs being looked up right now
+- (BOOL)enrichPass:(NSArray<YTMUTrack *> *)tracks lookups:(YTMULookup)lookups
+          progress:(void (^)(NSUInteger, NSUInteger))progress shouldStop:(BOOL (^)(void))shouldStop
+              each:(void (^)(YTMUSongFeatures *))each;
 @end
 
 @implementation YTMUFeatureStore
@@ -544,12 +547,57 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
     dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self save]; });
 }
 
+- (NSUInteger)heardOrSettledCountFor:(NSArray<YTMUTrack *> *)tracks {
+    NSUInteger n = 0;
+    @synchronized (self) {
+        for (YTMUTrack *t in tracks) if (self.features[t.videoId].soundDone) n++;
+    }
+    return n;
+}
+
 - (NSUInteger)listenedCountFor:(NSArray<YTMUTrack *> *)tracks {
     NSUInteger n = 0;
     @synchronized (self) {
         for (YTMUTrack *t in tracks) if (self.features[t.videoId].sound) n++;
     }
     return n;
+}
+
+static NSTimeInterval sRetryDelay = 20;
+
++ (void)setRetryDelay:(NSTimeInterval)seconds {
+    @synchronized (self) { sRetryDelay = MAX(0, seconds); }
+}
+
+- (NSUInteger)countNeeding:(YTMULookup)lookups in:(NSArray<YTMUTrack *> *)tracks {
+    NSUInteger n = 0;
+    for (YTMUSongFeatures *f in [self baseFeaturesFor:tracks]) if (NeedsLookup(f, lookups)) n++;
+    return n;
+}
+
+- (void)enrichUntilSettled:(NSArray<YTMUTrack *> *)tracks lookups:(YTMULookup)lookups
+                  progress:(void (^)(NSUInteger, NSUInteger))progress
+                shouldStop:(BOOL (^)(void))shouldStop each:(void (^)(YTMUSongFeatures *))each {
+    NSTimeInterval delay;
+    @synchronized ([YTMUFeatureStore class]) { delay = sRetryDelay; }
+    NSUInteger left = [self countNeeding:lookups in:tracks];
+    // Goes on while songs get done; a few goes in a row with nothing done, and the rest wait for a later run.
+    for (NSInteger stuck = 0; left > 0 && stuck < kMaxLookupTries; ) {
+        if (shouldStop && shouldStop()) return;
+        BOOL noNetwork = [self enrichPass:tracks lookups:lookups progress:progress shouldStop:shouldStop each:each];
+        if (noNetwork) return; // left for a later run
+        NSUInteger now = [self countNeeding:lookups in:tracks];
+        stuck = now < left ? 0 : stuck + 1;
+        left = now;
+        if (!left || stuck >= kMaxLookupTries) return;
+        // What's left had no answer (a service busy, a download that timed out): give the
+        // services a moment, then try those songs again.
+        NSDate *until = [NSDate dateWithTimeIntervalSinceNow:delay];
+        while ([until timeIntervalSinceNow] > 0) {
+            if (shouldStop && shouldStop()) return;
+            [NSThread sleepForTimeInterval:MIN(0.25, MAX(0, [until timeIntervalSinceNow]))];
+        }
+    }
 }
 
 static YTMUTimingNote sTimingNote = NULL;
@@ -956,10 +1004,17 @@ static void NoteTiming(NSString *line) {
 - (void)enrich:(NSArray<YTMUTrack *> *)tracks lookups:(YTMULookup)lookups
       progress:(void (^)(NSUInteger, NSUInteger))progress shouldStop:(BOOL (^)(void))shouldStop
           each:(void (^)(YTMUSongFeatures *))each {
+    [self enrichPass:tracks lookups:lookups progress:progress shouldStop:shouldStop each:each];
+}
+
+// One go over the songs that still need something. Returns YES when a lookup found no network.
+- (BOOL)enrichPass:(NSArray<YTMUTrack *> *)tracks lookups:(YTMULookup)lookups
+          progress:(void (^)(NSUInteger, NSUInteger))progress shouldStop:(BOOL (^)(void))shouldStop
+              each:(void (^)(YTMUSongFeatures *))each {
     NSArray<YTMUSongFeatures *> *all = [self baseFeaturesFor:tracks];
     NSMutableArray<YTMUSongFeatures *> *todo = [NSMutableArray array];
     for (YTMUSongFeatures *f in all) if (NeedsLookup(f, lookups)) [todo addObject:f];
-    if (!todo.count) { if (progress) progress(0, 0); return; }
+    if (!todo.count) { if (progress) progress(0, 0); return NO; }
 
     __block NSUInteger done = 0;
     __block BOOL returned = NO; // the caller has moved on: no more progress calls
@@ -1059,6 +1114,9 @@ static void NoteTiming(NSString *line) {
     // heard sees the run is over and is left for later.
     [queue addBarrierBlock:^{ [self save]; }];
     [listening addBarrierBlock:^{ [self save]; }];
+    BOOL none;
+    @synchronized (lock) { none = noNetwork; }
+    return none;
 }
 
 @end

@@ -112,9 +112,18 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 - (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks;
 // Songs the music model has listened to (they have sound labels).
 - (NSUInteger)listenedCountFor:(NSArray<YTMUTrack *> *)tracks;
+- (NSUInteger)heardOrSettledCountFor:(NSArray<YTMUTrack *> *)tracks; // listening done: heard, nothing to hear, or given up on
 // Whether songs can be listened to: the model is in the bundle and the "Listen to
 // songs" switch is on. Listening itself also needs Wi-Fi.
 + (BOOL)canListen;
+// Like enrich:...each:, but a song whose lookup got no answer (a service busy, a
+// download that timed out) is tried again in the same run, after a short wait, while
+// songs keep getting done. No network, a few goes in a row with nothing done, or
+// shouldStop leave the rest for a later run.
+- (void)enrichUntilSettled:(NSArray<YTMUTrack *> *)tracks lookups:(YTMULookup)lookups
+                  progress:(void (^)(NSUInteger done, NSUInteger todo))progress
+                shouldStop:(BOOL (^)(void))shouldStop each:(void (^)(YTMUSongFeatures *f))each;
++ (void)setRetryDelay:(NSTimeInterval)seconds; // between tries in a run: 20 s; tests use 0
 // Temporary, for the test log: one line per song listened to, with how long each part took.
 // A plain function, not a block: called from any thread.
 typedef void (*YTMUTimingNote)(NSString *line);
