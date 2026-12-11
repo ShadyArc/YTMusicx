@@ -1,6 +1,7 @@
 #import "MXDreamUI.h"
 #import "../AIPlaylist/YTMUThemeColor.h"
 #import "../AIPlaylist/YTMUInnerTube.h"
+#import "../AIPlaylist/YTMUScreenCheck.h"
 #import "MXProbe.h"
 
 NSString *const MXThemeDidChangeNotification = @"MXThemeDidChangeNotification";
@@ -112,6 +113,7 @@ static BOOL PictureColor(UIImage *image, YTMURGB *out) {
 + (UIColor *)dusk { return RGB(CurrentTheme().middle); }
 + (UIColor *)washTop { return RGB(CurrentTheme().top); }
 + (UIColor *)accent { return RGB(CurrentTheme().accent); }
++ (UIColor *)control { return RGB(CurrentTheme().control); }
 + (UIColor *)pink { return self.accent; }
 + (UIColor *)lavender { return self.accent; }
 + (UIColor *)sky { return self.accent; }
@@ -133,33 +135,129 @@ static BOOL PictureColor(UIImage *image, YTMURGB *out) {
     return sAccountPhoto;
 }
 
+// The picture an image view shows (a UIImageView, or a view drawing into its layer).
+static UIImage *ShownImage(UIView *v, BOOL *isTemplate) {
+    *isTemplate = NO;
+    if ([v isKindOfClass:[UIImageView class]]) {
+        UIImage *image = ((UIImageView *)v).image;
+        *isTemplate = image.renderingMode == UIImageRenderingModeAlwaysTemplate || image.isSymbolImage;
+        return image;
+    }
+    id contents = v.layer.contents;
+    if (contents && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID())
+        return [UIImage imageWithCGImage:(__bridge CGImageRef)contents];
+    return nil;
+}
+
+// Clear corners and a solid middle: a picture cut round.
+static BOOL HasClearCorners(UIImage *image) {
+    if (!image.CGImage) return NO;
+    uint8_t px[8 * 8 * 4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(px, 8, 8, 8, 32, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!ctx) return NO;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, 8, 8), image.CGImage);
+    CGContextRelease(ctx);
+    return px[3] < 40 && px[(4 * 8 + 4) * 4 + 3] > 200;
+}
+
+static BOOL LooksRound(UIView *v, CGFloat width, UIImage *image) {
+    int depth = 0;
+    for (UIView *u = v; u && depth < 4; u = u.superview, depth++) {
+        if (u.bounds.size.width > width * 1.6) break;
+        CALayer *layer = u.layer;
+        if ((layer.masksToBounds || u.clipsToBounds) && layer.cornerRadius >= width * 0.35) return YES;
+        if (layer.mask) return YES;
+    }
+    return HasClearCorners(image);
+}
+
+static BOOL LabelledAccount(UIView *v) {
+    int depth = 0;
+    for (UIView *u = v; u && depth < 5; u = u.superview, depth++) {
+        NSString *text = [NSString stringWithFormat:@"%@ %@", u.accessibilityLabel ?: @"", u.accessibilityIdentifier ?: @""].lowercaseString;
+        if ([text containsString:@"account"] || [text containsString:@"avatar"] || [text containsString:@"profile"]) return YES;
+    }
+    return NO;
+}
+
+static void FindAccountPicture(UIView *v, CGFloat windowWidth, int depth, UIImage **best, double *bestScore) {
+    if (!v || v.hidden || v.alpha < 0.01 || depth > 40) return;
+    CGSize size = v.bounds.size;
+    if (size.width >= 18 && size.width <= 56) {
+        BOOL isTemplate;
+        UIImage *image = ShownImage(v, &isTemplate);
+        if (image) {
+            CGRect r = [v convertRect:v.bounds toView:nil];
+            double score = YTMUAccountPictureScore(r.origin.x, r.origin.y, r.size.width, r.size.height, windowWidth,
+                                                   LooksRound(v, size.width, image), isTemplate, LabelledAccount(v));
+            if (score > *bestScore) { *bestScore = score; *best = image; }
+        }
+    }
+    for (UIView *sub in v.subviews) FindAccountPicture(sub, windowWidth, depth + 1, best, bestScore);
+}
+
+// YouTube Music's own account picture, from its top bar (main thread), or nil. Only the
+// app's own screen is looked at, not anything presented over it, such as Musicx's.
+static UIImage *AccountPictureOnScreen(void) {
+    UIImage *best = nil;
+    double score = 0;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (!w.isKeyWindow || !w.rootViewController.isViewLoaded) continue;
+        FindAccountPicture(w.rootViewController.view, w.bounds.size.width, 0, &best, &score);
+    }
+    return best;
+}
+
+static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeInterval now, NSString *from) {
+    NSData *png = UIImagePNGRepresentation(image);
+    if (png) [png writeToFile:AccountPhotoPath() atomically:YES];
+    MXProbeNote([NSString stringWithFormat:@"Account picture found (%@): %@ (%.2f %.2f %.2f)", from,
+                 colorful ? @"colour" : @"mostly grey", c.r, c.g, c.b]);
+    [[NSUserDefaults standardUserDefaults] setObject:@{@"r": @(c.r), @"g": @(c.g), @"b": @(c.b), @"colorful": @(colorful), @"at": @(now)}
+                                              forKey:kAccountColorKey];
+    sTheme = YTMUThemeFrom(c, colorful);
+    sThemeLoaded = YES;
+    sAccountPhoto = image;
+    [[NSNotificationCenter defaultCenter] postNotificationName:MXThemeDidChangeNotification object:nil];
+}
+
 + (void)refreshAccountColor {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self refreshAccountColor]; }); return; }
     static BOOL busy;
     static NSTimeInterval lastTry;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kAccountColorKey];
-    if (busy || now - lastTry < 600 || (saved && now - [saved[@"at"] doubleValue] < 12 * 3600)) return;
+    // A colour is kept half a day; a grey picture (perhaps a placeholder) only an hour.
+    NSTimeInterval keep = [saved[@"colorful"] boolValue] ? 12 * 3600 : 3600;
+    if (busy || now - lastTry < 60 || (saved && now - [saved[@"at"] doubleValue] < keep)) return;
+
+    // First the picture YouTube Music shows in its top bar: no network needed.
+    UIImage *seen = AccountPictureOnScreen();
+    YTMURGB seenColor = {0, 0, 0};
+    BOOL seenColorful = seen && PictureColor(seen, &seenColor);
+    if (seenColorful) { lastTry = now; UseAccountPicture(seen, seenColor, YES, now, @"top bar"); return; }
+    if (![YTMUInnerTube hasAuthorization]) {
+        if (seen) { lastTry = now; UseAccountPicture(seen, seenColor, NO, now, @"top bar"); }
+        return; // tried again when a screen opens: no waiting
+    }
     busy = YES;
     lastTry = now;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSString *link = [YTMUInnerTube fetchAccountPhotoURL];
+        NSString *why = nil;
+        NSString *link = [YTMUInnerTube fetchAccountPhotoURL:&why];
         NSURL *url = link ? [NSURL URLWithString:link] : nil;
         NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
         UIImage *image = data ? [UIImage imageWithData:data] : nil;
         YTMURGB c = {0, 0, 0};
         BOOL colorful = image && PictureColor(image, &c);
-        if (image) [data writeToFile:AccountPhotoPath() atomically:YES];
-        MXProbeNote(image ? [NSString stringWithFormat:@"Account picture found: %@ (%.2f %.2f %.2f)", colorful ? @"colour" : @"mostly grey", c.r, c.g, c.b]
-                          : [NSString stringWithFormat:@"Account picture not found (%@)", link ? @"link but no picture" : @"no link in the account menu"]);
         dispatch_async(dispatch_get_main_queue(), ^{
             busy = NO;
-            if (!image) return; // not signed in, or no network: tried again later
-            [[NSUserDefaults standardUserDefaults] setObject:@{@"r": @(c.r), @"g": @(c.g), @"b": @(c.b), @"colorful": @(colorful), @"at": @(now)}
-                                                      forKey:kAccountColorKey];
-            sTheme = YTMUThemeFrom(c, colorful);
-            sThemeLoaded = YES;
-            sAccountPhoto = image;
-            [[NSNotificationCenter defaultCenter] postNotificationName:MXThemeDidChangeNotification object:nil];
+            if (image) UseAccountPicture(image, c, colorful, now, @"account menu");
+            else if (seen) UseAccountPicture(seen, seenColor, NO, now, @"top bar");
+            else MXProbeNote([NSString stringWithFormat:@"Account picture not found: not in the top bar; online %@",
+                              link ? @"a link but no picture" : why ?: @"nothing"]);
         });
     });
 }

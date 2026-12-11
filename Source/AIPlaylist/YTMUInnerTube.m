@@ -689,7 +689,7 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
         return nil;
     }
     if (![reply isKindOfClass:[NSDictionary class]]) return nil;
-    NSDictionary *photo = reply[@"accountPhoto"];
+    NSDictionary *photo = reply[@"accountPhoto"] ?: reply[@"avatar"];
     NSArray *thumbs = [photo isKindOfClass:[NSDictionary class]] ? photo[@"thumbnails"] : nil;
     if ([thumbs isKindOfClass:[NSArray class]]) {
         NSString *best = nil; double bestWidth = -1;
@@ -701,7 +701,7 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
         if (best.length) return [best hasPrefix:@"//"] ? [@"https:" stringByAppendingString:best] : best;
     }
     for (id key in reply) {
-        if ([key isEqual:@"accountPhoto"]) continue;
+        if ([key isEqual:@"accountPhoto"] || [key isEqual:@"avatar"]) continue;
         NSString *u = [self accountPhotoURLIn:reply[key]];
         if (u) return u;
     }
@@ -709,7 +709,27 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
 }
 
 + (NSString *)fetchAccountPhotoURL {
-    if (![self hasAuthorization]) return nil;
-    return [self accountPhotoURLIn:[self post:@"account/account_menu" body:@{} error:nil]];
+    return [self fetchAccountPhotoURL:NULL];
+}
+
+// What a reply had, for the test log: its top keys, or the error.
+static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
+    if (!reply) return [NSString stringWithFormat:@"error: %@", error.localizedDescription ?: @"no answer"];
+    NSArray *keys = [reply isKindOfClass:[NSDictionary class]] ? [[reply allKeys] sortedArrayUsingSelector:@selector(compare:)] : @[];
+    return [NSString stringWithFormat:@"keys: %@", [keys componentsJoinedByString:@", "]];
+}
+
++ (NSString *)fetchAccountPhotoURL:(NSString **)why {
+    if (![self hasAuthorization]) { if (why) *why = @"not signed in yet"; return nil; }
+    NSError *error = nil;
+    NSDictionary *menu = [self post:@"account/account_menu" body:@{} error:&error];
+    NSString *url = [self accountPhotoURLIn:menu];
+    if (url) return url;
+    NSString *menuNote = ReplyNote(menu, error);
+    error = nil;
+    NSDictionary *list = [self post:@"account/accounts_list" body:@{} error:&error];
+    url = [self accountPhotoURLIn:list];
+    if (!url && why) *why = [NSString stringWithFormat:@"account menu %@; accounts list %@", menuNote, ReplyNote(list, error)];
+    return url;
 }
 @end

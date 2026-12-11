@@ -9,7 +9,8 @@ typedef struct { float r, g, b; } YTMURGB; // 0...1
 typedef struct {
     YTMURGB top;    // the wash at the very top
     YTMURGB middle; // further down, before it fades into black
-    YTMURGB accent; // switches, progress, icons, the sparkle
+    YTMURGB accent; // progress, icons, the sparkle
+    YTMURGB control; // switches that are on: a white knob stands out on it, and it on black
 } YTMUTheme;
 
 // The picture's main colour. NO when it's mostly grey, white or black (out unchanged).
@@ -18,3 +19,4 @@ BOOL YTMUDominantColor(const uint8_t *rgba, int pixels, YTMURGB *out);
 YTMUTheme YTMUThemeFrom(YTMURGB color, BOOL colorful);
 void YTMUToHSV(YTMURGB c, float *h, float *s, float *v); // h 0...1
 YTMURGB YTMUFromHSV(float h, float s, float v);
+double YTMULuminance(YTMURGB c); // relative luminance, 0 (black) ... 1 (white)

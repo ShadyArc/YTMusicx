@@ -4,6 +4,7 @@
 #import "Musicx/MXSettingsController.h"
 #import "Musicx/MXStudioViewController.h"
 #import "Musicx/MXWelcomeController.h"
+#import "AIPlaylist/YTMUScreenCheck.h"
 #import "AIPlaylist/YTMULibrary.h"
 #import "AIPlaylist/YTMUInnerTube.h"
 
@@ -188,7 +189,34 @@ static void MXRelayoutBars(UIView *view) {
 #pragma mark - App start
 
 static BOOL gWelcomeTrying;
-static NSInteger gWelcomeTries;
+static NSInteger gWelcomeTries, gWelcomeCalm;
+static const NSInteger kWelcomeMaxTries = 100; // 3 s apart: five minutes, time enough to sign in
+
+// Whether a controller, or one inside it, is a sign-in screen or a pop-up.
+static BOOL MXControllerBlocks(UIViewController *vc, int depth) {
+    if (!vc || depth > 6) return NO;
+    if (YTMUBlocksWelcome(NSStringFromClass([vc class]))) return YES;
+    for (UIViewController *child in vc.childViewControllers) if (MXControllerBlocks(child, depth + 1)) return YES;
+    return MXControllerBlocks(vc.presentedViewController, depth + 1);
+}
+
+// Whether a view on top of a window (an alert, a dialog) is showing.
+static BOOL MXOverlayBlocks(UIView *view, int depth) {
+    if (!view || view.hidden || view.alpha < 0.01 || depth > 2) return NO;
+    if (YTMUBlocksWelcome(NSStringFromClass([view class]))) return YES;
+    for (UIView *sub in view.subviews) if (MXOverlayBlocks(sub, depth + 1)) return YES;
+    return NO;
+}
+
+// YouTube Music is signing them in, or showing an alert ("Workaround activated…").
+static BOOL MXSomethingShowing(void) {
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.hidden || w.alpha < 0.01) continue;
+        if (MXControllerBlocks(w.rootViewController, 0)) return YES;
+        if (MXOverlayBlocks(w, 0)) return YES;
+    }
+    return NO;
+}
 
 // The key window's root controller, when YouTube Music's own screen is up with nothing presented over it.
 static UIViewController *MXUncoveredRoot(void) {
@@ -200,16 +228,18 @@ static UIViewController *MXUncoveredRoot(void) {
 }
 
 // The welcome with the two setup steps, once: when they're signed in and nothing
-// else is showing, so it never covers YouTube Music's own screens. Gives up for
-// this launch after 10 tries, 3 seconds apart.
+// else is showing (no sign-in screen, no alert), so it never covers YouTube Music's
+// own screens. Gives up for this launch after five minutes.
 static void MXTryWelcome(void) {
     if (MXPrefBool(MXWelcomeShownKey) || [UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
         gWelcomeTrying = NO; // tries again next time the app is active
         return;
     }
-    UIViewController *root = [YTMUInnerTube hasAuthorization] ? MXUncoveredRoot() : nil;
-    if (!root) {
-        if (++gWelcomeTries >= 10) { gWelcomeTrying = NO; return; }
+    UIViewController *root = [YTMUInnerTube hasAuthorization] && !MXSomethingShowing() ? MXUncoveredRoot() : nil;
+    gWelcomeCalm = root ? gWelcomeCalm + 1 : 0;
+    // Shown after two calm checks in a row: not in the moment between sign-in and its alert.
+    if (gWelcomeCalm < 2) {
+        if (++gWelcomeTries >= kWelcomeMaxTries) { gWelcomeTrying = NO; return; }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MXTryWelcome(); });
         return;
     }
@@ -226,8 +256,13 @@ static void MXAppBecameActive(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [[YTMULibrary shared] resumeIfWanted];
     });
-    if (MXPrefBool(MXWelcomeShownKey) || gWelcomeTrying || gWelcomeTries >= 10) return;
+    // A good moment to read the account picture off YouTube Music's top bar.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!MXSomethingShowing() && MXUncoveredRoot()) [MXDream refreshAccountColor];
+    });
+    if (MXPrefBool(MXWelcomeShownKey) || gWelcomeTrying || gWelcomeTries >= kWelcomeMaxTries) return;
     gWelcomeTrying = YES;
+    gWelcomeCalm = 0;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MXTryWelcome(); });
 }
 

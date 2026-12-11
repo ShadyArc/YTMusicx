@@ -13,6 +13,7 @@ extern NSString *const MXThemeDidChangeNotification; // the account colour arriv
 + (UIColor *)dusk;    // the account colour, dark: the wash further down
 + (UIColor *)washTop; // the account colour at the very top
 + (UIColor *)accent;  // the account colour, bright
++ (UIColor *)control; // switches that are on: the account colour, dark enough for the white knob
 // The profile picture (saved from the last time it was fetched), or nil.
 + (UIImage *)accountPhoto;
 // Fetches the profile picture and its colour in the background, at most twice a

@@ -322,7 +322,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
                 cell.textLabel.text = @"Learn from how I listen";
                 cell.imageView.image = [UIImage systemImageNamed:@"ear"];
                 UISwitch *sw = [UISwitch new];
-                sw.onTintColor = MXDream.lavender;
+                sw.onTintColor = MXDream.control;
                 sw.on = [YTMUListenLog isEnabled];
                 [sw addTarget:self action:@selector(toggleListening:) forControlEvents:UIControlEventValueChanged];
                 cell.accessoryView = sw;
@@ -361,7 +361,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
                 cell.textLabel.text = @"Listen to songs";
                 cell.imageView.image = [UIImage systemImageNamed:@"ear"] ?: [UIImage systemImageNamed:@"waveform"];
                 UISwitch *sw = [UISwitch new];
-                sw.onTintColor = MXDream.lavender;
+                sw.onTintColor = MXDream.control;
                 sw.on = !MXPrefBool(MXSoundListenOffKey);
                 [sw addTarget:self action:@selector(toggleSoundListening:) forControlEvents:UIControlEventValueChanged];
                 cell.accessoryView = sw;
@@ -372,7 +372,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
                 cell.textLabel.minimumScaleFactor = 0.75;
                 cell.imageView.image = [UIImage systemImageNamed:@"arrow.clockwise"];
                 UISwitch *sw = [UISwitch new];
-                sw.onTintColor = MXDream.lavender;
+                sw.onTintColor = MXDream.control;
                 sw.on = [YTMULibrary autoAnalyze];
                 [sw addTarget:self action:@selector(toggleAutoAnalyze:) forControlEvents:UIControlEventValueChanged];
                 cell.accessoryView = sw;
@@ -385,7 +385,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
             cell.textLabel.text = @"✨ button in the top bar";
             cell.imageView.image = [UIImage systemImageNamed:@"sparkles"];
             UISwitch *sw = [UISwitch new];
-            sw.onTintColor = MXDream.lavender;
+            sw.onTintColor = MXDream.control;
             sw.on = !MXPrefBool(MXHideTopButtonKey);
             [sw addTarget:self action:@selector(toggleTopButton:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;

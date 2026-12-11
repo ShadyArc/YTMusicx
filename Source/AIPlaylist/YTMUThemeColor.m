@@ -61,9 +61,32 @@ BOOL YTMUDominantColor(const uint8_t *rgba, int pixels, YTMURGB *out) {
     return YES;
 }
 
+static double Linear(float c) { return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+
+double YTMULuminance(YTMURGB c) {
+    return 0.2126 * Linear(c.r) + 0.7152 * Linear(c.g) + 0.0722 * Linear(c.b);
+}
+
+// YouTube's red: what switches use without an account colour.
+static const YTMURGB kYouTubeRed = {0.94f, 0.03f, 0.17f};
+
+// The hue as colourful and bright as it can be while a white knob still stands out on it
+// (3:1) and it still shows on black (3:1).
+static YTMURGB ControlColor(float h, float s) {
+    for (float sat = Clamp(s, 0.5f, 0.85f); sat >= 0.35f; sat -= 0.05f) {
+        for (float v = 1.0f; v >= 0.3f; v -= 0.02f) {
+            YTMURGB c = YTMUFromHSV(h, sat, v);
+            double l = YTMULuminance(c);
+            if (l <= 0.28 && l >= 0.12) return c;
+            if (l < 0.12) break; // darker only gets darker
+        }
+    }
+    return kYouTubeRed;
+}
+
 YTMUTheme YTMUThemeFrom(YTMURGB color, BOOL colorful) {
     if (!colorful) // YouTube Music's own dark greys
-        return (YTMUTheme){{0.16f, 0.16f, 0.16f}, {0.09f, 0.09f, 0.09f}, {0.9f, 0.9f, 0.9f}};
+        return (YTMUTheme){{0.16f, 0.16f, 0.16f}, {0.09f, 0.09f, 0.09f}, {0.9f, 0.9f, 0.9f}, kYouTubeRed};
     float h, s, v;
     YTMUToHSV(color, &h, &s, &v);
     // Dark enough under white text whatever the picture, never washed-out grey.
@@ -72,5 +95,6 @@ YTMUTheme YTMUThemeFrom(YTMURGB color, BOOL colorful) {
         YTMUFromHSV(h, washS, 0.42f),
         YTMUFromHSV(h, washS, 0.2f),
         YTMUFromHSV(h, Clamp(s, 0.45f, 0.7f), 0.97f),
+        ControlColor(h, s),
     };
 }
