@@ -265,10 +265,15 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
         self.lastProblem = YTMULibraryProblemText(tracks != nil, tracks.count, [YTMUInnerTube hasAuthorization]);
         if (tracks.count) {
             YTMUFeatureStore *store = [YTMUFeatureStore shared];
-            tracks = YTMUMostPlayedFirst(tracks, [self listenCounts:tracks]);
-            self.total = tracks.count;
-            self.analyzed = [store enrichedCountFor:tracks];
-            self.listened = [store listenedCountFor:tracks];
+            NSArray *library = YTMUMostPlayedFirst(tracks, [self listenCounts:tracks]);
+            NSMutableSet<NSString *> *inLibrary = [NSMutableSet setWithCapacity:library.count];
+            for (YTMUTrack *t in library) if (t.videoId) [inLibrary addObject:t.videoId];
+            // Every song they play is listened to, newest first, skipped ones too: what they
+            // skip is worth knowing. The counts shown are of the library only.
+            tracks = YTMUPlayedFirst(library, [[YTMUListenLog shared] playedTracks]);
+            self.total = library.count;
+            self.analyzed = [store enrichedCountFor:library];
+            self.listened = [store listenedCountFor:library];
             self.runStart = [NSDate timeIntervalSinceReferenceDate];
             [self postProgress];
             BOOL (^stop)(void) = ^BOOL {
@@ -277,7 +282,10 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
             };
             [store enrich:tracks lookups:YTMULookupAll progress:^(NSUInteger done, NSUInteger todo) {
                 // done of the todo songs that still needed a lookup
-                self.analyzed = self.total - todo + done;
+                // Played songs outside the library come first: until they're done this
+                // can't go up, after that what's left is all library.
+                NSInteger left = (NSInteger)todo - (NSInteger)done;
+                self.analyzed = (NSUInteger)MAX((NSInteger)self.analyzed, (NSInteger)self.total - MAX((NSInteger)0, left));
                 self.doneThisRun = done;
                 NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
                 if (now - self.lastPost > 0.5 || done == todo) { self.lastPost = now; [self postProgress]; }
@@ -285,7 +293,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
                 [self noteAnalyzed:f];
             }];
             // Songs whose lookups got no answer (no network, a service down) are left for a later run.
-            self.analyzed = [store enrichedCountFor:tracks];
+            self.analyzed = [store enrichedCountFor:library];
             [self postProgress];
             // Then listening, in the same order, once the details are in: it takes
             // longer, and it waits for Wi-Fi.
@@ -296,7 +304,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
                     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
                     if (now - self.lastPost > 0.5 || done == todo) { self.lastPost = now; [self postProgress]; }
                 } shouldStop:stop each:^(YTMUSongFeatures *f) {
-                    if (f.sound) @synchronized (self) { self.listened++; }
+                    if (f.sound && [inLibrary containsObject:f.videoId]) @synchronized (self) { self.listened++; }
                 }];
                 self.listening = NO;
                 [[YTMUSoundModel shared] unload]; // about 30 MB, loaded again when needed

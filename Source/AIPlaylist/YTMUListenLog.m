@@ -345,6 +345,25 @@ static NSString *CleanAuthor(NSString *author) {
     return out;
 }
 
+- (NSArray<YTMUTrack *> *)playedTracks {
+    NSMutableArray<YTMUTrack *> *out = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    @synchronized (self) {
+        for (NSDictionary *p in self.plays.reverseObjectEnumerator) {
+            NSString *vid = p[@"v"];
+            if (![vid isKindOfClass:[NSString class]] || [seen containsObject:vid]) continue;
+            [seen addObject:vid];
+            NSArray *d = self.details[vid];
+            if (d.count < 2) continue;
+            YTMUTrack *t = [YTMUTrack new];
+            t.videoId = vid; t.title = d[0]; t.artist = d[1];
+            t.source = @"history";
+            [out addObject:t];
+        }
+    }
+    return out;
+}
+
 - (NSArray<NSArray *> *)topArtists:(NSUInteger)limit {
     NSMutableDictionary<NSString *, NSNumber *> *counts = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, NSString *> *names = [NSMutableDictionary dictionary];

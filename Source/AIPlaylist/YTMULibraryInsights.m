@@ -250,3 +250,17 @@ NSString *YTMULibraryProblemText(BOOL read, NSUInteger songs, BOOL signedIn) {
     if (!songs) return @"There are no liked songs or history to analyze yet. Like or play some songs, then try again.";
     return nil;
 }
+
+NSArray<YTMUTrack *> *YTMUPlayedFirst(NSArray<YTMUTrack *> *tracks, NSArray<YTMUTrack *> *played) {
+    NSMutableDictionary<NSString *, YTMUTrack *> *byId = [NSMutableDictionary dictionaryWithCapacity:tracks.count];
+    for (YTMUTrack *t in tracks) if (t.videoId && !byId[t.videoId]) byId[t.videoId] = t;
+    NSMutableArray<YTMUTrack *> *out = [NSMutableArray arrayWithCapacity:tracks.count + played.count];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (YTMUTrack *t in played) {
+        if (!t.videoId || [seen containsObject:t.videoId]) continue;
+        [seen addObject:t.videoId];
+        [out addObject:byId[t.videoId] ?: t];
+    }
+    for (YTMUTrack *t in tracks) if (!t.videoId || ![seen containsObject:t.videoId]) [out addObject:t];
+    return out;
+}

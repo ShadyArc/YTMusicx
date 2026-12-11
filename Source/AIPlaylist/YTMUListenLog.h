@@ -63,6 +63,9 @@ extern NSString *const YTMUListenLogDidRecordNotification;
 // Songs really listened to (full or partial listens with someone there), most
 // listened first, as library tracks (source "history", playCount = real listens).
 - (NSArray<YTMUTrack *> *)listenedTracks;
+// Every song played whose name is known, newest first, each once: skips and tries too.
+// For the music model to listen to; not songs they like.
+- (NSArray<YTMUTrack *> *)playedTracks;
 // Artists by real listens, most first: @[@[name, @listens], ...].
 - (NSArray<NSArray *> *)topArtists:(NSUInteger)limit;
 - (BOOL)hasData;                                      // at least a few plays logged

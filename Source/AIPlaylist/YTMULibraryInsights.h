@@ -58,6 +58,9 @@ NSString *YTMUTimeLeftText(NSTimeInterval seconds);
 // video id -> count), then the songs played most recently in the history, then the most
 // history plays, then liked songs, then the rest, each in their original order.
 NSArray<YTMUTrack *> *YTMUMostPlayedFirst(NSArray<YTMUTrack *> *tracks, NSDictionary<NSString *, NSNumber *> *listens);
+// The songs played (newest first) first, each once, using the library's copy when it has one;
+// then the rest of tracks in their order.
+NSArray<YTMUTrack *> *YTMUPlayedFirst(NSArray<YTMUTrack *> *tracks, NSArray<YTMUTrack *> *played);
 // Why an analysis couldn't start, or nil when it could: read is whether the
 // library could be read at all, songs how many it has, signedIn whether
 // YouTube Music has a signed-in account to read it with.
