@@ -111,20 +111,52 @@ static int sEnabled = -1; // -1 = not read yet
 static NSString *Kind(NSDictionary *p) { return [p[@"k"] isKindOfClass:[NSString class]] ? p[@"k"] : @""; }
 
 - (void)rebuildStats {
-    NSMutableDictionary *stats = [NSMutableDictionary dictionary];
-    for (NSDictionary *p in self.plays) {
+    self.stats = [[[self class] statsFromPlays:self.plays now:[[NSDate date] timeIntervalSince1970]] mutableCopy];
+}
+
+static const double kSkipHalfLifeDays = 60, kFirstHearingSkip = 0.4;
+
++ (NSDictionary<NSString *, YTMUListenStats *> *)statsFromPlays:(NSArray<NSDictionary *> *)plays now:(NSTimeInterval)now {
+    NSMutableDictionary<NSString *, YTMUListenStats *> *stats = [NSMutableDictionary dictionary];
+    // Per song, the skip days since its last full listen: day -> weight (the most a skip that day counts).
+    NSMutableDictionary<NSString *, NSMutableDictionary<NSNumber *, NSNumber *> *> *skipDays = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *heard = [NSMutableSet set];
+    double tz = [[NSTimeZone localTimeZone] secondsFromGMTForDate:[NSDate date]];
+    for (NSDictionary *p in plays) {
         NSString *vid = p[@"v"];
         if (![vid isKindOfClass:[NSString class]]) continue;
         YTMUListenStats *s = stats[vid] ?: (stats[vid] = [YTMUListenStats new]);
+        BOOL firstHearing = ![heard containsObject:vid];
+        [heard addObject:vid];
         if ([p[@"y"] boolValue]) { s.tried++; continue; } // trying it out: neither a skip nor taste
         NSString *k = Kind(p);
-        if ([k isEqualToString:@"full"]) { s.full++; s.lastFull = MAX(s.lastFull, [p[@"t"] doubleValue]); }
+        NSTimeInterval t = [p[@"t"] doubleValue];
+        if ([k isEqualToString:@"full"]) {
+            s.full++; s.lastFull = MAX(s.lastFull, t);
+            [skipDays removeObjectForKey:vid]; // listened through: earlier skips no longer count
+            s.lastSkip = 0;
+        }
         else if ([k isEqualToString:@"partial"]) s.partial++;
-        else if ([k isEqualToString:@"skip"]) s.skips++;
+        else if ([k isEqualToString:@"skip"]) {
+            s.skips++;
+            NSNumber *day = @(floor((t + tz) / 86400));
+            NSMutableDictionary *days = skipDays[vid] ?: (skipDays[vid] = [NSMutableDictionary dictionary]);
+            double w = firstHearing ? kFirstHearingSkip : 1.0;
+            days[day] = @(MAX([days[day] doubleValue], w));
+            s.lastSkip = MAX(s.lastSkip, t);
+        }
         else if ([k isEqualToString:@"sampled"]) s.sampled++;
         else if ([k isEqualToString:@"unattended"]) s.unattended++;
     }
-    self.stats = stats;
+    [skipDays enumerateKeysAndObjectsUsingBlock:^(NSString *vid, NSMutableDictionary<NSNumber *, NSNumber *> *days, BOOL *stop) {
+        double total = 0;
+        for (NSNumber *day in days) {
+            double ago = MAX(0.0, (now + tz) / 86400 - (day.doubleValue + 0.5));
+            total += days[day].doubleValue * pow(0.5, ago / kSkipHalfLifeDays);
+        }
+        stats[vid].skipWeight = total;
+    }];
+    return stats;
 }
 
 #pragma mark - Presence

@@ -18,6 +18,10 @@
 @property (nonatomic) NSUInteger full, partial, skips, sampled, unattended;
 // Plays started from the studio to try a song out: never a skip, never a listen that shapes taste.
 @property (nonatomic) NSUInteger tried;
+// Skips since the last full listen, counted by day (several skips in a day are one),
+// each fading by half every 60 days. Skipping a song the first time it's heard counts 0.4.
+@property (nonatomic) double skipWeight;
+@property (nonatomic) NSTimeInterval lastSkip; // the latest of those skips, 0 when none
 @property (nonatomic) NSTimeInterval lastFull;
 - (NSUInteger)attended;  // full + partial
 @end
@@ -51,6 +55,8 @@ extern NSString *const YTMUListenLogDidRecordNotification;
 // the way, @"skipped": moved on from early}.
 - (NSDictionary<NSString *, NSNumber *> *)tryingOutFor:(NSArray<NSString *> *)videoIds;
 // One line for the studio from tryingOutFor:, or nil when none were tried.
+// Stats from a list of recorded plays (oldest first), as of `now`.
++ (NSDictionary<NSString *, YTMUListenStats *> *)statsFromPlays:(NSArray<NSDictionary *> *)plays now:(NSTimeInterval)now;
 + (NSString *)scorecardFor:(NSDictionary<NSString *, NSNumber *> *)tried of:(NSUInteger)total;
 
 - (YTMUListenStats *)statsFor:(NSString *)videoId;   // nil if never seen by this tweak

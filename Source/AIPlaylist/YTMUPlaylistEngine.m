@@ -61,13 +61,21 @@ static YTMUListenStats *StatsOf(YTMUTrack *t) {
     YTMUListenLog *log = [YTMUListenLog shared];
     if (!t.otherCopies.count) return [log statsFor:t.videoId];
     YTMUListenStats *sum = nil;
-    for (NSString *vid in [@[t.videoId ?: @""] arrayByAddingObjectsFromArray:t.otherCopies]) {
+    NSArray *vids = [@[t.videoId ?: @""] arrayByAddingObjectsFromArray:t.otherCopies];
+    for (NSString *vid in vids) {
         YTMUListenStats *s = [log statsFor:vid];
         if (!s) continue;
         if (!sum) sum = [YTMUListenStats new];
         sum.full += s.full; sum.partial += s.partial; sum.skips += s.skips;
         sum.sampled += s.sampled; sum.unattended += s.unattended;
         sum.lastFull = MAX(sum.lastFull, s.lastFull);
+    }
+    // A full listen of any copy cancels the skips of the others before it.
+    for (NSString *vid in vids) {
+        YTMUListenStats *s = [log statsFor:vid];
+        if (!s || s.lastSkip <= sum.lastFull) continue;
+        sum.skipWeight += s.skipWeight;
+        sum.lastSkip = MAX(sum.lastSkip, s.lastSkip);
     }
     return sum;
 }
@@ -443,9 +451,9 @@ static NSString *Singer(YTMUSongFeatures *f) {
         NSString *l = [self languageOf:it];
         if (l && LanguageIn(l, q.excludeLanguages)) return YTMUFitNo;
     }
-    // Skipped again and again and never listened through: not a song they like.
-    YTMUListenStats *ls = StatsOf(it.track);
-    if (ls && ls.skips >= 3 && ls.full == 0 && ![it.track.source isEqualToString:@"liked"]) return YTMUFitNo;
+    // A skip means "not now": a song skipped and never listened through rests a few weeks
+    // (a week or so after one skip the first time it was heard), then can come back.
+    if (Resting(StatsOf(it.track), it.track, [[NSDate date] timeIntervalSince1970])) return YTMUFitNo;
 
     // Years and languages asked for are never guessed: a song whose year isn't
     // known is taken only once a lookup shows it's from those years. Same for
@@ -481,6 +489,14 @@ static NSString *Singer(YTMUSongFeatures *f) {
 // skips count against, and plays while nobody was there count for nothing); then plays in the
 // history, the most recent most; then a like. What someone played a lot long ago says less
 // about their taste now.
+static const double kRestDays = 21;
+
+static BOOL Resting(YTMUListenStats *ls, YTMUTrack *t, NSTimeInterval now) {
+    if (!ls || ls.full || ls.skipWeight <= 0 || ls.lastSkip <= 0 || [t.source isEqualToString:@"liked"]) return NO;
+    double days = kRestDays * MAX(1.0 / 3, MIN(1.0, ls.skipWeight));
+    return now - ls.lastSkip < days * 86400;
+}
+
 static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     double s = 0;
     if (t.replayRank) s += 1.0 + 0.5 * MAX(0.0, 1.0 - (t.replayRank - 1) / 50.0);
@@ -488,7 +504,7 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         double days = ls.lastFull > 0 ? MAX(0.0, (now - ls.lastFull) / 86400.0) : 365;
         double fresh = pow(0.5, days / 30.0);
         s += (0.25 + 0.75 * fresh) * (0.5 * log2(1.0 + ls.full) + 0.1 * MIN(3, ls.partial));
-        if (ls.skips > ls.full) s -= 0.2 * MIN(3, ls.skips - ls.full);
+        s -= 0.2 * MIN(3.0, ls.skipWeight); // skip days since the last full listen, fading
     }
     if (t.recentRank) s += (0.3 + 0.2 * log2(MAX(1, t.playCount))) / (1.0 + (t.recentRank - 1) / 50.0);
     else if (t.playCount && !ls) s += 0.05 * log2(1.0 + t.playCount); // history from an older build: no order known
@@ -639,6 +655,28 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     free(sims);
     free(near);
     free(taste);
+    [self giveSecondChances];
+}
+
+// A few songs skipped before and never listened through get tried again: the best fits
+// among them, without what the skips took off. One per 15 songs asked for.
+- (void)giveSecondChances {
+    NSMutableArray<YTMUPlaylistItem *> *skipped = [NSMutableArray array];
+    for (YTMUPlaylistItem *it in self.candidates) {
+        it.secondChance = NO;
+        if (it.fit == YTMUFitNo || it.offTaste || self.query.favorites) continue;
+        YTMUListenStats *ls = StatsOf(it.track);
+        if (ls && ls.full == 0 && ls.skipWeight > 0 && ![it.track.source isEqualToString:@"liked"]) [skipped addObject:it];
+    }
+    [skipped sortUsingComparator:^NSComparisonResult(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
+        return a.match > b.match ? NSOrderedAscending : a.match < b.match ? NSOrderedDescending : NSOrderedSame;
+    }];
+    NSUInteger chances = MAX((NSUInteger)1, self.query.count / 15);
+    for (YTMUPlaylistItem *it in [skipped subarrayWithRange:NSMakeRange(0, MIN(chances, skipped.count))]) {
+        it.secondChance = YES;
+        YTMUListenStats *ls = StatsOf(it.track);
+        it.score += 0.2 * (MIN(2.0, [self tasteOf:it.track] + 0.2 * MIN(3.0, ls.skipWeight)) - MIN(2.0, [self tasteOf:it.track]));
+    }
 }
 
 // Songs that can be picked (or, up to YTMUFitIfChecked, looked up), best first.
