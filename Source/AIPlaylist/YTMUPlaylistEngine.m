@@ -24,6 +24,7 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
     YTMUSearchEra      = 1 << 1, // for the years asked for
     YTMUSearchArtist   = 1 << 2, // for an artist asked for
     YTMUSearchVibe     = 1 << 3, // the request itself
+    YTMUSearchPicks    = 1 << 4, // not a search: YouTube Music's own picks for them (Discover Mix, My Supermix)
 };
 
 @interface YTMUPlaylistItem ()
@@ -34,6 +35,8 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
 @property (nonatomic, copy) NSString *artistKey;      // main artist, normalized
 @property (nonatomic, copy) NSString *names;          // every artist name on the song, normalized
 @property (nonatomic) BOOL offTaste;                  // a new song that sounds like nothing they play lately: left out
+@property (nonatomic) NSUInteger pickRank;            // place in YouTube Music's picks for them, 0 = not in them
+@property (nonatomic) NSUInteger radioVotes;          // how many of the radios made from their songs play it
 @property (nonatomic, copy) NSString *recordingKey;        // the recording (YTMUSongCopies): copies of it are this song
 @end
 
@@ -183,6 +186,7 @@ static NSString *WhereText(NSUInteger sources) {
 // Searches and radio already done, so refinements only add what's new. Searches
 // made for their own songs only are made again for Everywhere, to keep the new finds.
 @property (nonatomic, strong) NSMutableSet<NSString *> *searched, *searchedEverywhere, *radioFetched;
+@property (nonatomic) BOOL picksFetched;
 // Language: artists seen in searches per language, and what each artist sings in.
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSCountedSet *> *searchArtistVotes;
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *artistLanguages;
@@ -616,6 +620,10 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         // "Songs like X": artists the AI named as similar, and the ones YouTube Music plays after X.
         if (self.similar.count && [self item:it isBy:self.similar]) extra += 0.25;
         if ([self.radioArtists containsObject:[self artistKeyOf:it]]) extra += 0.1;
+        // YouTube Music's own picks for them, near the top most; songs several radios made from
+        // their songs agree on.
+        if (it.pickRank) extra += 0.15 * (1 - MIN(49.0, it.pickRank - 1.0) / 50.0);
+        if (it.radioVotes >= 2) extra += 0.08 * MIN(3, it.radioVotes - 1);
         // Near the top of a YouTube Music search made from the request.
         if (it.searchRank) extra += 0.12 * (1 - MIN(25.0, (double)it.searchRank - 1) / 25.0);
 
@@ -684,6 +692,15 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     }
     [self.candidates addObjectsFromArray:items];
     return items;
+}
+
+// The candidate for a track: itself, or the copy of its recording already in.
+- (YTMUPlaylistItem *)itemFor:(YTMUTrack *)t {
+    if (!t.videoId.length) return nil;
+    YTMUPlaylistItem *it = self.byId[t.videoId];
+    if (it) return it;
+    NSString *k = [YTMUSongCopies keyForTitle:t.title artist:t.artist];
+    return k.length ? self.byRecording[k] : nil;
 }
 
 // Their own songs from the sources picked.
@@ -1021,9 +1038,12 @@ static BOOL SoundsClassic(NSString *prompt) {
             if (++radios >= (q.favorites ? 5 : 3)) break; // their favourites: from more of them
         }
     }
+    // Everywhere: also YouTube Music's own picks for them, once (they can't match artists asked for).
+    if (everywhere && !self.wanted.count && !self.picksFetched) [jobs addObject:@[@"", @(YTMUSearchPicks), @""]];
     if (everywhere && self.seedRadio.count) { [self addTracks:self.seedRadio discovery:YES]; self.seedRadio = @[]; }
     if (!jobs.count) return;
     for (NSArray *job in jobs) {
+        if ([job[1] unsignedIntegerValue] == YTMUSearchPicks) { self.picksFetched = YES; continue; }
         if ([job[1] unsignedIntegerValue] == YTMUSearchRadio) { [self.radioFetched addObject:job[0]]; continue; }
         [self.searched addObject:job[0]];
         if (everywhere) [self.searchedEverywhere addObject:job[0]];
@@ -1034,8 +1054,10 @@ static BOOL SoundsClassic(NSString *prompt) {
                               : @"Finding new songs that match…";
     if (progress) progress(text, a);
     NSArray *results = ParallelMap(jobs, 4, 20, ^id(NSArray *job) {
-        return [job[1] unsignedIntegerValue] == YTMUSearchRadio ? [YTMUInnerTube radioForVideoId:job[0] limit:25 error:nil]
-                                                               : [YTMUInnerTube searchSongs:job[0] limit:25 error:nil];
+        YTMUSearchKind kind = [job[1] unsignedIntegerValue];
+        if (kind == YTMUSearchPicks) return [YTMUInnerTube picksForYou];
+        return kind == YTMUSearchRadio ? [YTMUInnerTube radioForVideoId:job[0] limit:25 error:nil]
+                                       : [YTMUInnerTube searchSongs:job[0] limit:25 error:nil];
     }, ^(NSUInteger done, NSUInteger total) {
         if (progress) progress(text, a + (b - a) * (double)done / total);
     });
@@ -1052,6 +1074,7 @@ static BOOL SoundsClassic(NSString *prompt) {
         YTMUSearchKind kind = [jobs[j][1] unsignedIntegerValue];
         NSString *lang = jobs[j][2];
         NSUInteger rank = 0;
+        NSMutableSet<YTMUPlaylistItem *> *voted = [NSMutableSet set];
         for (YTMUTrack *t in results[j]) {
             rank++;
             if ((kind & YTMUSearchLanguage) && lang.length) {
@@ -1062,8 +1085,10 @@ static BOOL SoundsClassic(NSString *prompt) {
                     [set addObject:lang];
                 }
             }
-            YTMUPlaylistItem *it = t.videoId.length ? self.byId[t.videoId] : nil;
-            if (!it || kind == YTMUSearchRadio) continue;
+            YTMUPlaylistItem *it = [self itemFor:t];
+            if (!it) continue;
+            if (kind == YTMUSearchRadio) { if (![voted containsObject:it]) { [voted addObject:it]; it.radioVotes++; } continue; }
+            if (kind == YTMUSearchPicks) { if (t.pickRank && (!it.pickRank || t.pickRank < it.pickRank)) it.pickRank = t.pickRank; continue; }
             if ((kind & YTMUSearchLanguage) && lang.length) it.searchLanguage = lang;
             if (kind & YTMUSearchEra) it.fromEraSearch = YES;
             if (!it.searchRank || rank < it.searchRank) it.searchRank = rank;
@@ -1084,6 +1109,7 @@ static BOOL SoundsClassic(NSString *prompt) {
     [self.searched removeAllObjects];
     [self.searchedEverywhere removeAllObjects];
     [self.radioFetched removeAllObjects];
+    self.picksFetched = NO;
     [self.searchArtistVotes removeAllObjects];
     self.preparedSeeds = nil;
     [self setQueryAndVector:query];

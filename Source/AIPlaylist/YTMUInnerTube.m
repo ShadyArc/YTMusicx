@@ -422,20 +422,30 @@ static NSString *YTMUFirstString(id node, NSString *key, int depth) {
     return nil;
 }
 
-static NSString *YTMUReplayIn(id node, int depth);
+static NSString *YTMUCardIn(id node, NSString *phrase, int depth);
 + (NSString *)replayPlaylistIdIn:(id)node {
-    return YTMUReplayIn(node, 0);
+    return YTMUCardIn(node, @"replay", 0);
 }
 
-// A card titled "… Replay …" (YouTube Music calls it "Replay Mix" or "My Replay Mix") and its playlist.
-static NSString *YTMUReplayIn(id node, int depth) {
++ (NSArray<NSString *> *)picksPlaylistIdsIn:(id)home {
+    NSMutableArray *ids = [NSMutableArray array];
+    for (NSString *phrase in @[@"discover mix", @"supermix"]) {
+        NSString *pid = YTMUCardIn(home, phrase, 0);
+        if (pid && ![ids containsObject:pid]) [ids addObject:pid];
+    }
+    return ids;
+}
+
+// A home-page card whose title has the phrase ("Replay Mix", "My Replay Mix", "Discover Mix",
+// "My Supermix") and its playlist.
+static NSString *YTMUCardIn(id node, NSString *phrase, int depth) {
     if (depth > 40) return nil;
     if ([node isKindOfClass:[NSDictionary class]]) {
         NSDictionary *d = node;
         if ([d[@"title"] isKindOfClass:[NSDictionary class]]) {
             NSMutableArray *texts = [NSMutableArray array];
             YTMUCollectTexts(d[@"title"], texts, 0);
-            if ([[texts componentsJoinedByString:@" "] rangeOfString:@"replay" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            if ([[texts componentsJoinedByString:@" "] rangeOfString:phrase options:NSCaseInsensitiveSearch].location != NSNotFound) {
                 NSString *pid = YTMUFirstString(d, @"playlistId", 0);
                 if (!pid) {
                     NSString *browse = YTMUFirstString(d, @"browseId", 0);
@@ -444,9 +454,9 @@ static NSString *YTMUReplayIn(id node, int depth) {
                 if (pid.length) return pid;
             }
         }
-        for (id child in d.allValues) { NSString *s = YTMUReplayIn(child, depth + 1); if (s) return s; }
+        for (id child in d.allValues) { NSString *s = YTMUCardIn(child, phrase, depth + 1); if (s) return s; }
     } else if ([node isKindOfClass:[NSArray class]]) {
-        for (id child in node) { NSString *s = YTMUReplayIn(child, depth + 1); if (s) return s; }
+        for (id child in node) { NSString *s = YTMUCardIn(child, phrase, depth + 1); if (s) return s; }
     }
     return nil;
 }
@@ -463,6 +473,36 @@ static NSString *YTMUReplayIn(id node, int depth) {
     YTMUWalk(json, @"history", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
     for (YTMUTrack *t in tracks) t.playCount = 0; // a place in the mix, not a play
     return tracks;
+}
+
++ (NSArray<YTMUTrack *> *)picksForYou {
+    static NSArray<YTMUTrack *> *kept; static NSDate *keptAt; static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    @synchronized (lock) {
+        if (kept && keptAt && -[keptAt timeIntervalSinceNow] < 30 * 60) return kept;
+    }
+    NSDictionary *home = [self post:@"browse" body:@{@"browseId": @"FEmusic_home"} error:nil];
+    if (!home) return @[];
+    NSMutableArray<YTMUTrack *> *all = [NSMutableArray array];
+    NSMutableDictionary<NSString *, YTMUTrack *> *byId = [NSMutableDictionary dictionary];
+    for (NSString *pid in [self picksPlaylistIdsIn:home]) {
+        NSDictionary *json = [self post:@"next" body:@{@"playlistId": pid, @"isAudioOnly": @YES} error:nil];
+        if (!json) continue;
+        NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
+        YTMUWalk(json, @"discovery", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
+        NSUInteger rank = 0;
+        for (YTMUTrack *t in tracks) {
+            rank++;
+            YTMUTrack *have = byId[t.videoId];
+            if (have) { have.pickRank = MIN(have.pickRank, rank); continue; }
+            t.playCount = 0; t.pickRank = rank;
+            byId[t.videoId] = t;
+            [all addObject:t];
+        }
+    }
+    @synchronized (lock) { kept = [all copy]; keptAt = [NSDate date]; }
+    return all;
 }
 
 + (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error {

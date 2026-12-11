@@ -12,6 +12,7 @@
 @property (nonatomic) NSUInteger duration;       // length in seconds, 0 = unknown
 @property (nonatomic, copy) NSString *kind;      // "song" (the audio), "video" (a music video or upload), nil unknown
 @property (nonatomic, copy) NSArray<NSString *> *otherCopies; // ids of copies merged into this one (YTMUSongCopies), not saved
+@property (nonatomic) NSUInteger pickRank;       // place in YouTube Music's own picks for them (Discover Mix, My Supermix), 0 = not in them; not saved
 - (NSDictionary *)dictionaryValue;
 + (instancetype)trackWithDictionary:(NSDictionary *)dict;
 @end
@@ -49,6 +50,12 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 + (NSArray<YTMUTrack *> *)mergeLiked:(NSArray<YTMUTrack *> *)liked history:(NSArray<YTMUTrack *> *)history replay:(NSArray<YTMUTrack *> *)replay;
 // The Replay Mix's playlist id on the home page's JSON, or nil.
 + (NSString *)replayPlaylistIdIn:(id)home;
+// Discover Mix and My Supermix (YouTube Music's picks for them) on the home page's JSON: their
+// playlist ids, Discover Mix first. Empty when it shows neither.
++ (NSArray<NSString *> *)picksPlaylistIdsIn:(id)home;
+// Their songs, each with its pickRank (its place in the mix it's highest in), as new finds.
+// Empty when there are none; kept for half an hour.
++ (NSArray<YTMUTrack *> *)picksForYou;
 + (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error;
 
 // YouTube Music search, songs only. Used to find "songs like X" references and,
