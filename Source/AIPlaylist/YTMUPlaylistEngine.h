@@ -14,6 +14,7 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 @property (nonatomic) double score;
 @property (nonatomic) BOOL discovery;   // from outside the user's library
 @property (nonatomic) BOOL secondChance; // skipped before, never listened through: tried again
+@property (nonatomic, copy) NSString *why; // one short line: why it was picked
 - (NSString *)label;                    // "Title — Artist"
 @end
 

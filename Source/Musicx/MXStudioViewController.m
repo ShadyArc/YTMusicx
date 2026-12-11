@@ -139,7 +139,7 @@ static UIImage *SquareArt(UIImage *image) {
 
 @implementation MXTrackCell {
     UIView *_card;
-    UILabel *_number, *_title, *_artist, *_meta, *_badge;
+    UILabel *_number, *_title, *_artist, *_why, *_meta, *_badge;
     UIImageView *_art;
     UIView *_energyTrack;
     CAGradientLayer *_energyFill;
@@ -174,6 +174,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
         _art.layer.cornerCurve = kCACornerCurveContinuous;
         _title = Label(nil, [MXDream rounded:16 weight:UIFontWeightSemibold], MXDream.text);
         _artist = Label(nil, [MXDream rounded:14 weight:UIFontWeightRegular], MXDream.secondaryText);
+        _why = Label(nil, [MXDream rounded:12 weight:UIFontWeightMedium], [MXDream.sky colorWithAlphaComponent:0.85]);
+        _why.lineBreakMode = NSLineBreakByTruncatingTail;
         _meta = Label(nil, [MXDream fixedRounded:12 weight:UIFontWeightMedium], MXDream.tertiaryText);
         _meta.textAlignment = NSTextAlignmentRight;
         _badge = Label(nil, [MXDream fixedRounded:11 weight:UIFontWeightHeavy], MXDream.pink);
@@ -188,7 +190,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
         _energyFill.cornerRadius = 2;
         [_energyTrack.layer addSublayer:_energyFill];
 
-        UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_title, _artist]];
+        UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_title, _artist, _why]];
         texts.axis = UILayoutConstraintAxisVertical;
         texts.spacing = 2;
         UIStackView *side = [[UIStackView alloc] initWithArrangedSubviews:@[_badge, _meta, _energyTrack]];
@@ -241,6 +243,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     _number.text = [NSString stringWithFormat:@"%lu", (unsigned long)index + 1];
     _title.text = item.track.title;
     _artist.text = artist;
+    _why.text = item.why; // why it was picked
+    _why.hidden = !item.why.length;
 
     NSMutableArray *meta = [NSMutableArray array];
     if (f.bpm > 0) [meta addObject:[NSString stringWithFormat:@"%d BPM", (int)llround(f.bpm)]];
@@ -258,8 +262,10 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     _energyTrack.accessibilityElementsHidden = YES;
 
     self.isAccessibilityElement = YES;
-    self.accessibilityLabel = [NSString stringWithFormat:@"%lu. %@%@%@", (unsigned long)index + 1, item.track.title ?: @"",
-                               artist.length ? [@", " stringByAppendingString:artist] : @"", item.discovery ? @", new find" : @""];
+    self.accessibilityLabel = [NSString stringWithFormat:@"%lu. %@%@%@%@", (unsigned long)index + 1, item.track.title ?: @"",
+                               artist.length ? [@", " stringByAppendingString:artist] : @"", item.discovery ? @", new find" : @"",
+                               item.why.length ? [@". " stringByAppendingString:item.why] : @""];
+    self.accessibilityHint = @"Double tap to play it";
     [self loadArt:item.track.videoId];
 }
 

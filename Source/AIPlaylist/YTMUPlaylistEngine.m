@@ -39,6 +39,8 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
 @property (nonatomic) NSUInteger pickRank;            // place in YouTube Music's picks for them, 0 = not in them
 @property (nonatomic) NSUInteger radioVotes;          // how many of the radios made from their songs play it
 @property (nonatomic, copy) NSString *recordingKey;        // the recording (YTMUSongCopies): copies of it are this song
+@property (nonatomic) double heardNear;                // how close it sounds to the songs named or their favourites, 0-1 in this pool; -1 not known
+@property (nonatomic) double heardMood;                // how well its sound fits the moods asked for; -1 not compared
 @end
 
 @implementation YTMUPlaylistItem
@@ -634,6 +636,8 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         // text's weight moves to the sound, centred so heard and unheard songs average the same.
         BOOL compared = NO;
         double moodFit = heard && targets.count ? [heard fitTo:targets compared:&compared] : 0;
+        it.heardMood = compared ? moodFit : -1;
+        it.heardNear = !isnan(near[i]) && nearHi > nearLo ? (near[i] - nearLo) / (nearHi - nearLo) : -1;
         double words = compared ? 0.10 * sim + 0.15 + 0.5 * moodFit : 0.40 * sim;
         if (!isnan(near[i]) && nearHi > nearLo && (!q.favorites || it.discovery)) extra += 0.3 * (2 * (near[i] - nearLo) / (nearHi - nearLo) - 1);
         if (q.minValence >= 0 && ValenceOf(f) < q.minValence) extra -= 0.2;
@@ -664,6 +668,32 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     free(near);
     free(taste);
     [self giveSecondChances];
+    for (YTMUPlaylistItem *it in items) it.why = it.fit == YTMUFitNo ? nil : [self whyOf:it];
+}
+
+// One short line on why a song is there: what they did with it first, then what was heard
+// in it, then where it came from.
+- (NSString *)whyOf:(YTMUPlaylistItem *)it {
+    YTMUTrack *t = it.track;
+    YTMUVibeQuery *q = self.query;
+    NSString *sounds = nil;
+    if (it.heardNear >= 0.6) sounds = self.seedItems.count ? @"sounds like the songs you named" : q.favorites ? @"sounds like your favourites" : nil;
+    if (!sounds && it.heardMood >= 0.6 && q.moods.count) sounds = [@"sounds " stringByAppendingString:q.moods.firstObject];
+    if (it.discovery) {
+        if (it.pickRank) return @"New: one of YouTube Music's picks for you";
+        if (it.radioVotes >= 2) return @"New: plays after several of your songs";
+        if (sounds) return [@"New: " stringByAppendingString:sounds];
+        return @"New to you";
+    }
+    if (it.secondChance) return @"Second chance: skipped before, never heard through";
+    if (t.replayRank) return @"In your Replay Mix";
+    YTMUListenStats *ls = StatsOf(t);
+    if (ls.full >= 2) return [NSString stringWithFormat:@"You played it through %lu times", (unsigned long)ls.full];
+    BOOL liked = [t.source isEqualToString:@"liked"];
+    if (liked && t.likedSince > 0 && [[NSDate date] timeIntervalSince1970] - t.likedSince < 30 * 86400) return @"You liked it this month";
+    if (t.recentRank && t.recentRank <= 100) return @"You played it lately";
+    if (sounds) return [[[sounds substringToIndex:1] uppercaseString] stringByAppendingString:[sounds substringFromIndex:1]];
+    return liked ? @"From your liked songs" : @"From your history";
 }
 
 // A few songs skipped before and never listened through get tried again: the best fits
