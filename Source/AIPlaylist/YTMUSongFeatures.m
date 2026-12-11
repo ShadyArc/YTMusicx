@@ -431,10 +431,11 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
     if (heardValence >= 0) { vsum += 0.8 * heardValence; vw += 0.8; }
     f.valence = Clamp01(vsum / vw);
 
-    // The AI's knowledge of the actual song beats estimates from text.
+    // The AI's knowledge of the actual song beats estimates from text, but not what the music
+    // model heard in it: the guess only fills in what wasn't heard.
     if (f.aiKnown) {
-        f.energy = Clamp01(0.7 * f.aiEnergy + 0.3 * f.energy);
-        f.valence = Clamp01(0.7 * f.aiValence + 0.3 * f.valence);
+        if (heardEnergy < 0) f.energy = Clamp01(0.7 * f.aiEnergy + 0.3 * f.energy);
+        if (heardValence < 0) f.valence = Clamp01(0.7 * f.aiValence + 0.3 * f.valence);
     }
 }
 

@@ -47,4 +47,6 @@
 // How well these labels fit the targets: 1 fits, -1 the opposite, 0 nothing to compare. A mood
 // tag counts by where it stands among the song's 56 (its strongest 1, its weakest -1).
 - (double)fitTo:(NSDictionary<NSString *, NSNumber *> *)targets;
+// The same; *compared says whether any target could be compared (when not, it's 0).
+- (double)fitTo:(NSDictionary<NSString *, NSNumber *> *)targets compared:(BOOL *)compared;
 @end

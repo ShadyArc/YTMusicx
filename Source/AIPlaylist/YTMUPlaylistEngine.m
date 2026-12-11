@@ -44,6 +44,17 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
 
 static double Clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
+// Energy and how happy a song is: what the music model heard decides; the estimates (text,
+// tempo, genre, the AI's guess) are only for songs it hasn't heard.
+static double EnergyOf(YTMUSongFeatures *f) {
+    double heard = f.sound ? f.sound.energy : -1;
+    return heard >= 0 ? heard : f.energy;
+}
+static double ValenceOf(YTMUSongFeatures *f) {
+    double heard = f.sound ? f.sound.valence : -1;
+    return heard >= 0 ? heard : f.valence;
+}
+
 static BOOL SameArtist(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
     if (!a || !b) return NO;
     return a.features.artist.length && [a.features.artist caseInsensitiveCompare:b.features.artist] == NSOrderedSame;
@@ -428,7 +439,7 @@ static NSString *Singer(YTMUSongFeatures *f) {
     if (unsure) return YTMUFitIfChecked;
     if (!q.allowExplicit && f.explicitFlag < 0) fit = YTMUFitUnchecked;
     if ([q.vocals isEqualToString:@"instrumental"] && Instrumental(f) < 0) fit = YTMUFitUnchecked;
-    BOOL outside = (q.minValence >= 0 && f.valence < q.minValence - 0.15) || (q.maxEnergy >= 0 && f.energy > q.maxEnergy + 0.15) ||
+    BOOL outside = (q.minValence >= 0 && ValenceOf(f) < q.minValence - 0.15) || (q.maxEnergy >= 0 && EnergyOf(f) > q.maxEnergy + 0.15) ||
                    (f.bpm > 0 && ((q.minTempo > 0 && f.bpm < q.minTempo - 10) || (q.maxTempo > 0 && f.bpm > q.maxTempo + 10)));
     if (outside) fit = YTMUFitLoosened;
     return fit;
@@ -542,8 +553,8 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         double sim = hi > lo ? (sims[i] - lo) / (hi - lo) : 0.5;
 
         double fit = 0, fw = 0;
-        if (q.energy >= 0) { fit += 1.0 * (1 - MIN(1, fabs(f.energy - q.energy) * 1.6)); fw += 1.0; }
-        if (q.valence >= 0) { fit += 0.6 * (1 - MIN(1, fabs(f.valence - q.valence) * 1.6)); fw += 0.6; }
+        if (q.energy >= 0) { fit += 1.0 * (1 - MIN(1, fabs(EnergyOf(f) - q.energy) * 1.6)); fw += 1.0; }
+        if (q.valence >= 0) { fit += 0.6 * (1 - MIN(1, fabs(ValenceOf(f) - q.valence) * 1.6)); fw += 0.6; }
         double fitScore = fw > 0 ? fit / fw : 0.5;
 
         double extra = 0;
@@ -566,10 +577,14 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         }
         if ([q.vocals isEqualToString:@"instrumental"]) extra += Instrumental(f) == 1 ? 0.15 : -0.2;
         // The moods asked for, as the music model heard them, and how close it sounds to the songs named.
-        if (heard && targets.count) extra += 0.2 * [heard fitTo:targets];
+        // For a song it heard, the sound decides the mood and the wording only breaks ties: the
+        // text's weight moves to the sound, centred so heard and unheard songs average the same.
+        BOOL compared = NO;
+        double moodFit = heard && targets.count ? [heard fitTo:targets compared:&compared] : 0;
+        double words = compared ? 0.10 * sim + 0.15 + 0.5 * moodFit : 0.40 * sim;
         if (!isnan(near[i]) && nearHi > nearLo && (!q.favorites || it.discovery)) extra += 0.3 * (2 * (near[i] - nearLo) / (nearHi - nearLo) - 1);
-        if (q.minValence >= 0 && f.valence < q.minValence) extra -= 0.2;
-        if (q.maxEnergy >= 0 && f.energy > q.maxEnergy) extra -= 0.2;
+        if (q.minValence >= 0 && ValenceOf(f) < q.minValence) extra -= 0.2;
+        if (q.maxEnergy >= 0 && EnergyOf(f) > q.maxEnergy) extra -= 0.2;
         // Songs by the artist asked for, ahead of songs they're only featured on.
         if (self.wanted.count) {
             for (NSString *a in self.wanted) if (NameIn(a, [self artistKeyOf:it])) { extra += 0.1; break; }
@@ -581,9 +596,9 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         if (it.searchRank) extra += 0.12 * (1 - MIN(25.0, (double)it.searchRank - 1) / 25.0);
 
         if (q.favorites) // their favourites: how much they're into it lately, not the request's wording
-            it.score = 0.30 * fitScore + extra + (maxTaste > 0 ? 1.2 * MAX(0.0, taste[i]) / maxTaste : 0) + [self artistScore:it];
+            it.score = 0.30 * fitScore + 0.2 * moodFit + extra + (maxTaste > 0 ? 1.2 * MAX(0.0, taste[i]) / maxTaste : 0) + [self artistScore:it];
         else
-            it.score = 0.40 * sim + 0.30 * fitScore + extra + [self personalScore:it];
+            it.score = words + 0.30 * fitScore + extra + [self personalScore:it];
     }
     free(sims);
     free(near);
@@ -784,7 +799,7 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     double e = 0, va = 0;
     NSMutableOrderedSet *genres = [NSMutableOrderedSet orderedSet];
     for (YTMUPlaylistItem *it in seeds) {
-        e += it.features.energy; va += it.features.valence;
+        e += EnergyOf(it.features); va += ValenceOf(it.features);
         for (NSString *g in it.features.genres) if (genres.count < 4) [genres addObject:g];
     }
     if (q.energy < 0) q.energy = e / seeds.count;
@@ -1146,7 +1161,7 @@ static BOOL SoundsClassic(NSString *prompt) {
 - (NSArray<YTMUPlaylistItem *> *)sequence:(NSArray<YTMUPlaylistItem *> *)items {
     if (items.count < 3) return items;
     double base = 0;
-    for (YTMUPlaylistItem *it in items) base += it.features.energy;
+    for (YTMUPlaylistItem *it in items) base += EnergyOf(it.features);
     base /= items.count;
     if (self.query.energy >= 0) base = (base + self.query.energy) / 2;
 
@@ -1162,11 +1177,11 @@ static BOOL SoundsClassic(NSString *prompt) {
         double target = [self targetEnergyAt:i of:n base:base];
         YTMUPlaylistItem *best = nil; double bestCost = DBL_MAX;
         for (YTMUPlaylistItem *c in left) {
-            double cost = 2.0 * fabs(c.features.energy - target);
+            double cost = 2.0 * fabs(EnergyOf(c.features) - target);
             if (prev) {
-                cost += 1.0 * fabs(c.features.energy - prev.features.energy);
+                cost += 1.0 * fabs(EnergyOf(c.features) - EnergyOf(prev.features));
                 if (prev.features.bpm > 0 && c.features.bpm > 0) cost += 0.6 * MIN(1, fabs(c.features.bpm - prev.features.bpm) / 40.0);
-                if (fabs(c.features.valence - prev.features.valence) > 0.4) cost += 0.3;
+                if (fabs(ValenceOf(c.features) - ValenceOf(prev.features)) > 0.4) cost += 0.3;
             }
             if (SameArtist(prev, c)) cost += 5;
             if (SameArtist(prev2, c)) cost += 1;
@@ -1193,7 +1208,7 @@ static BOOL SoundsClassic(NSString *prompt) {
     for (YTMUPlaylistItem *c in [self ranked]) {
         if ([used containsObject:c.track.videoId] || [self.dropped containsObject:c.track.videoId]) continue;
         if (SameArtist(c, prev) || SameArtist(c, next) || (!self.wanted.count && SameArtist(c, old))) continue;
-        double cost = -c.score + 0.8 * fabs(c.features.energy - old.features.energy) + 0.3 * c.fit;
+        double cost = -c.score + 0.8 * fabs(EnergyOf(c.features) - EnergyOf(old.features)) + 0.3 * c.fit;
         if (cost < bestCost) { bestCost = cost; best = c; }
         if (++looked >= 40) break; // only the strong matches
     }

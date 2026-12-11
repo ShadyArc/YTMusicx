@@ -288,6 +288,10 @@ static double Standing(NSData *bytes, NSArray<NSString *> *names, NSString *name
 }
 
 - (double)fitTo:(NSDictionary<NSString *, NSNumber *> *)targets {
+    return [self fitTo:targets compared:NULL];
+}
+
+- (double)fitTo:(NSDictionary<NSString *, NSNumber *> *)targets compared:(BOOL *)compared {
     double sum = 0, weight = 0;
     for (NSString *key in targets) {
         double w = targets[key].doubleValue, v;
@@ -302,6 +306,7 @@ static double Standing(NSData *bytes, NSArray<NSString *> *names, NSString *name
         sum += (w > 0 ? v : -v) * fabs(w);
         weight += fabs(w);
     }
+    if (compared) *compared = weight > 0;
     return weight > 0 ? sum / weight : 0;
 }
 
