@@ -3,8 +3,10 @@
 Ideas agreed with the owner, kept here until they're picked to be built. Each one
 gets its own design and plan before any code.
 
-**Being built now:** the music model on the phone (6a), with the right song first
-(6.1) and most-played first (7). Plan: `2026-12-09-music-model.md`.
+**Built:** the music model on the phone (6a), with the right song first (6.1) and
+most-played first (7). Plan: `2026-12-09-music-model.md`.
+
+**Being built now:** section 8, batch 1 (8.3, 8.9, 8.2, 8.1, 8.6a, in that order).
 
 **Checked against the music model:** what's still worth doing on top of it.
 
@@ -237,3 +239,61 @@ plays) but looks songs up in list order: liked songs, then history newest first.
 Order it by how much each song is really played (real listens, then history
 counts, then liked), so the songs that matter most are done first and, if a free
 limit runs out, the listening in 6.2 has covered them.
+
+## 8. Facts over word matching: making it practically useful (agreed 2026-12-11)
+
+The owner's ranked list. Items 1, 2, 3, 6 and 10 are agreed as proposed; 4, 5, 7,
+8 and 9 were changed after the owner's comments. Every item uses things that were
+measured or done (sound, plays, skips, YouTube's own picks), not word matches.
+
+**8.1 Hear new songs before adding them.** New songs are listened to by the music
+model before they can join, and earn their place by how well they fit. No fixed 40%
+share of new songs: if few new ones fit, fewer go in.
+
+**8.2 Better sources of new songs.** Discover Mix and My Supermix, found on the home
+page by title the way Replay Mix is. Radio results get votes: a song that several
+radios agree on ranks higher.
+
+**8.3 Mood requests follow the measured sound.** For "sad", "energetic" and the like,
+the sound the model heard decides. Text similarity only breaks ties. Gemini's guess
+counts only for songs the model hasn't heard.
+
+**8.4 A skip means "not now", not "never".**
+- A skipped new song rests a few weeks, then can come back.
+- Count the days a song was skipped, not each skip.
+- An early skip of a song never heard before counts least.
+- Skips fade over months; a full listen cancels earlier skips.
+- Learning which *sounds* you skip only starts once it holds across many songs.
+- Some "second chance" picks, marked as such in the why-line (8.10).
+- Only a thumbs-down means never (if the tweak can see it).
+
+**8.5 Play from the studio.**
+- Tap a song in a made playlist to play it (`ytm_playVideoWithID`).
+- A Play button plays the playlist without saving it. Adding to the app's queue is
+  unknown; the fallback is one private "Musicx preview" playlist, replaced each time.
+- Plays started from the studio count as "trying out": not a "no", and they don't
+  boost taste the way normal listening does. A scorecard shows them separately.
+
+**8.6 Songs the model can't hear.** (a) Show how many songs it can't hear on the
+Library screen. (b) Later: use YouTube Music's own audio for songs Deezer doesn't
+have (decoding not checked yet).
+
+**8.7 Learn from everything played.** The play log already records plays from
+anywhere in the app. (a) The model listens to every song you play, newest first.
+(b) Later: time of day, and your own playlists as labels. Other devices are covered
+by history and Replay Mix.
+
+**8.8 Dated likes.** Liked songs come newest first; use that order. Guard against
+the list being sorted A–Z. Track first-seen dates and unlikes across refreshes.
+
+**8.9 One version per song.** Merge only true copies: the same song with packaging
+words removed ("Official Video/Audio", "Lyrics", "Visualizer", "Remastered"), plus
+YouTube's song/video link (to check). Keep one per playlist: the most played, else
+the audio version. Plays of merged copies add up. Remix, live, acoustic, sped-up,
+slowed, cover and instrumental versions stay separate (remixes: the owner will
+discuss them separately).
+
+**8.10 A why-line per song.** One short line saying why it was picked.
+
+**Order.** Batch 1: 8.3, 8.9, 8.2, 8.1, 8.6a. Batch 2: 8.5, 8.4, 8.7a, 8.8, 8.10.
+Batch 3: 8.6b, 8.7b.
