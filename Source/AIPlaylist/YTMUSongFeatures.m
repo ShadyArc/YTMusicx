@@ -1,4 +1,5 @@
 #import "YTMUSongFeatures.h"
+#import "YTMUListenGate.h"
 #import "YTMUSongCopies.h"
 #import <NaturalLanguage/NaturalLanguage.h>
 #import "YTMUAIClient.h"
@@ -551,6 +552,12 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
     return n;
 }
 
+static YTMUTimingNote sTimingNote = NULL;
+
++ (void)setTimingNote:(YTMUTimingNote)note {
+    @synchronized (self) { sTimingNote = note; }
+}
+
 + (BOOL)canListen {
     return !MXPrefBool(MXSoundListenOffKey) && [[YTMUSoundModel shared] isAvailable];
 }
@@ -777,11 +784,12 @@ static NSData *DownloadPreview(NSString *link, BOOL *offline) {
     return status >= 200 && status < 300 && data.length && data.length < 8 * 1024 * 1024 ? data : nil;
 }
 
-// Two songs at a time at most, across every run: downloads and the model's work.
-static dispatch_semaphore_t ListenSlots(void) {
-    static dispatch_semaphore_t slots; static dispatch_once_t once;
-    dispatch_once(&once, ^{ slots = dispatch_semaphore_create(2); });
-    return slots;
+static NSTimeInterval Clock(void) { return [NSDate timeIntervalSinceReferenceDate]; }
+
+static void NoteTiming(NSString *line) {
+    YTMUTimingNote note;
+    @synchronized ([YTMUFeatureStore class]) { note = sTimingNote; }
+    if (note) note(line);
 }
 
 // A Deezer match that turned out to be another recording, and what came with it.
@@ -840,25 +848,32 @@ static dispatch_semaphore_t ListenSlots(void) {
     }
     if (!link) return [self failedTry:f];
 
-    dispatch_semaphore_t slots = ListenSlots();
-    dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
-    YTMUListened outcome;
-    if (shouldStop && shouldStop()) outcome = YTMUListenedLater;
-    else {
-        BOOL offline = NO;
-        NSData *audio = DownloadPreview(link, &offline);
-        if (!audio) outcome = offline ? YTMUListenedNoNetwork : [self failedTry:f];
-        else {
-            NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                              [NSString stringWithFormat:@"musicx-preview-%@.mp3", [NSUUID UUID].UUIDString]];
-            YTMUSoundLabels *labels = [audio writeToFile:path atomically:NO] ? [model labelsForAudioFile:[NSURL fileURLWithPath:path]] : nil;
-            [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-            if (labels) { f.sound = labels; f.soundDone = YES; outcome = YTMUListenedDone; }
-            else outcome = [self failedTry:f]; // not audio, or under 2 seconds
-        }
+    if (shouldStop && shouldStop()) return YTMUListenedLater;
+    NSTimeInterval t0 = Clock();
+    BOOL offline = NO;
+    NSData *audio = DownloadPreview(link, &offline);
+    if (!audio) return offline ? YTMUListenedNoNetwork : [self failedTry:f];
+    NSTimeInterval t1 = Clock();
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                      [NSString stringWithFormat:@"musicx-preview-%@.mp3", [NSUUID UUID].UUIDString]];
+    YTMUSoundLabels *labels = nil;
+    NSTimeInterval t2 = t1, t3 = t1;
+    BOOL quiet = NO;
+    if ([audio writeToFile:path atomically:NO]) {
+        // Downloaded without a place: the gate only holds back the model's work.
+        YTMUListenGate *gate = [YTMUListenGate shared];
+        [gate enter];
+        quiet = gate.quiet;
+        t2 = Clock();
+        labels = [model labelsForAudioFile:[NSURL fileURLWithPath:path]];
+        t3 = Clock();
+        [gate leave];
     }
-    dispatch_semaphore_signal(slots);
-    return outcome;
+    [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+    NoteTiming([NSString stringWithFormat:@"listened: download %.1f s (%lu KB), waited %.1f s, model %.1f s%@%@",
+                t1 - t0, (unsigned long)(audio.length / 1024), t2 - t1, t3 - t2, quiet ? @", in the background" : @"", labels ? @"" : @", no labels"]);
+    if (labels) { f.sound = labels; f.soundDone = YES; return YTMUListenedDone; }
+    return [self failedTry:f]; // not audio, or under 2 seconds
 }
 
 // LRCLIB: lyrics excerpt and the instrumental flag.
@@ -953,12 +968,13 @@ static dispatch_semaphore_t ListenSlots(void) {
     NSObject *lock = [NSObject new];
     NSOperationQueue *queue = [NSOperationQueue new];
     queue.maxConcurrentOperationCount = 8; // each service is paced on its own, so this only hides waiting
-    // Listening (a download, then the model) is slow and two songs at a time at most, so it has
-    // its own queue: the other songs' lookups never wait for it. With YTMULookupSoundAlongside
-    // (a playlist being made) the run doesn't wait for it either once those are done.
+    // Listening (a download, then the model) is slow, so it has its own queue: the other songs'
+    // lookups never wait for it. With YTMULookupSoundAlongside (a playlist being made) the run
+    // doesn't wait for it either once those are done. Four at a time: while the model listens
+    // to two songs (its limit), the next two previews download.
     NSOperationQueue *listening = [NSOperationQueue new];
     listening.name = @"Musicx listening";
-    listening.maxConcurrentOperationCount = 2;
+    listening.maxConcurrentOperationCount = 4;
     BOOL waitToListen = !(lookups & YTMULookupSoundAlongside);
     void (^finished)(YTMUSongFeatures *, BOOL) = ^(YTMUSongFeatures *f, BOOL mine) {
         NSUInteger n; BOOL report;

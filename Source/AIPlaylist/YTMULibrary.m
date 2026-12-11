@@ -4,6 +4,9 @@
 #import "YTMUListenLog.h"
 #import "YTMUSoundModel.h"
 #import "YTMUTasteMemory.h"
+#import "YTMUListenGate.h"
+#import "YTMULibraryInsights.h"
+#import "../Musicx/MXProbe.h"
 
 NSString *const YTMULibraryProgressNotification = @"YTMULibraryProgressNotification";
 
@@ -30,6 +33,10 @@ static const NSUInteger kRecentCount = 5;
 @property (atomic) NSTimeInterval runStart;            // when this run started looking songs up
 @property (atomic) NSUInteger doneThisRun;
 @property (nonatomic, strong) NSMutableArray<YTMUSongFeatures *> *recent; // guarded by @synchronized (self)
+// Off screen the analysis carries on while music plays (YouTube Music is awake for it).
+@property (atomic) BOOL offScreen, stoppedOffScreen;      // stopped off screen for want of music
+@property (atomic) NSTimeInterval lastMusicAt, lastResumeTry;
+@property (nonatomic) UIBackgroundTaskIdentifier backgroundTask; // main thread only
 @end
 
 @implementation YTMULibrary
@@ -40,14 +47,82 @@ static const NSUInteger kRecentCount = 5;
         s = [YTMULibrary new];
         s.loadLock = [NSObject new];
         s.recent = [NSMutableArray array];
+        // Off screen: it carries on while music plays, listening to one song at a time, and
+        // stops once the music does (-shouldStopNow). The extra time iOS gives an app leaving
+        // the screen (about 30 s) lets the songs under way finish.
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
-            queue:nil usingBlock:^(NSNotification *n) { s.stopRequested = YES; }];
+            queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+                s.offScreen = YES;
+                [YTMUListenGate shared].quiet = YES;
+                if (s.analyzing) {
+                    [s beginBackgroundTime];
+                    MXProbeNote([NSString stringWithFormat:@"Library: off screen while analyzing, music %@",
+                                 YTMUAnalysisMayGoOn(NO, [NSDate timeIntervalSinceReferenceDate] - s.lastMusicAt) ? @"playing: carries on" : @"not playing: stops"]);
+                }
+            }];
         // Back before the run noticed (it was still reading the library, say while
         // they fetched a key in Safari): it carries on instead of stopping later.
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification object:nil
-            queue:nil usingBlock:^(NSNotification *n) { s.stopRequested = NO; }];
+            queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+                s.offScreen = NO;
+                s.stoppedOffScreen = NO;
+                s.stopRequested = NO;
+                [YTMUListenGate shared].quiet = NO;
+                [s endBackgroundTime];
+            }];
     });
     return s;
+}
+
+#pragma mark - Off screen
+
+- (void)notePlaying {
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    self.lastMusicAt = now;
+    // Stopped off screen when the music did; music again, so it carries on.
+    if (!self.offScreen || !self.stoppedOffScreen || self.analyzing || now - self.lastResumeTry < 30) return;
+    self.lastResumeTry = now;
+    if (![self wasStarted] || ![YTMULibrary autoAnalyze]) return;
+    self.stoppedOffScreen = NO;
+    MXProbeNote(@"Library: music again off screen, carries on");
+    [self analyzeInBackground];
+    [self beginBackgroundTime];
+}
+
+// Whether the run should stop before its next song.
+- (BOOL)shouldStopNow {
+    if (self.foreground) { self.interrupted = YES; return YES; } // starts again after the playlist being made
+    if (self.stopRequested) return YES;
+    if (self.offScreen && !YTMUAnalysisMayGoOn(NO, [NSDate timeIntervalSinceReferenceDate] - self.lastMusicAt)) {
+        self.stopRequested = YES;
+        self.stoppedOffScreen = YES;
+        MXProbeNote(@"Library: off screen and the music stopped, so it stops");
+        return YES;
+    }
+    return NO;
+}
+
+- (void)beginBackgroundTime {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.backgroundTask != UIBackgroundTaskInvalid) return;
+        self.backgroundTask = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"Musicx library" expirationHandler:^{
+            // The extra time is up. With music playing YouTube Music stays awake anyway.
+            if (!YTMUAnalysisMayGoOn(NO, [NSDate timeIntervalSinceReferenceDate] - self.lastMusicAt)) {
+                self.stopRequested = YES;
+                self.stoppedOffScreen = YES;
+            }
+            [self endBackgroundTime];
+        }];
+    });
+}
+
+- (void)endBackgroundTime {
+    void (^end)(void) = ^{
+        if (self.backgroundTask == UIBackgroundTaskInvalid) return;
+        [[UIApplication sharedApplication] endBackgroundTask:self.backgroundTask];
+        self.backgroundTask = UIBackgroundTaskInvalid;
+    };
+    if ([NSThread isMainThread]) end(); else dispatch_async(dispatch_get_main_queue(), end);
 }
 
 - (NSArray<YTMUTrack *> *)tracks { return self.cached; }
@@ -320,10 +395,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
             self.listened = [store listenedCountFor:library];
             self.runStart = [NSDate timeIntervalSinceReferenceDate];
             [self postProgress];
-            BOOL (^stop)(void) = ^BOOL {
-                if (self.foreground) { self.interrupted = YES; return YES; }
-                return self.stopRequested;
-            };
+            BOOL (^stop)(void) = ^BOOL { return [self shouldStopNow]; };
             [store enrich:tracks lookups:YTMULookupAll progress:^(NSUInteger done, NSUInteger todo) {
                 // done of the todo songs that still needed a lookup
                 // Played songs outside the library come first: until they're done this
@@ -341,7 +413,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
             [self postProgress];
             // Then listening, in the same order, once the details are in: it takes
             // longer, and it waits for Wi-Fi.
-            if (!self.stopRequested && !self.foreground && [YTMUFeatureStore canListen]) {
+            if (![self shouldStopNow] && [YTMUFeatureStore canListen]) {
                 self.listening = YES;
                 [self postProgress];
                 [store enrich:tracks lookups:YTMULookupSound progress:^(NSUInteger done, NSUInteger todo) {
@@ -362,6 +434,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
         }
         [self postProgress];
         if (again) [self analyzeInBackground];
+        else [self endBackgroundTime];
     });
 }
 

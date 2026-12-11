@@ -240,7 +240,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
                 : @"Off: no plays are recorded. History songs are still used, with less weight.";
         case MXSectionLibrary: {
             NSString *problem = [YTMULibrary shared].isAnalyzing ? nil : [YTMULibrary shared].problem;
-            NSString *about = @"Needed for good results: looks up the tempo, genre, mood, year and language of every song you like or play, so playlists use real details instead of song titles. Runs while YouTube Music is open.";
+            NSString *about = @"Needed for good results: looks up the tempo, genre, mood, year and language of every song you like or play, so playlists use real details instead of song titles. Runs while YouTube Music is open, and keeps going on the home screen or lock screen while music plays.";
             if ([[YTMUSoundModel shared] isAvailable])
                 about = [about stringByAppendingString:@"\n\nListen to songs: on Wi-Fi, a music model on your phone listens to a 30-second preview of each song (about 0.5 MB, deleted right after) to hear its style, mood and voice. Most played first."];
             return problem ? [NSString stringWithFormat:@"%@\n\n%@", problem, about] : about;

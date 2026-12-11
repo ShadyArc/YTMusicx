@@ -45,6 +45,9 @@ extern NSString *const YTMULibraryProgressNotification;
 + (void)setAutoAnalyze:(BOOL)on;
 // Main thread: starts again if it was started before, the switch is on and the app is open.
 - (void)resumeIfWanted;
+// The player moved (called about once a second while music plays). Off screen the
+// analysis carries on only while music plays.
+- (void)notePlaying;
 - (NSArray<YTMUSongFeatures *> *)recentlyAnalyzed; // newest first, at most 5
 - (NSTimeInterval)secondsLeft;                     // at this run's pace; -1 unknown
 - (NSString *)problem;                             // why the last run couldn't start, else nil

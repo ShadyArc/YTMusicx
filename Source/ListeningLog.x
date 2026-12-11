@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "Headers/YTPlayerViewController.h"
 #import "AIPlaylist/YTMUListenLog.h"
+#import "AIPlaylist/YTMULibrary.h"
 
 // Feeds YTMUListenLog: playback position of the current song, and signs that
 // a person is using the phone. Used by Musicx AI to tell real listens from
@@ -23,6 +24,7 @@ static void YTMUNoteDetails(YTPlayerViewController *player, NSString *videoId) {
 }
 
 static void YTMUNoteTime(YTPlayerViewController *player) {
+    [[YTMULibrary shared] notePlaying]; // off screen, the library analysis goes on while music plays
     NSString *videoId = [player currentVideoID];
     if (!videoId.length) return;
     YTMUListenLog *log = [YTMUListenLog shared];

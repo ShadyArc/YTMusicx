@@ -264,3 +264,8 @@ NSArray<YTMUTrack *> *YTMUPlayedFirst(NSArray<YTMUTrack *> *tracks, NSArray<YTMU
     for (YTMUTrack *t in tracks) if (!t.videoId || ![seen containsObject:t.videoId]) [out addObject:t];
     return out;
 }
+
+BOOL YTMUAnalysisMayGoOn(BOOL onScreen, NSTimeInterval sinceMusic) {
+    // The player moves about once a second while playing; 8 s allows for a slow moment.
+    return onScreen || (sinceMusic >= 0 && sinceMusic < 8);
+}

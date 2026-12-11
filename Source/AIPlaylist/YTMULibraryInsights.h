@@ -61,6 +61,11 @@ NSArray<YTMUTrack *> *YTMUMostPlayedFirst(NSArray<YTMUTrack *> *tracks, NSDictio
 // The songs played (newest first) first, each once, using the library's copy when it has one;
 // then the rest of tracks in their order.
 NSArray<YTMUTrack *> *YTMUPlayedFirst(NSArray<YTMUTrack *> *tracks, NSArray<YTMUTrack *> *played);
+
+// Whether the library analysis may carry on: always on screen; off screen only while
+// music plays (YouTube Music is kept awake by it), i.e. the player moved in the last
+// few seconds. `sinceMusic`: seconds since the player last moved.
+BOOL YTMUAnalysisMayGoOn(BOOL onScreen, NSTimeInterval sinceMusic);
 // Why an analysis couldn't start, or nil when it could: read is whether the
 // library could be read at all, songs how many it has, signedIn whether
 // YouTube Music has a signed-in account to read it with.

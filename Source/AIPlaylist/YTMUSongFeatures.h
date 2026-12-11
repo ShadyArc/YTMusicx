@@ -115,6 +115,10 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 // Whether songs can be listened to: the model is in the bundle and the "Listen to
 // songs" switch is on. Listening itself also needs Wi-Fi.
 + (BOOL)canListen;
+// Temporary, for the test log: one line per song listened to, with how long each part took.
+// A plain function, not a block: called from any thread.
+typedef void (*YTMUTimingNote)(NSString *line);
++ (void)setTimingNote:(YTMUTimingNote)note;
 - (void)save;
 
 // Text embedding helpers (on-device sentence embedding, English model).

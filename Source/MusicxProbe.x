@@ -4,10 +4,12 @@
 #import <objc/runtime.h>
 #import "Headers/YTPlayerViewController.h"
 #import "Musicx/MXProbe.h"
+#import "AIPlaylist/YTMUSongFeatures.h"
 
 // Temporary test build. While songs play, writes down how YouTube Music gets
 // their audio: whether its player has plain audio links, and which audio
-// player it uses. Holds no song names, song ids or full links: only kinds,
+// player it uses. Also how long the music model takes per song, and whether
+// the library analysis carries on off screen. Holds no song names, song ids or full links: only kinds,
 // counts and the last part of a host name (e.g. googlevideo.com).
 
 static const NSUInteger kMaxSongs = 20;
@@ -39,6 +41,16 @@ static void ProbeLog(NSString *line) {
         @try { [h seekToEndOfFile]; [h writeData:data]; } @catch (__unused NSException *e) {}
         [h closeFile];
     });
+}
+
+void MXProbeNote(NSString *line) { ProbeLog(line); }
+
+// How long each song took to listen to: the first 80 songs.
+static void ProbeTiming(NSString *line) {
+    static NSInteger n = 0;
+    BOOL write;
+    @synchronized ([YTMUFeatureStore class]) { write = ++n <= 80; }
+    if (write) ProbeLog(line);
 }
 
 // True the first time a key is seen.
@@ -111,6 +123,8 @@ static void ProbeFormat(id f, NSUInteger i) {
 
 static void ProbeSong(YTPlayerViewController *player) {
     static NSUInteger songs = 0;
+    if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground && ProbeFirst(@"offscreen-tick"))
+        ProbeLog(@"The player reports its time with the app off screen (needed to carry on analyzing there)");
     NSString *videoId = [player currentVideoID];
     if (!videoId.length || songs >= kMaxSongs) return;
     id response = nil, data = nil, streaming = nil;
@@ -228,6 +242,7 @@ static void ProbeClasses(void) {
 %ctor {
     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
     ProbeLog([NSString stringWithFormat:@"--- YouTube Music %@ (%@), iOS %@ ---", info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"], [NSProcessInfo processInfo].operatingSystemVersionString]);
+    [YTMUFeatureStore setTimingNote:ProbeTiming];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ ProbeClasses(); });
     %init;
 }
