@@ -558,4 +558,27 @@ static BOOL gSongsFilterRejected = NO;
     return playlistId;
 }
 
++ (BOOL)deletePlaylist:(NSString *)playlistId error:(NSError **)error {
+    if (!playlistId.length) return NO;
+    return [self post:@"playlist/delete" body:@{@"playlistId": playlistId} error:error] != nil;
+}
+
+static NSString *const kPreviewPlaylistKey = @"MXPreviewPlaylistId";
+
+// One private playlist that holds whatever the studio is playing. Each new one replaces
+// the last, so the library never fills up with previews.
++ (NSString *)replacePreviewPlaylistWith:(NSArray<NSString *> *)videoIds error:(NSError **)error {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSString *old = [d stringForKey:kPreviewPlaylistKey];
+    if (old.length) {
+        [self deletePlaylist:old error:NULL];
+        [d removeObjectForKey:kPreviewPlaylistKey];
+    }
+    NSString *made = [self createPlaylistWithTitle:@"Musicx preview"
+                                       description:@"What the Musicx studio is playing. It is replaced each time you press Play there."
+                                          videoIds:videoIds error:error];
+    if (made.length) [d setObject:made forKey:kPreviewPlaylistKey];
+    return made;
+}
+
 @end

@@ -16,9 +16,14 @@
 // Only full and partial listens with someone present count as liking a song.
 @interface YTMUListenStats : NSObject
 @property (nonatomic) NSUInteger full, partial, skips, sampled, unattended;
+// Plays started from the studio to try a song out: never a skip, never a listen that shapes taste.
+@property (nonatomic) NSUInteger tried;
 @property (nonatomic) NSTimeInterval lastFull;
 - (NSUInteger)attended;  // full + partial
 @end
+
+// Posted on the main queue each time a play is recorded.
+extern NSString *const YTMUListenLogDidRecordNotification;
 
 @interface YTMUListenLog : NSObject
 + (instancetype)shared;
@@ -38,6 +43,15 @@
 // listened to can be used even when YouTube Music's history page leaves them out.
 - (BOOL)needsDetailsFor:(NSString *)videoId;
 - (void)noteTitle:(NSString *)title author:(NSString *)author forVideoId:(NSString *)videoId;
+
+// Songs started from the studio to try them out: their plays in the next few hours are trying
+// out, counted apart (not a skip when moved on from, not taste when played through).
+- (void)markTryingOut:(NSArray<NSString *> *)videoIds;
+// How trying these out went: @{@"played": songs tried, @"through": played through or most of
+// the way, @"skipped": moved on from early}.
+- (NSDictionary<NSString *, NSNumber *> *)tryingOutFor:(NSArray<NSString *> *)videoIds;
+// One line for the studio from tryingOutFor:, or nil when none were tried.
++ (NSString *)scorecardFor:(NSDictionary<NSString *, NSNumber *> *)tried of:(NSUInteger)total;
 
 - (YTMUListenStats *)statsFor:(NSString *)videoId;   // nil if never seen by this tweak
 // Songs really listened to (full or partial listens with someone there), most

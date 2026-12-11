@@ -197,7 +197,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
         case MXSectionAI: return [self claudeActive] ? 4 : 3;
-        case MXSectionListening: return [YTMUListenLog isEnabled] ? 6 : 2;
+        case MXSectionListening: return [YTMUListenLog isEnabled] ? 7 : 2;
         case MXSectionLibrary: return [[YTMUSoundModel shared] isAvailable] ? 3 : 2; // "Listen to songs" when the model is there
         case MXSectionHome: return 1;
         case MXSectionReset: return 2;
@@ -302,7 +302,8 @@ typedef NS_ENUM(NSInteger, MXSection) {
                 NSArray *rows = @[@[@"Real listens (counted)", @"checkmark.circle", @([t[@"full"] integerValue] + [t[@"partial"] integerValue])],
                                   @[@"Skips (not counted)", @"forward", t[@"skip"] ?: @0],
                                   @[@"Quick previews (not counted)", @"eye", t[@"sampled"] ?: @0],
-                                  @[@"While away or asleep (not counted)", @"moon.zzz", t[@"unattended"] ?: @0]];
+                                  @[@"While away or asleep (not counted)", @"moon.zzz", t[@"unattended"] ?: @0],
+                                  @[@"Tried out from the studio (not counted)", @"play.circle", t[@"tried"] ?: @0]];
                 NSArray *r = rows[row - 1];
                 cell.textLabel.text = r[0];
                 cell.textLabel.adjustsFontSizeToFitWidth = YES;

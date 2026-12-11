@@ -67,4 +67,10 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
                           description:(NSString *)description
                              videoIds:(NSArray<NSString *> *)videoIds
                                 error:(NSError **)error;
+
++ (BOOL)deletePlaylist:(NSString *)playlistId error:(NSError **)error;
+
+// Puts the songs in the private "Musicx preview" playlist, replacing the last one,
+// and returns its ID. Used to play a made playlist without saving it.
++ (NSString *)replacePreviewPlaylistWith:(NSArray<NSString *> *)videoIds error:(NSError **)error;
 @end

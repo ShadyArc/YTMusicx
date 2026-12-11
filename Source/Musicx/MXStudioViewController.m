@@ -6,10 +6,16 @@
 #import "MXPrefs.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMUInnerTube.h"
+#import "../AIPlaylist/YTMUListenLog.h"
 #import "../AIPlaylist/YTMULibrary.h"
 #import "../AIPlaylist/YTMUTasteMemory.h"
 #import "../AIPlaylist/YTMUPlaylistEngine.h"
 #import "../AIPlaylist/YTMUVibeInterpreter.h"
+
+// The app's own player (NativePlayerIntegration.x).
+@interface UIViewController (YTMNativePlayer)
++ (void)ytm_playVideoWithID:(NSString *)videoId playlistID:(NSString *)playlistId fromSender:(id)sender;
+@end
 
 typedef NS_ENUM(NSInteger, MXStudioState) {
     MXStudioStateCompose,
@@ -415,6 +421,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 @property (atomic, strong) YTMUPlaylistEngine *buildingEngine; // the one making a playlist right now, to stop it on cancel
 @property (nonatomic, strong) NSArray<YTMUPlaylistItem *> *items;
 @property (nonatomic, copy) NSString *playlistTitle, *playlistDescription, *understoodBy;
+@property (nonatomic, copy) NSString *savedPlaylistId; // once saved, Play uses it
 @property (nonatomic, strong) UIImage *cover;
 @end
 
@@ -439,6 +446,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     [nc addObserver:self selector:@selector(keyboardWillChange:) name:UIKeyboardWillChangeFrameNotification object:nil];
     [nc addObserver:self selector:@selector(keyboardWillChange:) name:UIKeyboardWillHideNotification object:nil];
     [nc addObserver:self selector:@selector(libraryProgress) name:YTMULibraryProgressNotification object:nil];
+    [nc addObserver:self selector:@selector(playRecorded) name:YTMUListenLogDidRecordNotification object:nil];
     [nc addObserver:self selector:@selector(setupChanged) name:YTMUAIModelDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(setupChanged) name:MXKeyFlowChangedNotification object:nil];
 
@@ -1124,7 +1132,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     ]];
 
     // Buttons.
-    self.saveButton = [[MXGradientButton alloc] initWithTitle:self.saved ? @"Saved to Library" : @"Save to Library"
+    BOOL narrow = textWidth < 340; // four buttons: short words on small phones
+    self.saveButton = [[MXGradientButton alloc] initWithTitle:self.saved ? (narrow ? @"Saved" : @"Saved to Library") : (narrow ? @"Save" : @"Save to Library")
                                                        symbol:self.saved ? @"checkmark" : @"plus" height:50];
     self.saveButton.userInteractionEnabled = !self.saved;
     [self.saveButton addTarget:self action:@selector(save) forControlEvents:UIControlEventTouchUpInside];
@@ -1134,7 +1143,10 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     MXGlassButton *share = [[MXGlassButton alloc] initWithTitle:nil symbol:@"square.and.arrow.up" height:50];
     share.accessibilityLabel = @"Share cover";
     [share addTarget:self action:@selector(shareCover) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[self.saveButton, again, share]];
+    MXGlassButton *play = [[MXGlassButton alloc] initWithTitle:nil symbol:@"play.fill" height:50];
+    play.accessibilityLabel = self.saved ? @"Play" : @"Play without saving";
+    [play addTarget:self action:@selector(playAll) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[self.saveButton, play, again, share]];
     buttons.spacing = 10;
 
     // Counts.
@@ -1155,10 +1167,24 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
         note.preferredMaxLayoutWidth = textWidth;
     }
 
+    // How the songs tried from here went. Trying a song out doesn't teach the taste.
+    UILabel *tried = nil;
+    NSMutableArray *ids = [NSMutableArray array];
+    for (YTMUPlaylistItem *it in self.items) if (it.track.videoId) [ids addObject:it.track.videoId];
+    NSString *score = [YTMUListenLog scorecardFor:[[YTMUListenLog shared] tryingOutFor:ids] of:self.items.count];
+    if (score) {
+        tried = Label(score, [MXDream rounded:13 weight:UIFontWeightMedium], MXDream.sky);
+        tried.numberOfLines = 0;
+        tried.textAlignment = NSTextAlignmentCenter;
+        tried.preferredMaxLayoutWidth = textWidth;
+    }
+
     UIView *coverBox = [self centered:coverWrap], *pillBox = [self centered:pill], *buttonsBox = [self centered:buttons];
     NSMutableArray<UIView *> *rows = [@[coverBox, title, desc, pillBox] mutableCopy];
     if (note) [rows addObject:note];
-    [rows addObjectsFromArray:@[buttonsBox, countLabel]];
+    [rows addObject:buttonsBox];
+    if (tried) [rows addObject:tried];
+    [rows addObject:countLabel];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:rows];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 12;
@@ -1167,7 +1193,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     [stack setCustomSpacing:16 afterView:desc];
     [stack setCustomSpacing:note ? 14 : 22 afterView:pillBox];
     if (note) [stack setCustomSpacing:22 afterView:note];
-    [stack setCustomSpacing:26 afterView:buttonsBox];
+    [stack setCustomSpacing:tried ? 14 : 26 afterView:buttonsBox];
+    if (tried) [stack setCustomSpacing:22 afterView:tried];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [hero addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
@@ -1641,6 +1668,49 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     return cell;
 }
 
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:NO];
+    if (indexPath.row >= (NSInteger)self.items.count) return;
+    NSString *videoId = self.items[indexPath.row].track.videoId;
+    if (!videoId.length) return;
+    [MXDream tap];
+    [[YTMUListenLog shared] markTryingOut:@[videoId]];
+    [UIViewController ytm_playVideoWithID:videoId playlistID:nil fromSender:[tableView cellForRowAtIndexPath:indexPath]];
+}
+
+#pragma mark - Play
+
+// Plays the whole list. Not saved yet: through one private "Musicx preview"
+// playlist that is replaced each time, so the library doesn't fill with tries.
+- (void)playAll {
+    if (self.busy || !self.items.count) return;
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    for (YTMUPlaylistItem *it in self.items) if (it.track.videoId.length) [ids addObject:it.track.videoId];
+    if (!ids.count) return;
+    [MXDream tap];
+    [[YTMUListenLog shared] markTryingOut:ids];
+    if (self.saved && self.savedPlaylistId.length) {
+        [UIViewController ytm_playVideoWithID:ids.firstObject playlistID:self.savedPlaylistId fromSender:nil];
+        return;
+    }
+    self.busy = YES;
+    NSUInteger token = self.generation;
+    [MXToast show:@"Getting it ready to play…" in:self.view];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *error = nil;
+        NSString *playlistId = [YTMUInnerTube replacePreviewPlaylistWith:ids error:&error];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.generation == token) self.busy = NO;
+            if (!playlistId) { [self showError:error]; return; }
+            [UIViewController ytm_playVideoWithID:ids.firstObject playlistID:playlistId fromSender:nil];
+        });
+    });
+}
+
+- (void)playRecorded {
+    if (self.state == MXStudioStateResult && self.items.count && !self.busy) [self rebuildHero];
+}
+
 - (void)listChanged {
     self.saved = NO;
     [self rebuildHero];
@@ -1756,6 +1826,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
             [self reloadRecents];
             if (!current || !self.view.window) return;
             self.saved = YES;
+            self.savedPlaylistId = playlistId;
             [MXDream success];
             [self rebuildHero];
             [MXToast show:@"Saved to your library ✨" in:self.view];

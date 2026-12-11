@@ -43,6 +43,11 @@
 @implementation UIViewController (YTMNativePlayer)
 
 + (void)ytm_playVideoWithID:(NSString *)videoId fromSender:(id)sender {
+    [self ytm_playVideoWithID:videoId playlistID:nil fromSender:sender];
+}
+
+// With a playlist id the player queues the rest of that playlist after the song.
++ (void)ytm_playVideoWithID:(NSString *)videoId playlistID:(NSString *)playlistId fromSender:(id)sender {
     if (!videoId || videoId.length == 0) {
         return;
     }
@@ -52,6 +57,10 @@
 
     YTIWatchEndpoint *watchEndpoint = [%c(YTIWatchEndpoint) new];
     watchEndpoint.videoId = videoId;
+    if (playlistId.length) {
+        watchEndpoint.playlistId = playlistId;
+        watchEndpoint.index = 0;
+    }
 
     YTICommand *command = [%c(YTICommand) new];
     command.watchEndpoint = watchEndpoint;

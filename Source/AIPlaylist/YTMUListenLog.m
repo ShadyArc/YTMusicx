@@ -10,6 +10,9 @@ static const NSTimeInterval kAwayAfter = 30 * 60; // no interaction this long + 
 static const NSTimeInterval kNightAwayAfter = 20 * 60;
 static const NSUInteger kAutoChain = 3;           // songs that ended on their own in a row
 static const NSUInteger kMaxPlays = 4000;
+static const NSTimeInterval kTryingOutFor = 6 * 3600;   // a song started from the studio is being tried out this long
+
+NSString *const YTMUListenLogDidRecordNotification = @"YTMUListenLogDidRecordNotification";
 
 @implementation YTMUListenStats
 - (NSUInteger)attended { return self.full + self.partial; }
@@ -33,6 +36,7 @@ static const NSUInteger kMaxPlays = 4000;
 // Storage.
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *plays;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, YTMUListenStats *> *stats;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *tryingOut; // videoId -> when it was started from the studio
 @property (nonatomic) NSUInteger unsaved;
 @end
 
@@ -72,6 +76,8 @@ static int sEnabled = -1; // -1 = not read yet
     id details = [json isKindOfClass:[NSDictionary class]] ? json[@"details"] : nil;
     self.plays = [plays isKindOfClass:[NSMutableArray class]] ? plays : [NSMutableArray array];
     self.details = [details isKindOfClass:[NSMutableDictionary class]] ? details : [NSMutableDictionary dictionary];
+    id trying = [json isKindOfClass:[NSDictionary class]] ? json[@"trying"] : nil;
+    self.tryingOut = [trying isKindOfClass:[NSMutableDictionary class]] ? trying : [NSMutableDictionary dictionary];
     self.lastInteraction = [[NSDate date] timeIntervalSince1970];
     [self rebuildStats];
 }
@@ -85,7 +91,10 @@ static int sEnabled = -1; // -1 = not read yet
             for (NSDictionary *p in self.plays) if ([p[@"v"] isKindOfClass:[NSString class]]) [keep addObject:p[@"v"]];
             for (NSString *vid in self.details.allKeys) if (![keep containsObject:vid]) [self.details removeObjectForKey:vid];
         }
-        root = @{@"plays": [[NSArray alloc] initWithArray:self.plays copyItems:YES], @"details": [self.details copy]};
+        NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+        for (NSString *vid in self.tryingOut.allKeys)
+            if (now - self.tryingOut[vid].doubleValue > kTryingOutFor) [self.tryingOut removeObjectForKey:vid];
+        root = @{@"plays": [[NSArray alloc] initWithArray:self.plays copyItems:YES], @"details": [self.details copy], @"trying": [self.tryingOut copy]};
         self.unsaved = 0;
     }
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
@@ -107,6 +116,7 @@ static NSString *Kind(NSDictionary *p) { return [p[@"k"] isKindOfClass:[NSString
         NSString *vid = p[@"v"];
         if (![vid isKindOfClass:[NSString class]]) continue;
         YTMUListenStats *s = stats[vid] ?: (stats[vid] = [YTMUListenStats new]);
+        if ([p[@"y"] boolValue]) { s.tried++; continue; } // trying it out: neither a skip nor taste
         NSString *k = Kind(p);
         if ([k isEqualToString:@"full"]) { s.full++; s.lastFull = MAX(s.lastFull, [p[@"t"] doubleValue]); }
         else if ([k isEqualToString:@"partial"]) s.partial++;
@@ -196,6 +206,8 @@ static NSString *Kind(NSDictionary *p) { return [p[@"k"] isKindOfClass:[NSString
 
     NSMutableDictionary *play = [@{@"v": self.curId, @"t": @(self.curStartedAt), @"k": kind,
                                    @"l": @((int)listened), @"d": @((int)duration), @"u": @(self.curStartedByUser)} mutableCopy];
+    NSNumber *marked = self.tryingOut[self.curId];
+    if (marked && now - marked.doubleValue <= kTryingOutFor) play[@"y"] = @YES;
     [self.plays addObject:play];
 
     // Falling asleep isn't noticed until a few songs in: mark the earlier
@@ -211,6 +223,21 @@ static NSString *Kind(NSDictionary *p) { return [p[@"k"] isKindOfClass:[NSString
     [self rebuildStats];
     self.curId = nil;
     if (++self.unsaved >= 5) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self save]; });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:YTMUListenLogDidRecordNotification object:self];
+    });
+}
+
++ (NSString *)scorecardFor:(NSDictionary<NSString *, NSNumber *> *)tried of:(NSUInteger)total {
+    NSUInteger played = [tried[@"played"] unsignedIntegerValue], through = [tried[@"through"] unsignedIntegerValue],
+               skipped = [tried[@"skipped"] unsignedIntegerValue];
+    if (!played) return nil;
+    NSString *head = [NSString stringWithFormat:@"You tried %lu of %lu", (unsigned long)played, (unsigned long)total];
+    if (through == played && played > 1) return [head stringByAppendingFormat:@": all %lu played through.", (unsigned long)played];
+    NSMutableArray *parts = [NSMutableArray array];
+    if (through) [parts addObject:[NSString stringWithFormat:@"%lu played through", (unsigned long)through]];
+    if (skipped) [parts addObject:[NSString stringWithFormat:@"%lu skipped", (unsigned long)skipped]];
+    return parts.count ? [NSString stringWithFormat:@"%@: %@.", head, [parts componentsJoinedByString:@", "]] : [head stringByAppendingString:@"."];
 }
 
 #pragma mark - Song details
@@ -240,6 +267,28 @@ static NSString *CleanAuthor(NSString *author) {
 }
 
 #pragma mark - Reading
+
+- (void)markTryingOut:(NSArray<NSString *> *)videoIds {
+    NSNumber *now = @([[NSDate date] timeIntervalSince1970]);
+    @synchronized (self) { for (NSString *vid in videoIds) if (vid.length) self.tryingOut[vid] = now; }
+}
+
+- (NSDictionary<NSString *, NSNumber *> *)tryingOutFor:(NSArray<NSString *> *)videoIds {
+    NSSet *wanted = [NSSet setWithArray:videoIds ?: @[]];
+    NSMutableSet *played = [NSMutableSet set], *through = [NSMutableSet set], *early = [NSMutableSet set];
+    @synchronized (self) {
+        for (NSDictionary *p in self.plays) {
+            NSString *vid = p[@"v"];
+            if (![p[@"y"] boolValue] || ![vid isKindOfClass:[NSString class]] || ![wanted containsObject:vid]) continue;
+            [played addObject:vid];
+            NSString *k = Kind(p);
+            if ([k isEqualToString:@"full"] || [k isEqualToString:@"partial"]) [through addObject:vid];
+            else if ([k isEqualToString:@"skip"] || [k isEqualToString:@"sampled"]) [early addObject:vid];
+        }
+    }
+    [early minusSet:through];
+    return @{@"played": @(played.count), @"through": @(through.count), @"skipped": @(early.count)};
+}
 
 - (YTMUListenStats *)statsFor:(NSString *)videoId {
     @synchronized (self) { return videoId ? self.stats[videoId] : nil; }
@@ -291,15 +340,15 @@ static NSString *CleanAuthor(NSString *author) {
 }
 
 - (NSDictionary<NSString *, NSNumber *> *)totals {
-    NSMutableDictionary *t = [@{@"full": @0, @"partial": @0, @"skip": @0, @"sampled": @0, @"unattended": @0} mutableCopy];
+    NSMutableDictionary *t = [@{@"full": @0, @"partial": @0, @"skip": @0, @"sampled": @0, @"unattended": @0, @"tried": @0} mutableCopy];
     @synchronized (self) {
-        for (NSDictionary *p in self.plays) { NSString *k = Kind(p); if (t[k]) t[k] = @([t[k] integerValue] + 1); }
+        for (NSDictionary *p in self.plays) { NSString *k = [p[@"y"] boolValue] ? @"tried" : Kind(p); if (t[k]) t[k] = @([t[k] integerValue] + 1); }
     }
     return t;
 }
 
 - (void)reset {
-    @synchronized (self) { [self.plays removeAllObjects]; [self.details removeAllObjects]; [self rebuildStats]; }
+    @synchronized (self) { [self.plays removeAllObjects]; [self.details removeAllObjects]; [self.tryingOut removeAllObjects]; [self rebuildStats]; }
     [self save];
 }
 
