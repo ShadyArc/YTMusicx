@@ -390,6 +390,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 @property (nonatomic, strong) MXDreamBackgroundView *background;
 @property (nonatomic, strong) UIView *topFade;
 @property (nonatomic, strong) CAGradientLayer *topFadeLayer;
+@property (nonatomic, strong) UIImageView *accountPhotoView; // their profile picture, beside "MUSICX AI"
 @property (nonatomic, strong) MXGlassButton *leftButton, *settingsButton;
 // Compose
 @property (nonatomic, strong) UIScrollView *composer;
@@ -455,6 +456,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     [nc addObserver:self selector:@selector(playRecorded) name:YTMUListenLogDidRecordNotification object:nil];
     [nc addObserver:self selector:@selector(setupChanged) name:YTMUAIModelDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(setupChanged) name:MXKeyFlowChangedNotification object:nil];
+    [nc addObserver:self selector:@selector(themeChanged) name:MXThemeDidChangeNotification object:nil];
 
     if (self.initialPrompt.length) self.promptView.text = self.initialPrompt;
     [self promptChanged];
@@ -553,12 +555,28 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 
 #pragma mark - Building: top bar
 
+// The top of the colour wash, so the fade under the buttons doesn't show as a band.
+- (NSArray *)topFadeColors {
+    return @[(id)[MXDream.washTop colorWithAlphaComponent:0.9].CGColor, (id)[MXDream.washTop colorWithAlphaComponent:0].CGColor];
+}
+
+- (void)themeChanged {
+    self.topFadeLayer.colors = [self topFadeColors];
+    [self showAccountPhoto];
+}
+
+- (void)showAccountPhoto {
+    UIImage *photo = [MXDream accountPhoto];
+    self.accountPhotoView.image = photo;
+    self.accountPhotoView.hidden = photo == nil;
+}
+
 - (void)buildTopBar {
     // Darkens the very top a little so the floating buttons and status bar stay readable over the list.
     self.topFade = [UIView new];
     self.topFade.userInteractionEnabled = NO;
     self.topFadeLayer = [CAGradientLayer layer];
-    self.topFadeLayer.colors = @[(id)[MXDream.night colorWithAlphaComponent:0.8].CGColor, (id)[MXDream.night colorWithAlphaComponent:0].CGColor];
+    self.topFadeLayer.colors = [self topFadeColors];
     [self.topFade.layer addSublayer:self.topFadeLayer];
 
     self.leftButton = [MXGlassButton circleWithSymbol:@"xmark" size:40];
@@ -599,10 +617,24 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     self.composer = scroll;
     [self fill:scroll];
 
-    UILabel *overline = [UILabel new];
-    overline.attributedText = [[NSAttributedString alloc] initWithString:@"✦  MUSICX AI" attributes:@{
+    UILabel *overlineText = [UILabel new];
+    overlineText.attributedText = [[NSAttributedString alloc] initWithString:@"✦  MUSICX AI" attributes:@{
         NSFontAttributeName: [MXDream fixedRounded:13 weight:UIFontWeightBold],
         NSForegroundColorAttributeName: MXDream.secondaryText, NSKernAttributeName: @2.6}];
+    // Their profile picture first, like YouTube Music's own pages.
+    self.accountPhotoView = [UIImageView new];
+    self.accountPhotoView.contentMode = UIViewContentModeScaleAspectFill;
+    self.accountPhotoView.clipsToBounds = YES;
+    self.accountPhotoView.layer.cornerRadius = 15;
+    self.accountPhotoView.isAccessibilityElement = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.accountPhotoView.widthAnchor constraintEqualToConstant:30],
+        [self.accountPhotoView.heightAnchor constraintEqualToConstant:30],
+    ]];
+    [self showAccountPhoto];
+    UIStackView *overline = [[UIStackView alloc] initWithArrangedSubviews:@[self.accountPhotoView, overlineText]];
+    overline.spacing = 10;
+    overline.alignment = UIStackViewAlignmentCenter;
     MXGradientLabel *line1 = [MXGradientLabel new], *line2 = [MXGradientLabel new];
     line1.label.font = line2.label.font = [MXDream fixedRounded:36 weight:UIFontWeightHeavy];
     [line1 setText:@"What's the vibe"];

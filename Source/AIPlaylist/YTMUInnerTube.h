@@ -94,4 +94,9 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 // Puts the songs in the private "Musicx preview" playlist, replacing the last one,
 // and returns its ID. Used to play a made playlist without saving it.
 + (NSString *)replacePreviewPlaylistWith:(NSArray<NSString *> *)videoIds error:(NSError **)error;
+// The signed-in account's profile picture link (largest size) in an account menu
+// reply; nil when there's none.
++ (NSString *)accountPhotoURLIn:(id)reply;
+// Asks YouTube Music for it. Blocking: call off the main thread.
++ (NSString *)fetchAccountPhotoURL;
 @end

@@ -1,13 +1,23 @@
 #import <UIKit/UIKit.h>
 
-// The Musicx look: a soft night sky (deep indigo to plum) with slowly
-// drifting pastel glows and twinkling specks, frosted-glass panels, and
-// pink → lavender → sky accents. Motion is dropped when Reduce Motion is on.
-// iOS 13+. No @available checks: this toolchain can't link them.
+// The Musicx look, matching YouTube Music: its black, with the colour of the
+// account's profile picture filling the top of the screen and fading out further
+// down (like its profile and playlist pages), flat cards, white main buttons and
+// that colour as the accent. iOS 13+. No @available checks: this toolchain can't
+// link them. (pink, lavender, sky and peach are all the accent now.)
+
+extern NSString *const MXThemeDidChangeNotification; // the account colour arrived or changed
 
 @interface MXDream : NSObject
-+ (UIColor *)night;
-+ (UIColor *)dusk;
++ (UIColor *)night;   // YouTube Music's black
++ (UIColor *)dusk;    // the account colour, dark: the wash further down
++ (UIColor *)washTop; // the account colour at the very top
++ (UIColor *)accent;  // the account colour, bright
+// The profile picture (saved from the last time it was fetched), or nil.
++ (UIImage *)accountPhoto;
+// Fetches the profile picture and its colour in the background, at most twice a
+// day; posts MXThemeDidChangeNotification when it has it.
++ (void)refreshAccountColor;
 + (UIColor *)pink;
 + (UIColor *)lavender;
 + (UIColor *)sky;

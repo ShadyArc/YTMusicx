@@ -36,13 +36,9 @@ typedef NS_ENUM(NSInteger, MXSection) {
     self.view.tintColor = MXDream.lavender;
     self.view.backgroundColor = MXDream.night;
 
-    UINavigationBarAppearance *bar = [UINavigationBarAppearance new];
-    [bar configureWithDefaultBackground];
-    bar.backgroundColor = [MXDream.night colorWithAlphaComponent:0.7];
-    bar.titleTextAttributes = @{NSForegroundColorAttributeName: MXDream.text,
-                                NSFontAttributeName: [MXDream fixedRounded:17 weight:UIFontWeightSemibold]};
-    self.navigationItem.standardAppearance = bar;
-    self.navigationItem.scrollEdgeAppearance = bar;
+    [self styleBar];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(themeChanged)
+                                                 name:MXThemeDidChangeNotification object:nil];
 
     if (self.navigationController.viewControllers.firstObject == self) {
         if (self.fromStudio)
@@ -53,9 +49,11 @@ typedef NS_ENUM(NSInteger, MXSection) {
                                                                                      style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     }
 
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+    // A plain YouTube Music list with bold headings, on the colour wash.
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
     self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.separatorColor = [UIColor colorWithWhite:1 alpha:0.1];
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     [self.view addSubview:self.tableView];
@@ -194,6 +192,36 @@ typedef NS_ENUM(NSInteger, MXSection) {
     return [[YTMUAIClient provider] isEqualToString:YTMUAIProviderClaude] && [YTMUAIClient isConfigured];
 }
 
+// Clear at the top so the account colour shows through; the colour itself once scrolled.
+- (void)styleBar {
+    NSDictionary *title = @{NSForegroundColorAttributeName: MXDream.text,
+                            NSFontAttributeName: [MXDream fixedRounded:17 weight:UIFontWeightSemibold]};
+    UINavigationBarAppearance *top = [UINavigationBarAppearance new];
+    [top configureWithTransparentBackground];
+    top.titleTextAttributes = title;
+    UINavigationBarAppearance *scrolled = [UINavigationBarAppearance new];
+    [scrolled configureWithOpaqueBackground];
+    scrolled.backgroundColor = MXDream.washTop;
+    scrolled.shadowColor = [UIColor clearColor];
+    scrolled.titleTextAttributes = title;
+    self.navigationItem.standardAppearance = scrolled;
+    self.navigationItem.scrollEdgeAppearance = top;
+}
+
+- (void)themeChanged {
+    self.view.tintColor = MXDream.accent;
+    [self styleBar];
+    [self.tableView reloadData];
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
+    if (![view isKindOfClass:[UITableViewHeaderFooterView class]]) return;
+    UITableViewHeaderFooterView *header = (UITableViewHeaderFooterView *)view;
+    header.textLabel.text = [self tableView:tableView titleForHeaderInSection:section]; // as written, not in capitals
+    header.textLabel.font = [MXDream fixedRounded:18 weight:UIFontWeightBold];
+    header.textLabel.textColor = MXDream.text;
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return MXSectionCount; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -255,7 +283,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-    cell.backgroundColor = [UIColor colorWithWhite:1 alpha:0.07];
+    cell.backgroundColor = [UIColor clearColor]; // a plain YouTube Music list on the colour wash
     cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
     cell.imageView.tintColor = MXDream.lavender;
     NSInteger row = indexPath.row;

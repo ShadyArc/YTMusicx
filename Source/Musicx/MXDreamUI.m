@@ -1,4 +1,9 @@
 #import "MXDreamUI.h"
+#import "../AIPlaylist/YTMUThemeColor.h"
+#import "../AIPlaylist/YTMUInnerTube.h"
+#import "MXProbe.h"
+
+NSString *const MXThemeDidChangeNotification = @"MXThemeDidChangeNotification";
 
 #pragma mark - Helpers
 
@@ -62,22 +67,101 @@ static CABasicAnimation *Loop(NSString *keyPath, id from, id to, CFTimeInterval 
 
 @implementation MXDream
 
-+ (UIColor *)night { return Hex(0x0D0A24, 1); }
-+ (UIColor *)dusk { return Hex(0x26154A, 1); }
-+ (UIColor *)pink { return Hex(0xFF8BD0, 1); }
-+ (UIColor *)lavender { return Hex(0xA78BFA, 1); }
-+ (UIColor *)sky { return Hex(0x7DD3FC, 1); }
-+ (UIColor *)peach { return Hex(0xFFC59E, 1); }
-+ (UIColor *)text { return White(0.96); }
-+ (UIColor *)secondaryText { return White(0.66); }
-+ (UIColor *)tertiaryText { return White(0.42); }
+// The account colour (from the profile picture), saved between launches.
+static NSString *const kAccountColorKey = @"MXAccountColor"; // r, g, b, colorful, at
+static YTMUTheme sTheme;
+static BOOL sThemeLoaded;
+static UIImage *sAccountPhoto;
+
+static YTMUTheme CurrentTheme(void) {
+    if (!sThemeLoaded) {
+        sThemeLoaded = YES;
+        NSDictionary *d = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kAccountColorKey];
+        YTMURGB c = {[d[@"r"] floatValue], [d[@"g"] floatValue], [d[@"b"] floatValue]};
+        sTheme = YTMUThemeFrom(c, d && [d[@"colorful"] boolValue]);
+    }
+    return sTheme;
+}
+
+static UIColor *RGB(YTMURGB c) { return [UIColor colorWithRed:c.r green:c.g blue:c.b alpha:1]; }
+
+static NSString *AccountPhotoPath(void) {
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    return [caches stringByAppendingPathComponent:@"MusicxAccountPhoto.jpg"];
+}
+
+// The picture's main colour, from a 24 x 24 copy of it.
+static BOOL PictureColor(UIImage *image, YTMURGB *out) {
+    const int side = 24;
+    uint8_t *px = calloc(side * side * 4, 1);
+    if (!px) return NO;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(px, side, side, 8, side * 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    BOOL colorful = NO;
+    if (ctx && image.CGImage) {
+        CGContextDrawImage(ctx, CGRectMake(0, 0, side, side), image.CGImage);
+        colorful = YTMUDominantColor(px, side * side, out);
+    }
+    if (ctx) CGContextRelease(ctx);
+    CGColorSpaceRelease(space);
+    free(px);
+    return colorful;
+}
+
++ (UIColor *)night { return Hex(0x030303, 1); } // YouTube Music's black
++ (UIColor *)dusk { return RGB(CurrentTheme().middle); }
++ (UIColor *)washTop { return RGB(CurrentTheme().top); }
++ (UIColor *)accent { return RGB(CurrentTheme().accent); }
++ (UIColor *)pink { return self.accent; }
++ (UIColor *)lavender { return self.accent; }
++ (UIColor *)sky { return self.accent; }
++ (UIColor *)peach { return self.accent; }
++ (UIColor *)text { return White(1); }
++ (UIColor *)secondaryText { return White(0.7); }
++ (UIColor *)tertiaryText { return White(0.5); }
 
 + (NSArray *)accentCGColors {
-    return @[(id)Hex(0xFF7EC8, 1).CGColor, (id)Hex(0xA78BFA, 1).CGColor, (id)Hex(0x6FC3FF, 1).CGColor];
+    return @[(id)self.accent.CGColor, (id)self.accent.CGColor];
 }
 
 + (NSArray *)pastelCGColors {
-    return @[(id)Hex(0xFFC4E6, 1).CGColor, (id)Hex(0xD9CCFF, 1).CGColor, (id)Hex(0xBDE6FF, 1).CGColor];
+    return @[(id)White(1).CGColor, (id)White(1).CGColor];
+}
+
++ (UIImage *)accountPhoto {
+    if (!sAccountPhoto) sAccountPhoto = [UIImage imageWithContentsOfFile:AccountPhotoPath()];
+    return sAccountPhoto;
+}
+
++ (void)refreshAccountColor {
+    static BOOL busy;
+    static NSTimeInterval lastTry;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kAccountColorKey];
+    if (busy || now - lastTry < 600 || (saved && now - [saved[@"at"] doubleValue] < 12 * 3600)) return;
+    busy = YES;
+    lastTry = now;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *link = [YTMUInnerTube fetchAccountPhotoURL];
+        NSURL *url = link ? [NSURL URLWithString:link] : nil;
+        NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
+        UIImage *image = data ? [UIImage imageWithData:data] : nil;
+        YTMURGB c = {0, 0, 0};
+        BOOL colorful = image && PictureColor(image, &c);
+        if (image) [data writeToFile:AccountPhotoPath() atomically:YES];
+        MXProbeNote(image ? [NSString stringWithFormat:@"Account picture found: %@ (%.2f %.2f %.2f)", colorful ? @"colour" : @"mostly grey", c.r, c.g, c.b]
+                          : [NSString stringWithFormat:@"Account picture not found (%@)", link ? @"link but no picture" : @"no link in the account menu"]);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            busy = NO;
+            if (!image) return; // not signed in, or no network: tried again later
+            [[NSUserDefaults standardUserDefaults] setObject:@{@"r": @(c.r), @"g": @(c.g), @"b": @(c.b), @"colorful": @(colorful), @"at": @(now)}
+                                                      forKey:kAccountColorKey];
+            sTheme = YTMUThemeFrom(c, colorful);
+            sThemeLoaded = YES;
+            sAccountPhoto = image;
+            [[NSNotificationCenter defaultCenter] postNotificationName:MXThemeDidChangeNotification object:nil];
+        });
+    });
 }
 
 + (NSArray<UIColor *> *)moodColorsForEnergy:(double)energy valence:(double)valence {
@@ -99,9 +183,7 @@ static CABasicAnimation *Loop(NSString *keyPath, id from, id to, CFTimeInterval 
 }
 
 + (UIFont *)fixedRounded:(CGFloat)size weight:(UIFontWeight)weight {
-    UIFont *font = [UIFont systemFontOfSize:size weight:weight];
-    UIFontDescriptor *rounded = [font.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
-    return rounded ? [UIFont fontWithDescriptor:rounded size:size] : font;
+    return [UIFont systemFontOfSize:size weight:weight]; // YouTube Music's plain type
 }
 
 + (UIFont *)rounded:(CGFloat)size weight:(UIFontWeight)weight {
@@ -152,95 +234,23 @@ static CABasicAnimation *Loop(NSString *keyPath, id from, id to, CFTimeInterval 
 
 #pragma mark - Background
 
-static NSArray *GlowColors(UIColor *c) {
-    CGFloat a = CGColorGetAlpha(c.CGColor);
-    return @[(id)c.CGColor, (id)[c colorWithAlphaComponent:a * 0.42].CGColor, (id)[c colorWithAlphaComponent:0].CGColor];
-}
-
-static UIImage *DotImage(void) {
-    static UIImage *image;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-        format.scale = 1;
-        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(32, 32) format:format];
-        image = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-            NSArray *colors = @[(id)White(1).CGColor, (id)White(0.35).CGColor, (id)White(0).CGColor];
-            CGFloat locations[3] = {0, 0.25, 1};
-            CGGradientRef g = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, locations);
-            CGContextDrawRadialGradient(ctx.CGContext, g, CGPointMake(16, 16), 0, CGPointMake(16, 16), 16, 0);
-            CGGradientRelease(g);
-            CGColorSpaceRelease(space);
-        }];
-    });
-    return image;
-}
-
-// Where the four glows sit: x and y as fractions of the view, and diameter
-// relative to the shorter side.
-static const CGFloat kGlowSpots[4][3] = {
-    {0.10, 0.14, 1.45},
-    {0.92, 0.38, 1.55},
-    {0.16, 0.74, 1.40},
-    {0.88, 0.97, 1.25},
-};
-
+// YouTube Music's black, with the account colour filling the top and fading out
+// further down, like its profile and playlist pages.
 @implementation MXDreamBackgroundView {
-    CAGradientLayer *_base;
-    NSArray<CAGradientLayer *> *_glows;
-    CAEmitterLayer *_specks;
-    CGSize _animatedSize;
+    CAGradientLayer *_wash;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.userInteractionEnabled = NO;
         self.backgroundColor = MXDream.night;
-
-        _base = [CAGradientLayer layer];
-        _base.colors = @[(id)MXDream.night.CGColor, (id)MXDream.dusk.CGColor];
-        [self.layer addSublayer:_base];
-
-        NSMutableArray *glows = [NSMutableArray array];
-        for (UIColor *c in [MXDream moodColorsForEnergy:-1 valence:-1]) {
-            CAGradientLayer *g = [CAGradientLayer layer];
-            g.type = kCAGradientLayerRadial;
-            g.startPoint = CGPointMake(0.5, 0.5);
-            g.endPoint = CGPointMake(1, 1);
-            g.colors = GlowColors(c);
-            g.locations = @[@0, @0.45, @1];
-            [self.layer addSublayer:g];
-            [glows addObject:g];
-        }
-        _glows = glows;
-
-        if (![MXDream reduceMotion]) {
-            // Tiny specks of light that rise slowly and fade.
-            _specks = [CAEmitterLayer layer];
-            _specks.emitterShape = kCAEmitterLayerRectangle;
-            _specks.emitterMode = kCAEmitterLayerSurface;
-            _specks.renderMode = kCAEmitterLayerAdditive;
-            CAEmitterCell *cell = [CAEmitterCell emitterCell];
-            cell.contents = (__bridge id)DotImage().CGImage;
-            cell.birthRate = 2.4;
-            cell.lifetime = 10;
-            cell.lifetimeRange = 4;
-            cell.velocity = 7;
-            cell.velocityRange = 5;
-            cell.emissionLongitude = -M_PI_2;
-            cell.emissionRange = M_PI_4;
-            cell.scale = 0.11;
-            cell.scaleRange = 0.06;
-            cell.alphaRange = 0.45;
-            cell.alphaSpeed = -0.08;
-            cell.color = White(0.85).CGColor;
-            _specks.emitterCells = @[cell];
-            [self.layer addSublayer:_specks];
-        }
-
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(restartAnimations)
-                                                     name:UIApplicationWillEnterForegroundNotification object:nil];
+        _wash = [CAGradientLayer layer];
+        _wash.locations = @[@0, @0.42, @1];
+        _wash.colors = [self washColors];
+        [self.layer addSublayer:_wash];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(themeChanged)
+                                                     name:MXThemeDidChangeNotification object:nil];
+        [MXDream refreshAccountColor];
     }
     return self;
 }
@@ -249,62 +259,29 @@ static const CGFloat kGlowSpots[4][3] = {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+- (NSArray *)washColors {
+    return @[(id)MXDream.washTop.CGColor, (id)MXDream.dusk.CGColor, (id)MXDream.night.CGColor];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize size = self.bounds.size;
-    CGFloat side = MIN(size.width, size.height);
-    NoActions(^{
-        self->_base.frame = self.bounds;
-        for (NSUInteger i = 0; i < self->_glows.count; i++) {
-            CGFloat d = side * kGlowSpots[i][2];
-            self->_glows[i].bounds = CGRectMake(0, 0, d, d);
-            self->_glows[i].position = CGPointMake(size.width * kGlowSpots[i][0], size.height * kGlowSpots[i][1]);
-        }
-        self->_specks.frame = self.bounds;
-        self->_specks.emitterPosition = CGPointMake(size.width / 2, size.height / 2);
-        self->_specks.emitterSize = size;
-    });
-    if (!CGSizeEqualToSize(size, _animatedSize)) {
-        _animatedSize = size;
-        [self restartAnimations];
-    }
+    NoActions(^{ self->_wash.frame = CGRectMake(0, 0, size.width, size.height * 0.75); });
 }
 
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) [self restartAnimations];
+- (void)themeChanged {
+    NSArray *to = [self washColors];
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"colors"];
+    a.fromValue = _wash.presentationLayer.colors ?: _wash.colors;
+    a.toValue = to;
+    a.duration = 0.8;
+    a.timingFunction = EaseInOut();
+    [_wash addAnimation:a forKey:@"theme"];
+    NoActions(^{ self->_wash.colors = to; });
 }
 
-// Each glow drifts and breathes on its own slow cycle.
-- (void)restartAnimations {
-    CGSize size = self.bounds.size;
-    if ([MXDream reduceMotion] || size.width <= 0 || size.height <= 0) return;
-    for (NSUInteger i = 0; i < _glows.count; i++) {
-        CAGradientLayer *g = _glows[i];
-        CGPoint p = g.position;
-        CGFloat dx = size.width * (i % 2 ? -0.16 : 0.14), dy = size.height * (i < 2 ? 0.07 : -0.06);
-        [g addAnimation:Loop(@"position", [NSValue valueWithCGPoint:p], [NSValue valueWithCGPoint:CGPointMake(p.x + dx, p.y + dy)], 13 + 3.5 * i)
-                 forKey:@"drift"];
-        [g addAnimation:Loop(@"transform.scale", @0.88, @1.12, 9 + 2.2 * i) forKey:@"breathe"];
-    }
-}
-
-- (void)setMoodEnergy:(double)energy valence:(double)valence animated:(BOOL)animated {
-    NSArray<UIColor *> *colors = [MXDream moodColorsForEnergy:energy valence:valence];
-    for (NSUInteger i = 0; i < _glows.count && i < colors.count; i++) {
-        CAGradientLayer *g = _glows[i];
-        NSArray *to = GlowColors(colors[i]);
-        if (animated) {
-            CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"colors"];
-            a.fromValue = g.presentationLayer.colors ?: g.colors;
-            a.toValue = to;
-            a.duration = 1.8;
-            a.timingFunction = EaseInOut();
-            [g addAnimation:a forKey:@"mood"];
-        }
-        NoActions(^{ g.colors = to; });
-    }
-}
+// The colour is the account's now, not the music's.
+- (void)setMoodEnergy:(double)energy valence:(double)valence animated:(BOOL)animated {}
 
 @end
 
@@ -314,20 +291,15 @@ static const CGFloat kGlowSpots[4][3] = {
 
 - (instancetype)initWithCornerRadius:(CGFloat)radius {
     if ((self = [super initWithFrame:CGRectZero])) {
-        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
-        blur.userInteractionEnabled = NO;
-        Pin(blur, self);
-        UIView *tint = [UIView new];
+        UIView *tint = [UIView new]; // YouTube Music's flat cards: no blur, no border
         tint.userInteractionEnabled = NO;
-        tint.backgroundColor = White(0.05);
+        tint.backgroundColor = White(0.08);
         Pin(tint, self);
         _contentView = [UIView new];
         Pin(_contentView, self);
 
-        self.layer.cornerRadius = radius;
+        self.layer.cornerRadius = MIN(radius, 12);
         self.layer.cornerCurve = kCACornerCurveContinuous;
-        self.layer.borderWidth = 1;
-        self.layer.borderColor = White(0.13).CGColor;
         self.clipsToBounds = YES;
     }
     return self;
@@ -353,7 +325,7 @@ static const CGFloat kGlowSpots[4][3] = {
         _height = height;
 
         _gradient = [CAGradientLayer layer];
-        _gradient.colors = [MXDream accentCGColors];
+        _gradient.colors = @[(id)White(1).CGColor, (id)White(1).CGColor]; // YouTube Music's white Play button
         _gradient.startPoint = CGPointMake(0, 0.5);
         _gradient.endPoint = CGPointMake(1, 0.5);
         _gradient.masksToBounds = YES;
@@ -365,17 +337,14 @@ static const CGFloat kGlowSpots[4][3] = {
         _shine.endPoint = CGPointMake(1, 0.5);
         [_gradient addSublayer:_shine];
 
-        self.layer.shadowColor = MXDream.lavender.CGColor;
-        self.layer.shadowOpacity = 0.55;
-        self.layer.shadowRadius = height > 48 ? 18 : 12;
-        self.layer.shadowOffset = CGSizeMake(0, height > 48 ? 8 : 4);
+        _shine.hidden = YES;
 
         _icon = [UIImageView new];
-        _icon.tintColor = [UIColor whiteColor];
+        _icon.tintColor = MXDream.night;
         _icon.contentMode = UIViewContentModeCenter;
         _label = [UILabel new];
         _label.font = [MXDream fixedRounded:height > 52 ? 18 : 16 weight:UIFontWeightBold];
-        _label.textColor = [UIColor whiteColor];
+        _label.textColor = MXDream.night;
         _stack = [[UIStackView alloc] initWithArrangedSubviews:@[_icon, _label]];
         _stack.spacing = 8;
         _stack.alignment = UIStackViewAlignmentCenter;
@@ -384,7 +353,7 @@ static const CGFloat kGlowSpots[4][3] = {
         [self addSubview:_stack];
 
         _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-        _spinner.color = [UIColor whiteColor];
+        _spinner.color = MXDream.night;
         _spinner.hidesWhenStopped = YES;
         _spinner.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:_spinner];
@@ -430,34 +399,6 @@ static const CGFloat kGlowSpots[4][3] = {
         self->_gradient.cornerRadius = b.size.height / 2;
         self->_shine.frame = CGRectMake(-b.size.width * 0.6, 0, b.size.width * 0.6, b.size.height);
     });
-    self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(b, 8, 4) cornerRadius:b.size.height / 2].CGPath;
-    if (fabs(b.size.width - _shineWidth) > 0.5) {
-        _shineWidth = b.size.width;
-        [_shine removeAnimationForKey:@"shine"];
-    }
-    [self startShine];
-}
-
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) [self startShine];
-}
-
-// A soft highlight that sweeps across every few seconds.
-- (void)startShine {
-    CGFloat w = self.bounds.size.width;
-    if ([MXDream reduceMotion] || w <= 0 || [_shine animationForKey:@"shine"]) return;
-    CABasicAnimation *sweep = [CABasicAnimation animationWithKeyPath:@"position.x"];
-    sweep.fromValue = @(-w * 0.3);
-    sweep.toValue = @(w * 1.3);
-    sweep.duration = 1.4;
-    sweep.timingFunction = EaseInOut();
-    CAAnimationGroup *group = [CAAnimationGroup animation];
-    group.animations = @[sweep];
-    group.duration = 4.6;
-    group.repeatCount = HUGE_VALF;
-    group.removedOnCompletion = NO;
-    [_shine addAnimation:group forKey:@"shine"];
 }
 
 - (void)setHighlighted:(BOOL)highlighted {
@@ -492,11 +433,11 @@ static const CGFloat kGlowSpots[4][3] = {
 - (instancetype)initWithTitle:(NSString *)title symbol:(NSString *)symbol height:(CGFloat)height blurred:(BOOL)blurred {
     if ((self = [super initWithFrame:CGRectZero])) {
         _height = height;
-        _baseFill = blurred ? 0.05 : 0.08;
+        _baseFill = blurred ? 0.06 : 0.1;
         self.clipsToBounds = YES;
-        self.layer.cornerRadius = height / 2;
-        self.layer.borderWidth = 1;
-        self.layer.borderColor = White(0.14).CGColor;
+        // Chips have YouTube Music's square-ish corners; buttons and circles stay round.
+        self.layer.cornerRadius = title.length && height < 40 ? 8 : height / 2;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
 
         if (blurred) {
             UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
@@ -555,15 +496,17 @@ static const CGFloat kGlowSpots[4][3] = {
 
 - (void)setSelectedLook:(BOOL)selectedLook {
     _selectedLook = selectedLook;
-    _fill.backgroundColor = White(selectedLook ? 0.18 : _baseFill);
-    self.layer.borderColor = (selectedLook ? [MXDream.pink colorWithAlphaComponent:0.85] : White(0.14)).CGColor;
+    _fill.backgroundColor = White(selectedLook ? 1 : _baseFill);
+    _label.textColor = selectedLook ? MXDream.night : MXDream.text;
+    _icon.tintColor = selectedLook ? MXDream.night : MXDream.text;
 }
 
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
     Spring(^{
         self.transform = highlighted ? CGAffineTransformMakeScale(0.95, 0.95) : CGAffineTransformIdentity;
-        self->_fill.backgroundColor = White(highlighted ? 0.2 : (self.selectedLook ? 0.18 : self->_baseFill));
+        CGFloat fill = self.selectedLook ? (highlighted ? 0.85 : 1) : (highlighted ? 0.2 : self->_baseFill);
+        self->_fill.backgroundColor = White(fill);
     });
 }
 
@@ -625,18 +568,12 @@ static const CGFloat kGlowSpots[4][3] = {
 
 - (instancetype)initWithItems:(NSArray<NSString *> *)items {
     if ((self = [super initWithFrame:CGRectZero])) {
-        self.backgroundColor = White(0.07);
-        self.layer.borderWidth = 1;
-        self.layer.borderColor = White(0.12).CGColor;
+        self.backgroundColor = White(0.1);
 
         _thumb = [UIView new];
         _thumb.userInteractionEnabled = NO;
-        _thumb.layer.shadowColor = MXDream.lavender.CGColor;
-        _thumb.layer.shadowOpacity = 0.5;
-        _thumb.layer.shadowRadius = 10;
-        _thumb.layer.shadowOffset = CGSizeMake(0, 3);
         _thumbGradient = [CAGradientLayer layer];
-        _thumbGradient.colors = [MXDream accentCGColors];
+        _thumbGradient.colors = @[(id)White(1).CGColor, (id)White(1).CGColor];
         _thumbGradient.startPoint = CGPointMake(0, 0.5);
         _thumbGradient.endPoint = CGPointMake(1, 0.5);
         [_thumb.layer addSublayer:_thumbGradient];
@@ -682,7 +619,6 @@ static const CGFloat kGlowSpots[4][3] = {
 - (void)placeThumb {
     _thumb.frame = [self thumbFrame];
     CGFloat r = _thumb.bounds.size.height / 2;
-    _thumb.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_thumb.bounds cornerRadius:r].CGPath;
     NoActions(^{
         self->_thumbGradient.frame = self->_thumb.bounds;
         self->_thumbGradient.cornerRadius = r;
@@ -692,7 +628,7 @@ static const CGFloat kGlowSpots[4][3] = {
 - (void)updateLabels {
     for (NSUInteger i = 0; i < _labels.count; i++) {
         BOOL on = (NSInteger)i == _selectedIndex;
-        _labels[i].textColor = on ? [UIColor whiteColor] : White(0.68);
+        _labels[i].textColor = on ? MXDream.night : White(0.7);
         _labels[i].accessibilityTraits = UIAccessibilityTraitButton | (on ? UIAccessibilityTraitSelected : 0);
     }
 }

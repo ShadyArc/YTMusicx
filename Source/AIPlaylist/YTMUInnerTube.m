@@ -683,4 +683,33 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
     return made;
 }
 
++ (NSString *)accountPhotoURLIn:(id)reply {
+    if ([reply isKindOfClass:[NSArray class]]) {
+        for (id x in reply) { NSString *u = [self accountPhotoURLIn:x]; if (u) return u; }
+        return nil;
+    }
+    if (![reply isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *photo = reply[@"accountPhoto"];
+    NSArray *thumbs = [photo isKindOfClass:[NSDictionary class]] ? photo[@"thumbnails"] : nil;
+    if ([thumbs isKindOfClass:[NSArray class]]) {
+        NSString *best = nil; double bestWidth = -1;
+        for (NSDictionary *t in thumbs) {
+            if (![t isKindOfClass:[NSDictionary class]] || ![t[@"url"] isKindOfClass:[NSString class]]) continue;
+            double width = [t[@"width"] respondsToSelector:@selector(doubleValue)] ? [t[@"width"] doubleValue] : 0;
+            if (width >= bestWidth) { bestWidth = width; best = t[@"url"]; } // the largest, else the last
+        }
+        if (best.length) return [best hasPrefix:@"//"] ? [@"https:" stringByAppendingString:best] : best;
+    }
+    for (id key in reply) {
+        if ([key isEqual:@"accountPhoto"]) continue;
+        NSString *u = [self accountPhotoURLIn:reply[key]];
+        if (u) return u;
+    }
+    return nil;
+}
+
++ (NSString *)fetchAccountPhotoURL {
+    if (![self hasAuthorization]) return nil;
+    return [self accountPhotoURLIn:[self post:@"account/account_menu" body:@{} error:nil]];
+}
 @end
