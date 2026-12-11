@@ -54,11 +54,12 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 // Liked songs are listed newest first, so each gets its likedRank, unless the list is
 // sorted A to Z, which says nothing about when.
 + (BOOL)looksAlphabetical:(NSArray<YTMUTrack *> *)tracks;
-// From the last library to a fresh one: when each like was first seen, and songs no longer
-// liked (into unliked, video id -> when; kept a year). Unlikes are only noted when the fresh
-// liked list looks complete: not cut at cap, and not much shorter than before.
-+ (void)carryLikesFrom:(NSArray<YTMUTrack *> *)previous into:(NSArray<YTMUTrack *> *)fresh now:(NSTimeInterval)now
-               unliked:(NSMutableDictionary<NSString *, NSNumber *> *)unliked cap:(NSUInteger)cap;
+// When each like was first seen (dates: video id -> when, 0 = from before it started
+// watching; kept apart from the library so a failed read loses nothing), and songs no longer
+// liked (unliked: video id -> when, kept a year). Unlikes are only noted when the fresh liked
+// list looks complete: not cut at cap, and not much shorter than the likes known.
++ (void)carryLikesInto:(NSArray<YTMUTrack *> *)fresh dates:(NSMutableDictionary<NSString *, NSNumber *> *)dates
+               unliked:(NSMutableDictionary<NSString *, NSNumber *> *)unliked now:(NSTimeInterval)now cap:(NSUInteger)cap;
 // The Replay Mix's playlist id on the home page's JSON, or nil.
 + (NSString *)replayPlaylistIdIn:(id)home;
 // Discover Mix and My Supermix (YouTube Music's picks for them) on the home page's JSON: their

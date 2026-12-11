@@ -426,22 +426,25 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
     return inOrder >= 0.9 * (tracks.count - 1); // shuffled titles are in order about half the time
 }
 
-+ (void)carryLikesFrom:(NSArray<YTMUTrack *> *)previous into:(NSArray<YTMUTrack *> *)fresh now:(NSTimeInterval)now
-               unliked:(NSMutableDictionary<NSString *, NSNumber *> *)unliked cap:(NSUInteger)cap {
-    NSMutableDictionary<NSString *, YTMUTrack *> *wasLiked = [NSMutableDictionary dictionary];
-    for (YTMUTrack *t in previous) if (t.videoId && [t.source isEqualToString:@"liked"]) wasLiked[t.videoId] = t;
++ (void)carryLikesInto:(NSArray<YTMUTrack *> *)fresh dates:(NSMutableDictionary<NSString *, NSNumber *> *)dates
+               unliked:(NSMutableDictionary<NSString *, NSNumber *> *)unliked now:(NSTimeInterval)now cap:(NSUInteger)cap {
+    BOOL first = dates.count == 0;
+    NSUInteger known = dates.count;
     NSMutableSet<NSString *> *likedNow = [NSMutableSet set];
     for (YTMUTrack *t in fresh) {
         if (!t.videoId || ![t.source isEqualToString:@"liked"]) continue;
         [likedNow addObject:t.videoId];
-        YTMUTrack *before = wasLiked[t.videoId];
-        t.likedSince = before ? before.likedSince : previous.count ? now : 0;
+        if (!dates[t.videoId]) dates[t.videoId] = @(first ? 0 : now);
+        t.likedSince = dates[t.videoId].doubleValue;
         t.unlikedAt = 0;
         [unliked removeObjectForKey:t.videoId];
     }
-    BOOL complete = likedNow.count && likedNow.count < cap && likedNow.count >= 0.8 * wasLiked.count;
+    BOOL complete = likedNow.count && likedNow.count < cap && likedNow.count >= 0.8 * known;
     if (complete)
-        for (NSString *vid in wasLiked) if (![likedNow containsObject:vid] && !unliked[vid]) unliked[vid] = @(now);
+        for (NSString *vid in dates.allKeys) if (![likedNow containsObject:vid]) {
+            [dates removeObjectForKey:vid];
+            if (!unliked[vid]) unliked[vid] = @(now);
+        }
     for (NSString *vid in unliked.allKeys) if (now - unliked[vid].doubleValue > 365 * 86400) [unliked removeObjectForKey:vid];
     for (YTMUTrack *t in fresh) if (t.videoId && unliked[t.videoId]) t.unlikedAt = unliked[t.videoId].doubleValue;
 }
