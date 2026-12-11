@@ -6,7 +6,7 @@ gets its own design and plan before any code.
 **Built:** the music model on the phone (6a), with the right song first (6.1) and
 most-played first (7). Plan: `2026-12-09-music-model.md`.
 
-**Being built now:** section 8, batch 1 (8.3, 8.9, 8.2, 8.1, 8.6a, in that order).
+**Built:** section 8, batch 1 (8.3, 8.9, 8.2, 8.1, 8.6a). **Next:** batch 2 (8.5, 8.4, 8.7a, 8.8, 8.10).
 
 **Checked against the music model:** what's still worth doing on top of it.
 
