@@ -574,12 +574,23 @@ static MXStudioViewController *sKept;
     [self showAccountPhoto];
 }
 
-// The picture takes the gear's place (it opens Musicx Settings too); with no picture yet, the gear.
+// Your picture at the top right, like YouTube Music's: it opens your Musicx page. Until
+// Musicx has found the picture, a person on the account colour.
 - (void)showAccountPhoto {
     UIImage *photo = [MXDream accountPhoto];
-    self.accountPhotoView.image = photo;
-    self.accountButton.hidden = photo == nil;
-    self.settingsButton.hidden = photo != nil;
+    if (photo) {
+        self.accountPhotoView.image = photo;
+        self.accountPhotoView.contentMode = UIViewContentModeScaleAspectFill;
+        self.accountButton.backgroundColor = nil;
+    } else {
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
+        self.accountPhotoView.image = [UIImage systemImageNamed:@"person.fill" withConfiguration:config];
+        self.accountPhotoView.tintColor = MXDream.text;
+        self.accountPhotoView.contentMode = UIViewContentModeCenter;
+        self.accountButton.backgroundColor = MXDream.control;
+    }
+    self.accountButton.hidden = NO;
+    self.settingsButton.hidden = YES;
 }
 
 - (void)buildTopBar {
@@ -597,7 +608,7 @@ static MXStudioViewController *sKept;
     [self.settingsButton addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
 
     self.accountButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.accountButton.accessibilityLabel = @"Musicx Settings";
+    self.accountButton.accessibilityLabel = @"Your Musicx";
     self.accountButton.layer.cornerRadius = 18;
     self.accountButton.clipsToBounds = YES;
     [self.accountButton addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
@@ -1322,7 +1333,7 @@ static MXStudioViewController *sKept;
         UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification,
             state == MXStudioStateDreaming ? self.dreamStatus : state == MXStudioStateResult ? self.tableView.tableHeaderView : nil);
     };
-    self.leftButton.userInteractionEnabled = self.settingsButton.userInteractionEnabled = chrome;
+    self.leftButton.userInteractionEnabled = self.settingsButton.userInteractionEnabled = self.accountButton.userInteractionEnabled = chrome;
     if (animated) [UIView animateWithDuration:0.5 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:apply completion:done];
     else { apply(); done(YES); }
     [self updateTableInsets];
@@ -1346,6 +1357,7 @@ static MXStudioViewController *sKept;
     __weak typeof(self) weakSelf = self;
     settings.onClose = ^{ [weakSelf setupChanged]; };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
+    nav.modalPresentationStyle = UIModalPresentationFullScreen; // a page of its own, with a back arrow
     nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     [self presentViewController:nav animated:YES completion:nil];
 }
@@ -1514,7 +1526,7 @@ static MXStudioViewController *sKept;
             // Named now: another model can take over later if a free limit runs out.
             readBy = ai ? [YTMUAIClient modelName] : nil;
             if (!ai && [YTMUAIClient keyProblemFor:[YTMUAIClient provider]])
-                whyNot = [NSString stringWithFormat:@"Your %@ key isn't working, so your phone read this request. Musicx Settings says why.", [YTMUAIClient providerName]];
+                whyNot = [NSString stringWithFormat:@"Your %@ key isn't working, so your phone read this request. Tap your picture at the top right to see why.", [YTMUAIClient providerName]];
             else if (!ai) whyNot = [YTMUAIClient whyNotWorking];
         });
 

@@ -139,7 +139,7 @@ static MXGlassView *StepCard(NSString *step, NSString *title, NSString *why, NSA
     [self.doneButton addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     self.notNowButton = [[MXGlassButton alloc] initWithTitle:@"Not now" symbol:nil height:46];
     [self.notNowButton addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
-    self.laterLabel = Text(@"You can do these later in Musicx AI or Musicx Settings.",
+    self.laterLabel = Text(@"You can do these later: tap your picture at the top right of Musicx AI.",
                            [MXDream rounded:13 weight:UIFontWeightRegular], MXDream.tertiaryText);
     self.laterLabel.textAlignment = NSTextAlignmentCenter;
 

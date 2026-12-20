@@ -122,7 +122,7 @@ static NSString *SavedKey(NSString *provider) {
 + (void)keyWorksFor:(NSString *)provider models:(NSArray<NSDictionary *> *)models from:(UIViewController *)host {
     BOOL gemini = IsGemini(provider);
     NSString *reader = [YTMUAIClient modelName], *describer = [YTMUAIClient bulkModelName], *uses;
-    if (!gemini) uses = [NSString stringWithFormat:@"Musicx AI uses %@. You can pick another under “Claude model” in Musicx Settings.", reader];
+    if (!gemini) uses = [NSString stringWithFormat:@"Musicx AI uses %@. You can pick another under “Claude model” in Your Musicx (tap your picture in Musicx AI).", reader];
     else if ([reader isEqualToString:describer]) uses = [NSString stringWithFormat:@"Musicx AI uses %@.", reader];
     else uses = [NSString stringWithFormat:@"Musicx AI reads your requests with %@ and describes songs with %@. When a model's free daily limit runs out, the next one takes over.", reader, describer];
     NSString *message = [NSString stringWithFormat:@"Models it can use for Musicx AI:\n%@\n\n%@", [[models valueForKey:@"name"] componentsJoinedByString:@"\n"], uses];
