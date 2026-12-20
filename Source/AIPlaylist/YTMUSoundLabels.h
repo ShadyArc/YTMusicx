@@ -13,6 +13,16 @@
 @property (nonatomic, copy) NSData *themes;                   // 56 bytes, 0-255, in +themeNames order
 @property (nonatomic, copy) NSData *instruments;              // 40 bytes, 0-255, in +instrumentNames order
 @property (nonatomic, copy) NSData *fingerprint;              // 1280 signed bytes: the mean embedding, scaled to +-127
+// The key the preview is in (MusicModel/mx_key): tonic 0 = C ... 11 = B, mode 0 major or
+// 1 minor, clarity 0-1 (how clearly the music sits in that key). -1 each when not known:
+// labels saved before keys were measured have none.
+@property (nonatomic) NSInteger keyTonic;
+@property (nonatomic) NSInteger keyMode;
+@property (nonatomic) double keyClarity;
+- (BOOL)hasKey;
+// The key was looked for: a key, or none to hear (tonic and mode -1, clarity 0).
+- (BOOL)keyMeasured;
+- (NSString *)keyName; // "A minor", "F# major"; nil without a key
 
 + (NSArray<NSString *> *)themeNames;      // the 56 MTG-Jamendo mood and theme tags
 + (NSArray<NSString *> *)instrumentNames; // the 40 MTG-Jamendo instrument tags

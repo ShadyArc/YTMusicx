@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import "../Utils/NSBundle+YTMU.h"
 #import "MusicModel/mx_listen.h"
+#import "MusicModel/mx_key.h"
 
 // The loaded networks. Each listen holds its own reference, so -unload never frees
 // them under a listen that is still running.
@@ -138,11 +139,23 @@ static NSData *DecodeMono16k(NSURL *url) {
     }
     if (!pcm || pcm.length / sizeof(float) > INT_MAX) return nil;
     mx_result result;
-    if (mx_listen(nets->effnet, nets->heads, pcm.bytes, (int)(pcm.length / sizeof(float)), &result) != 0) return nil;
-    return [YTMUSoundLabels labelsWithStyles:[NSData dataWithBytes:result.styles length:sizeof result.styles]
-                                       heads:[NSData dataWithBytes:result.heads length:sizeof result.heads]
-                                   embedding:[NSData dataWithBytes:result.fingerprint length:sizeof result.fingerprint]
-                                  vocabulary:nets.vocabulary];
+    int samples = (int)(pcm.length / sizeof(float));
+    if (mx_listen(nets->effnet, nets->heads, pcm.bytes, samples, &result) != 0) return nil;
+    YTMUSoundLabels *labels = [YTMUSoundLabels labelsWithStyles:[NSData dataWithBytes:result.styles length:sizeof result.styles]
+                                                          heads:[NSData dataWithBytes:result.heads length:sizeof result.heads]
+                                                      embedding:[NSData dataWithBytes:result.fingerprint length:sizeof result.fingerprint]
+                                                     vocabulary:nets.vocabulary];
+    // The key, from the same clip: a few dozen FFTs, next to nothing beside the network.
+    mx_key key;
+    int found = labels ? mx_key_detect(pcm.bytes, samples, &key) : -1;
+    if (found == 0) {
+        labels.keyTonic = key.tonic;
+        labels.keyMode = key.mode;
+        labels.keyClarity = key.strength;
+    } else if (found == 1) {
+        labels.keyClarity = 0; // looked for, none to hear: not looked for again
+    }
+    return labels;
 }
 
 // Freed after a minute without listening, whoever was listening: the app needn't

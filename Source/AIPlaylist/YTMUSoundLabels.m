@@ -17,6 +17,26 @@ static NSNumber *Rounded(double v) { return @(round(v * 1000) / 1000); }
 
 @implementation YTMUSoundLabels
 
+- (instancetype)init {
+    if ((self = [super init])) { _keyTonic = -1; _keyMode = -1; _keyClarity = -1; }
+    return self;
+}
+
+- (BOOL)hasKey {
+    return self.keyTonic >= 0 && self.keyTonic <= 11 && (self.keyMode == 0 || self.keyMode == 1) &&
+           self.keyClarity >= 0 && self.keyClarity <= 1;
+}
+
+- (BOOL)keyMeasured {
+    return [self hasKey] || (self.keyTonic == -1 && self.keyMode == -1 && self.keyClarity == 0);
+}
+
+- (NSString *)keyName {
+    if (![self hasKey]) return nil;
+    NSArray *names = @[@"C", @"C#", @"D", @"Eb", @"E", @"F", @"F#", @"G", @"Ab", @"A", @"Bb", @"B"];
+    return [NSString stringWithFormat:@"%@ %@", names[self.keyTonic], self.keyMode ? @"minor" : @"major"];
+}
+
 + (NSArray<NSString *> *)themeNames {
     return @[@"action", @"adventure", @"advertising", @"background", @"ballad", @"calm", @"children", @"christmas",
              @"commercial", @"cool", @"corporate", @"dark", @"deep", @"documentary", @"drama", @"dramatic", @"dream",
@@ -111,6 +131,7 @@ static NSNumber *Rounded(double v) { return @(round(v * 1000) / 1000); }
     if (self.themes) d[@"t"] = self.themes;
     if (self.instruments) d[@"i"] = self.instruments;
     if (self.fingerprint) d[@"fp"] = self.fingerprint;
+    if ([self keyMeasured]) d[@"k"] = @[@(self.keyTonic), @(self.keyMode), Rounded(self.keyClarity)];
     return d;
 }
 
@@ -138,6 +159,12 @@ static NSData *DataOfLength(id value, NSUInteger length) {
     labels.themes = DataOfLength(d[@"t"], [self themeNames].count);
     labels.instruments = DataOfLength(d[@"i"], [self instrumentNames].count);
     labels.fingerprint = DataOfLength(d[@"fp"], kFingerprintSize);
+    NSArray *key = d[@"k"];
+    if ([key isKindOfClass:[NSArray class]] && key.count == 3 && [key[0] isKindOfClass:[NSNumber class]] &&
+        [key[1] isKindOfClass:[NSNumber class]] && [key[2] isKindOfClass:[NSNumber class]]) {
+        labels.keyTonic = [key[0] integerValue]; labels.keyMode = [key[1] integerValue]; labels.keyClarity = [key[2] doubleValue];
+        if (![labels keyMeasured]) { labels.keyTonic = -1; labels.keyMode = -1; labels.keyClarity = -1; }
+    }
     return labels;
 }
 

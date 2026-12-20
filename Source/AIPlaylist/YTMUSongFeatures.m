@@ -221,10 +221,23 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
 
 @end
 
+static const NSInteger kMaxSoundTries = 3; // failed listens before a song is given up on
+
+// Heard before the key was measured: listened to once more for it, while still counting as
+// heard (soundDone stays set). Given up on, labels kept, after a few failed tries.
+static BOOL NeedsKey(YTMUSongFeatures *f) {
+    YTMUSoundLabels *heard = f.sound;
+    return heard && ![heard keyMeasured] && f.soundTries < kMaxSoundTries;
+}
+
+static BOOL NeedsSound(YTMUSongFeatures *f) {
+    return !f.soundDone || NeedsKey(f);
+}
+
 static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
     return ((lookups & YTMULookupMetadata) && !f.metadataDone) || ((lookups & YTMULookupDetails) && !f.detailsDone) ||
            ((lookups & YTMULookupLyrics) && !f.lyricsDone) || ((lookups & YTMULookupGender) && !f.genderDone) ||
-           ((lookups & YTMULookupSound) && !f.soundDone);
+           ((lookups & YTMULookupSound) && NeedsSound(f));
 }
 
 #pragma mark - YTMUFeatureStore
@@ -765,7 +778,6 @@ typedef NS_ENUM(NSInteger, YTMUListened) {
     YTMUListenedLater,      // not this time (no model, or told to stop): nothing counted
     YTMUListenedNoNetwork,  // no Wi-Fi (or Deezer can't be reached): nothing counted, no more this run
 };
-static const NSInteger kMaxSoundTries = 3;
 
 // A Deezer lookup with no answer: not this time; with no network, no more listening this run.
 static YTMUListened ListenedFor(YTMUAnswer answer) {
@@ -1077,7 +1089,7 @@ static void NoteTiming(NSString *line) {
                 else if (worst == YTMUNoAnswer && ++f.lookupTries >= kMaxLookupTries) [self giveUpLookups:lookups for:f];
                 else if (worst == YTMUAnswered && looked) f.lookupTries = 0;
                 counted = !NeedsLookup(f, lookups & ~(YTMULookupSound | YTMULookupSoundAlongside)); // left for later: not counted
-                hear = worst != YTMUOffline && (lookups & YTMULookupSound) && !f.soundDone;
+                hear = worst != YTMUOffline && (lookups & YTMULookupSound) && NeedsSound(f);
                 if (looked || !hear) [self recompute:f]; // in use from now on, while the song waits to be heard
                 @synchronized (self) { [self.inFlight removeObject:vid]; self.dirty = YES; }
                 if (hear) {
@@ -1088,7 +1100,7 @@ static void NoteTiming(NSString *line) {
                         @synchronized (lock) { go = !offline && !noNetwork && (waitToListen || !returned); }
                         if (go && shouldStop && shouldStop()) go = NO;
                         if (go) @synchronized (self) {
-                            again = !f.soundDone && ![self.inFlight containsObject:vid];
+                            again = NeedsSound(f) && ![self.inFlight containsObject:vid];
                             if (again) [self.inFlight addObject:vid];
                         }
                         if (again) {

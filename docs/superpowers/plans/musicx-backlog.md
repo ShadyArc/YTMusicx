@@ -6,7 +6,7 @@ gets its own design and plan before any code.
 **Built:** the music model on the phone (6a), with the right song first (6.1) and
 most-played first (7). Plan: `2026-12-09-music-model.md`.
 
-**Built:** section 8, batches 1 and 2 (8.3, 8.9, 8.2, 8.1, 8.6a; 8.5, 8.4, 8.7a, 8.8, 8.10). **Next:** batch 3 (8.6b, 8.7b).
+**Built:** section 8, batches 1 and 2 (8.3, 8.9, 8.2, 8.1, 8.6a; 8.5, 8.4, 8.7a, 8.8, 8.10), 8.7b and 8.11. **Next:** 8.6b, and song transitions like Apple Music's (`docs/research/apple-music-transitions.md`).
 
 **Checked against the music model:** what's still worth doing on top of it.
 
@@ -294,6 +294,10 @@ slowed, cover and instrumental versions stay separate (remixes: the owner will
 discuss them separately).
 
 **8.10 A why-line per song.** One short line saying why it was picked.
+
+**8.11 Songs that fit next to each other (built).** Key measured from the preview, and
+Apple Music's own pairing rules for key and tempo when ordering a playlist. Details and
+evidence: `docs/research/apple-music-song-analysis.md`.
 
 **Order.** Batch 1: 8.3, 8.9, 8.2, 8.1, 8.6a. Batch 2: 8.5, 8.4, 8.7a, 8.8, 8.10.
 Batch 3: 8.6b, 8.7b.

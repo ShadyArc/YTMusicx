@@ -3,6 +3,7 @@
 #import "YTMULibrary.h"
 #import "YTMUListenLog.h"
 #import "YTMUSongCopies.h"
+#import "MusicModel/mx_pair.h"
 #import "../Musicx/MXDreamUI.h"
 
 static const double kRejected = -1000;
@@ -1419,8 +1420,32 @@ static BOOL SoundsClassic(NSString *prompt) {
     return base;
 }
 
-// Orders songs so energy and tempo move smoothly along the chosen arc and the
-// same artist never plays twice in a row.
+// How well one song follows another, by Apple Music's own pairing rules (docs/research/
+// apple-music-song-analysis.md). Tempo: compared as a ratio with half and double speed
+// allowed, fitting within Apple's 0.16; 0 to 0.3 inside it, 0.6 outside, 0 when unknown.
+static double TempoCost(YTMUSongFeatures *a, YTMUSongFeatures *b) {
+    double d = mx_tempo_distance(a.bpm, b.bpm, NULL);
+    if (d < 0) return 0;
+    return d <= MX_TEMPO_TOLERANCE ? 0.3 * d / MX_TEMPO_TOLERANCE : 0.6;
+}
+
+// Our own cut-off on mx_key's clarity (plain noise about 0.2, clear chords 0.85 and up);
+// Apple's 0.25 is on its own melodicness, which only its servers have.
+static const double kKeyClarityCutoff = 0.5;
+
+// Keys on Apple's Camelot wheel: the same key 0; relative or one step round 0.1; a clash 0.5,
+// but only when both keys are clear (else the key doesn't matter, as in Apple's planner, 0.1);
+// 0.1 when either key isn't known.
+static double KeyCost(YTMUSongFeatures *a, YTMUSongFeatures *b) {
+    YTMUSoundLabels *x = a.sound, *y = b.sound;
+    if (![x hasKey] || ![y hasKey]) return 0.1;
+    if (!mx_keys_fit((int)x.keyTonic, (int)x.keyMode, x.keyClarity, (int)y.keyTonic, (int)y.keyMode, y.keyClarity, kKeyClarityCutoff))
+        return 0.5;
+    return mx_key_relation((int)x.keyTonic, (int)x.keyMode, (int)y.keyTonic, (int)y.keyMode) == MX_KEYS_IDENTICAL ? 0 : 0.1;
+}
+
+// Orders songs so energy moves smoothly along the chosen arc, tempo and key fit from one
+// song to the next, and the same artist never plays twice in a row.
 - (NSArray<YTMUPlaylistItem *> *)sequence:(NSArray<YTMUPlaylistItem *> *)items {
     if (items.count < 3) return items;
     double base = 0;
@@ -1443,7 +1468,7 @@ static BOOL SoundsClassic(NSString *prompt) {
             double cost = 2.0 * fabs(EnergyOf(c.features) - target);
             if (prev) {
                 cost += 1.0 * fabs(EnergyOf(c.features) - EnergyOf(prev.features));
-                if (prev.features.bpm > 0 && c.features.bpm > 0) cost += 0.6 * MIN(1, fabs(c.features.bpm - prev.features.bpm) / 40.0);
+                cost += TempoCost(prev.features, c.features) + KeyCost(prev.features, c.features);
                 if (fabs(ValenceOf(c.features) - ValenceOf(prev.features)) > 0.4) cost += 0.3;
             }
             if (SameArtist(prev, c)) cost += 5;

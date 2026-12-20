@@ -428,8 +428,12 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
                 self.listening = YES;
                 self.listenStart = [NSDate timeIntervalSinceReferenceDate];
                 [self postProgress];
+                // Songs heard already are counted already: one listened to again (for its key,
+                // heard by an earlier build) mustn't count twice.
+                NSMutableSet<NSString *> *heardBefore = [NSMutableSet set];
+                for (YTMUTrack *t in library) if (t.videoId && [store featuresFor:t.videoId].soundDone) [heardBefore addObject:t.videoId];
                 [store enrichUntilSettled:tracks lookups:YTMULookupSound progress:posted shouldStop:stop each:^(YTMUSongFeatures *f) {
-                    if (![inLibrary containsObject:f.videoId]) return;
+                    if (![inLibrary containsObject:f.videoId] || [heardBefore containsObject:f.videoId]) return;
                     @synchronized (self) {
                         if (f.sound) self.listened++;
                         if (f.soundDone) { self.heard++; self.heardThisRun++; }

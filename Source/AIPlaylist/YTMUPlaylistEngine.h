@@ -26,7 +26,8 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 //   3. ranking: how close each song is to the request (on-device vectors and
 //      mood), and what this person really listens to (liked songs, full
 //      listens, skips, the artists they play). Never earlier playlists.
-//   4. sequencing for flow (energy/tempo steps, no back-to-back artist, arc)
+//   4. sequencing for flow (energy steps along the arc; tempo and key by Apple Music's pairing
+//      rules; no back-to-back artist)
 // When too few songs fit, it first takes songs it can't check (year or
 // language unknown), then loosens mood limits, and says so in shortfallNote.
 // Keeps its scored candidates so refinements tweak instead of starting over.
