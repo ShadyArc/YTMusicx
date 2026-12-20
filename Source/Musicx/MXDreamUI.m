@@ -316,6 +316,68 @@ static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeIn
     });
 }
 
++ (BOOL)wantsAccountPicture {
+    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kAccountColorKey];
+    return ![self accountPhoto] || [[NSDate date] timeIntervalSince1970] - [saved[@"at"] doubleValue] > 12 * 3600;
+}
+
+// The largest picture under a layer that isn't an icon (tinted, or one colour).
+static void FindAnyPicture(CALayer *layer, int depth, UIImage **best, CGFloat *bestArea) {
+    if (!layer || layer.hidden || layer.opacity < 0.01 || depth > 12) return;
+    CGSize size = layer.bounds.size;
+    BOOL isTemplate;
+    UIImage *image = size.width >= 16 && size.height >= 16 ? LayerImage(layer, &isTemplate) : nil;
+    if (image && !isTemplate && !IsOneColour(image) && size.width * size.height > *bestArea) {
+        *bestArea = size.width * size.height;
+        *best = image;
+    }
+    for (CALayer *sub in [layer.sublayers copy]) FindAnyPicture(sub, depth + 1, best, bestArea);
+}
+
+// What a layer and those inside it are, for the test log: kinds and sizes only, no text.
+static void Describe(CALayer *layer, int depth, NSMutableArray<NSString *> *out) {
+    if (!layer || depth > 4 || out.count >= 14) return;
+    id owner = layer.delegate;
+    NSString *kind = [owner isKindOfClass:[UIView class]] ? NSStringFromClass([owner class]) : NSStringFromClass([layer class]);
+    BOOL isTemplate = NO;
+    UIImage *image = LayerImage(layer, &isTemplate);
+    NSString *shows = !image ? (layer.contents ? @"drawn" : @"") : isTemplate ? @" icon" : IsOneColour(image) ? @" one colour" : @" picture";
+    NSString *round = layer.cornerRadius > 0 ? [NSString stringWithFormat:@" r%.0f%@", layer.cornerRadius, layer.masksToBounds ? @" clipped" : @""] : @"";
+    [out addObject:[NSString stringWithFormat:@"%@%@ %.0fx%.0f%@%@%@", [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0],
+                    kind, layer.bounds.size.width, layer.bounds.size.height, shows, round, layer.hidden ? @" hidden" : @""]];
+    for (CALayer *sub in [layer.sublayers copy]) Describe(sub, depth + 1, out);
+}
+
+// YouTube Music's top bar ends with your picture: the rightmost button. Read from it the
+// picture it shows, or else what it draws; when neither works, how it's drawn goes to the test log.
++ (void)noteTopBarButton:(UIView *)button {
+    static BOOL described;
+    if (![self wantsAccountPicture]) return;
+    NSString *from = @"top bar button";
+    UIImage *found = nil;
+    CGFloat area = 0;
+    if (button) FindAnyPicture(button.layer, 0, &found, &area);
+    YTMURGB c = {0, 0, 0};
+    BOOL colorful = found && PictureColor(found, &c);
+    if (!found && button.window && button.bounds.size.width >= 20 && button.bounds.size.width <= 56) {
+        // Drawn some other way: what's on screen, if it's a coloured picture (an icon isn't).
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.opaque = NO;
+        UIImage *shot = [[[UIGraphicsImageRenderer alloc] initWithSize:button.bounds.size format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [button drawViewHierarchyInRect:button.bounds afterScreenUpdates:NO];
+        }];
+        if (!IsOneColour(shot) && PictureColor(shot, &c)) { found = shot; colorful = YES; from = @"top bar button, as shown"; }
+    }
+    if (found) { UseAccountPicture(found, c, colorful, [[NSDate date] timeIntervalSince1970], from); return; }
+    static int misses; // the bar is read twice: told only when the later read misses too
+    if (described || ++misses < 2) return;
+    described = YES;
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    if (button) Describe(button.layer, 0, lines);
+    MXProbeNote([NSString stringWithFormat:@"Account picture not in the top bar's last button. It is:\n%@",
+                 lines.count ? [lines componentsJoinedByString:@"\n"] : @"(no button found)"]);
+}
+
 // YouTube Music's account menu (tap your picture) shows the picture big at its top: the
 // surest place to find it. Read a moment after the menu opens, once it has loaded.
 + (void)noteAccountMenu:(UIView *)menu {

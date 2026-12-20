@@ -21,6 +21,10 @@ extern NSString *const MXThemeDidChangeNotification; // the account colour arriv
 + (void)refreshAccountColor;
 // YouTube Music's account menu opened: its picture is read from it, a moment later.
 + (void)noteAccountMenu:(UIView *)menu;
+// Whether the picture is still wanted (none yet, or half a day old).
++ (BOOL)wantsAccountPicture;
+// YouTube Music's top bar: its rightmost button (your picture), or nil if it has none.
++ (void)noteTopBarButton:(UIView *)button;
 + (UIColor *)pink;
 + (UIColor *)lavender;
 + (UIColor *)sky;

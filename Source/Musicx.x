@@ -171,6 +171,23 @@ static void MXPlaceTopButton(UIView *bar) {
     b.hidden = CGRectGetMinX(frame) < half * 0.5;
 }
 
+// Your picture is the bar's rightmost button: Musicx reads it (and its colour) there.
+static void MXReadBarPicture(UIView *bar) {
+    if (!bar.window || ![MXDream wantsAccountPicture]) return;
+    NSMutableArray<UIView *> *found = [NSMutableArray array];
+    MXCollectTappables(bar, found);
+    UIView *rightmost = nil;
+    CGFloat furthest = -1;
+    for (UIView *v in found) {
+        if (!MXIsShown(v, bar)) continue;
+        CGRect f = [v convertRect:v.bounds toView:bar];
+        if (CGRectGetMidX(f) < bar.bounds.size.width / 2 || CGRectGetMaxX(f) <= furthest) continue;
+        furthest = CGRectGetMaxX(f);
+        rightmost = v;
+    }
+    [MXDream noteTopBarButton:rightmost];
+}
+
 %hook YTMNavigationBarView
 - (void)layoutSubviews {
     %orig;
@@ -183,6 +200,12 @@ static void MXPlaceTopButton(UIView *bar) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (weakSelf.window) MXPlaceTopButton(weakSelf);
     });
+    // The picture loads after the bar: read it a moment later, and again in case it was slow.
+    for (NSNumber *delay in @[@2, @6]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (weakSelf.window) MXReadBarPicture(weakSelf);
+        });
+    }
 }
 %end
 

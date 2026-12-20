@@ -99,5 +99,5 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 + (NSString *)accountPhotoURLIn:(id)reply;
 // Asks YouTube Music for it. Blocking: call off the main thread.
 + (NSString *)fetchAccountPhotoURL;
-+ (NSString *)fetchAccountPhotoURL:(NSString **)why; // the account menu, then the accounts list; why: what they had, when neither has it
++ (NSString *)fetchAccountPhotoURL:(NSString **)why; // the account menu, the web player's, then the accounts list; why: what each had, when none has it
 @end

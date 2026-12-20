@@ -90,6 +90,12 @@ static NSError *ITError(NSString *message) { return ITErrorCode(message, 1); }
 #pragma mark - Requests
 
 + (NSDictionary *)post:(NSString *)endpoint body:(NSDictionary *)body error:(NSError **)error {
+    return [self post:endpoint body:body asWebPlayer:NO error:error];
+}
+
+// asWebPlayer: asked the way music.youtube.com asks, with the app's own sign-in. Some answers
+// (the account menu's picture) only come back in the web player's form.
++ (NSDictionary *)post:(NSString *)endpoint body:(NSDictionary *)body asWebPlayer:(BOOL)asWebPlayer error:(NSError **)error {
     NSString *bearer = [self bearer];
     NSDictionary *web = bearer.length ? nil : [self webCookieAuth];
     if (!bearer.length && !web) {
@@ -98,7 +104,8 @@ static NSError *ITError(NSString *message) { return ITErrorCode(message, 1); }
     }
 
     NSString *appVersion = [[NSBundle mainBundle] infoDictionary][@"CFBundleShortVersionString"] ?: @"7.0.0";
-    NSDictionary *client = bearer.length
+    BOOL appClient = bearer.length && !asWebPlayer;
+    NSDictionary *client = appClient
         ? @{@"clientName": @"IOS_MUSIC", @"clientVersion": appVersion, @"hl": @"en", @"gl": @"US",
             @"deviceMake": @"Apple", @"osName": @"iOS", @"osVersion": [UIDevice currentDevice].systemVersion ?: @"16.5"}
         : @{@"clientName": @"WEB_REMIX", @"clientVersion": @"1.20260707.12.00", @"hl": @"en", @"gl": @"US"};
@@ -106,20 +113,24 @@ static NSError *ITError(NSString *message) { return ITErrorCode(message, 1); }
     NSMutableDictionary *payload = [body mutableCopy];
     payload[@"context"] = @{@"client": client};
 
-    NSString *base = bearer.length ? @"https://youtubei.googleapis.com/youtubei/v1/" : @"https://music.youtube.com/youtubei/v1/";
+    NSString *base = appClient ? @"https://youtubei.googleapis.com/youtubei/v1/" : @"https://music.youtube.com/youtubei/v1/";
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@%@?prettyPrint=false", base, endpoint]];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
     req.HTTPMethod = @"POST";
     req.timeoutInterval = 25;
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    if (bearer.length) {
+    if (appClient) {
         [req setValue:bearer forHTTPHeaderField:@"Authorization"];
         [req setValue:@"26" forHTTPHeaderField:@"X-YouTube-Client-Name"];
         [req setValue:appVersion forHTTPHeaderField:@"X-YouTube-Client-Version"];
     } else {
         NSString *origin = @"https://music.youtube.com";
-        [req setValue:web[@"cookie"] forHTTPHeaderField:@"Cookie"];
-        [req setValue:web[@"authorization"] forHTTPHeaderField:@"Authorization"];
+        if (bearer.length) {
+            [req setValue:bearer forHTTPHeaderField:@"Authorization"];
+        } else {
+            [req setValue:web[@"cookie"] forHTTPHeaderField:@"Cookie"];
+            [req setValue:web[@"authorization"] forHTTPHeaderField:@"Authorization"];
+        }
         [req setValue:@"0" forHTTPHeaderField:@"X-Goog-AuthUser"];
         [req setValue:origin forHTTPHeaderField:@"Origin"];
         [req setValue:origin forHTTPHeaderField:@"X-Origin"];
@@ -720,10 +731,16 @@ static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
     NSString *url = [self accountPhotoURLIn:menu];
     if (url) return url;
     NSString *menuNote = ReplyNote(menu, error);
+    // The web player's account menu: where ytmusicapi reads the picture.
+    error = nil;
+    NSDictionary *webMenu = [self post:@"account/account_menu" body:@{} asWebPlayer:YES error:&error];
+    url = [self accountPhotoURLIn:webMenu];
+    if (url) return url;
+    NSString *webNote = ReplyNote(webMenu, error);
     error = nil;
     NSDictionary *list = [self post:@"account/accounts_list" body:@{} error:&error];
     url = [self accountPhotoURLIn:list];
-    if (!url && why) *why = [NSString stringWithFormat:@"account menu %@; accounts list %@", menuNote, ReplyNote(list, error)];
+    if (!url && why) *why = [NSString stringWithFormat:@"account menu %@; web menu %@; accounts list %@", menuNote, webNote, ReplyNote(list, error)];
     return url;
 }
 @end
