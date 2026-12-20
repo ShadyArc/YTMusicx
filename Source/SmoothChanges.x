@@ -4,6 +4,7 @@
 #import <objc/message.h>
 #import "Headers/YTPlayerViewController.h"
 #import "Musicx/MXSmoothChanges.h"
+#import "Musicx/MXPlayer.h"
 
 // Smooth song changes (Musicx/MXSmoothChanges.m): what YouTube Music's player
 // does with its audio, and which song plays. Part of Musicx, so it doesn't follow
@@ -64,10 +65,12 @@
 - (void)singleVideo:(id)video currentVideoTimeDidChange:(id)time {
     %orig;
     @try { [MXSmoothChanges playerTick:self]; } @catch (__unused NSException *e) {}
+    @try { [MXPlayer playerTick:self]; } @catch (__unused NSException *e) {}
 }
 - (void)potentiallyMutatedSingleVideo:(id)video currentVideoTimeDidChange:(id)time {
     %orig;
     @try { [MXSmoothChanges playerTick:self]; } @catch (__unused NSException *e) {}
+    @try { [MXPlayer playerTick:self]; } @catch (__unused NSException *e) {}
 }
 %end
 

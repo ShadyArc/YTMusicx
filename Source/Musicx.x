@@ -47,7 +47,7 @@ static void MXOpenStudio(UIView *from) {
     UIViewController *host = MXHostFor(from);
     if (!host) return;
     [MXDream tap];
-    MXStudioViewController *studio = [MXStudioViewController new];
+    MXStudioViewController *studio = [MXStudioViewController studio];
     studio.modalPresentationStyle = UIModalPresentationFullScreen;
     studio.modalTransitionStyle = UIModalTransitionStyleCrossDissolve; // fade into the night sky
     [host presentViewController:studio animated:YES completion:nil];
@@ -67,6 +67,12 @@ static void MXOpenStudio(UIView *from) {
     if (!button || ![lower isKindOfClass:[NSArray class]]) { %orig; return; }
     button.tintColor = MXDream.pink; // in case the menu tints its icons
     %orig(upper, [(NSArray *)lower arrayByAddingObject:button]);
+}
+
+// The menu shows your picture big at its top: Musicx takes it, and its colour, from there.
+- (void)didMoveToWindow {
+    %orig;
+    if (self.window) [MXDream noteAccountMenu:self];
 }
 %end
 

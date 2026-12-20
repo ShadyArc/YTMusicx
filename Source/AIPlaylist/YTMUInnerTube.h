@@ -91,9 +91,9 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 // Remembers a playlist the studio saved, so it's never read back as theirs.
 + (void)noteMadePlaylist:(NSString *)playlistId;
 
-// Puts the songs in the private "Musicx preview" playlist, replacing the last one,
-// and returns its ID. Used to play a made playlist without saving it.
-+ (NSString *)replacePreviewPlaylistWith:(NSArray<NSString *> *)videoIds error:(NSError **)error;
+// Removes the private "Musicx preview" playlist older versions played the studio through
+// (network; background thread). Playing no longer saves anything.
++ (void)removeOldPreviewPlaylist;
 // The signed-in account's profile picture link (largest size) in an account menu
 // reply; nil when there's none.
 + (NSString *)accountPhotoURLIn:(id)reply;

@@ -153,7 +153,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
 
 - (void)openStudio {
     [MXDream tap];
-    MXStudioViewController *studio = [MXStudioViewController new];
+    MXStudioViewController *studio = [MXStudioViewController studio];
     studio.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:studio animated:YES completion:nil];
 }

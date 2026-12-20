@@ -4,6 +4,8 @@
 #import "MXKeyFlow.h"
 #import "MXLibraryViewController.h"
 #import "MXPrefs.h"
+#import "MXPlayer.h"
+#import "../AIPlaylist/YTMUPlayLinks.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMUInnerTube.h"
 #import "../AIPlaylist/YTMUListenLog.h"
@@ -12,10 +14,6 @@
 #import "../AIPlaylist/YTMUPlaylistEngine.h"
 #import "../AIPlaylist/YTMUVibeInterpreter.h"
 
-// The app's own player (NativePlayerIntegration.x).
-@interface UIViewController (YTMNativePlayer)
-+ (void)ytm_playVideoWithID:(NSString *)videoId playlistID:(NSString *)playlistId fromSender:(id)sender;
-@end
 
 typedef NS_ENUM(NSInteger, MXStudioState) {
     MXStudioStateCompose,
@@ -390,7 +388,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 @property (nonatomic, strong) MXDreamBackgroundView *background;
 @property (nonatomic, strong) UIView *topFade;
 @property (nonatomic, strong) CAGradientLayer *topFadeLayer;
-@property (nonatomic, strong) UIImageView *accountPhotoView; // their profile picture, beside "MUSICX AI"
+@property (nonatomic, strong) UIButton *accountButton;       // their profile picture, top right, like YouTube Music's
+@property (nonatomic, strong) UIImageView *accountPhotoView;
 @property (nonatomic, strong) MXGlassButton *leftButton, *settingsButton;
 // Compose
 @property (nonatomic, strong) UIScrollView *composer;
@@ -432,7 +431,17 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 @property (nonatomic, strong) UIImage *cover;
 @end
 
+// The studio that closed to play its playlist: ✨ opens it again, playlist and all.
+static MXStudioViewController *sKept;
+
 @implementation MXStudioViewController
+
++ (instancetype)studio {
+    MXStudioViewController *kept = sKept;
+    sKept = nil;
+    if (kept && !kept.presentingViewController && !kept.view.window) return kept;
+    return [self new];
+}
 
 - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
 
@@ -565,10 +574,12 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     [self showAccountPhoto];
 }
 
+// The picture takes the gear's place (it opens Musicx Settings too); with no picture yet, the gear.
 - (void)showAccountPhoto {
     UIImage *photo = [MXDream accountPhoto];
     self.accountPhotoView.image = photo;
-    self.accountPhotoView.hidden = photo == nil;
+    self.accountButton.hidden = photo == nil;
+    self.settingsButton.hidden = photo != nil;
 }
 
 - (void)buildTopBar {
@@ -585,7 +596,18 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     self.settingsButton.accessibilityLabel = @"Musicx Settings";
     [self.settingsButton addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
 
-    for (UIView *v in @[self.topFade, self.leftButton, self.settingsButton]) {
+    self.accountButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.accountButton.accessibilityLabel = @"Musicx Settings";
+    self.accountButton.layer.cornerRadius = 18;
+    self.accountButton.clipsToBounds = YES;
+    [self.accountButton addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
+    self.accountPhotoView = [UIImageView new];
+    self.accountPhotoView.contentMode = UIViewContentModeScaleAspectFill;
+    self.accountPhotoView.userInteractionEnabled = NO;
+    self.accountPhotoView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.accountButton addSubview:self.accountPhotoView];
+
+    for (UIView *v in @[self.topFade, self.leftButton, self.settingsButton, self.accountButton]) {
         v.translatesAutoresizingMaskIntoConstraints = NO;
         [self.view addSubview:v];
     }
@@ -599,7 +621,16 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
         [self.leftButton.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
         [self.settingsButton.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [self.settingsButton.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [self.accountButton.centerYAnchor constraintEqualToAnchor:self.settingsButton.centerYAnchor],
+        [self.accountButton.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-18],
+        [self.accountButton.widthAnchor constraintEqualToConstant:36],
+        [self.accountButton.heightAnchor constraintEqualToConstant:36],
+        [self.accountPhotoView.topAnchor constraintEqualToAnchor:self.accountButton.topAnchor],
+        [self.accountPhotoView.bottomAnchor constraintEqualToAnchor:self.accountButton.bottomAnchor],
+        [self.accountPhotoView.leadingAnchor constraintEqualToAnchor:self.accountButton.leadingAnchor],
+        [self.accountPhotoView.trailingAnchor constraintEqualToAnchor:self.accountButton.trailingAnchor],
     ]];
+    [self showAccountPhoto];
 }
 
 #pragma mark - Building: compose
@@ -621,18 +652,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     overlineText.attributedText = [[NSAttributedString alloc] initWithString:@"✦  MUSICX AI" attributes:@{
         NSFontAttributeName: [MXDream fixedRounded:13 weight:UIFontWeightBold],
         NSForegroundColorAttributeName: MXDream.secondaryText, NSKernAttributeName: @2.6}];
-    // Their profile picture first, like YouTube Music's own pages.
-    self.accountPhotoView = [UIImageView new];
-    self.accountPhotoView.contentMode = UIViewContentModeScaleAspectFill;
-    self.accountPhotoView.clipsToBounds = YES;
-    self.accountPhotoView.layer.cornerRadius = 15;
-    self.accountPhotoView.isAccessibilityElement = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [self.accountPhotoView.widthAnchor constraintEqualToConstant:30],
-        [self.accountPhotoView.heightAnchor constraintEqualToConstant:30],
-    ]];
-    [self showAccountPhoto];
-    UIStackView *overline = [[UIStackView alloc] initWithArrangedSubviews:@[self.accountPhotoView, overlineText]];
+    UIStackView *overline = [[UIStackView alloc] initWithArrangedSubviews:@[overlineText]];
     overline.spacing = 10;
     overline.alignment = UIStackViewAlignmentCenter;
     MXGradientLabel *line1 = [MXGradientLabel new], *line2 = [MXGradientLabel new];
@@ -1290,7 +1310,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
             views[i].alpha = shown[i].boolValue ? 1 : 0;
             views[i].transform = shown[i].boolValue ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.97, 0.97);
         }
-        self.leftButton.alpha = self.settingsButton.alpha = self.topFade.alpha = chrome ? 1 : 0;
+        self.leftButton.alpha = self.settingsButton.alpha = self.accountButton.alpha = self.topFade.alpha = chrome ? 1 : 0;
     };
     void (^done)(BOOL) = ^(BOOL finished) {
         if (self.state != state) return; // a newer change is under way
@@ -1314,6 +1334,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 }
 
 - (void)close {
+    if (sKept == self) sKept = nil;
     [self.placeholderTimer invalidate];
     [self dismissViewControllerAnimated:YES completion:nil];
 }
@@ -1719,37 +1740,38 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     NSString *videoId = self.items[indexPath.row].track.videoId;
     if (!videoId.length) return;
     [MXDream tap];
-    [[YTMUListenLog shared] markTryingOut:@[videoId]];
-    [UIViewController ytm_playVideoWithID:videoId playlistID:nil fromSender:[tableView cellForRowAtIndexPath:indexPath]];
+    [self playFrom:indexPath.row];
 }
 
 #pragma mark - Play
 
-// Plays the whole list. Not saved yet: through one private "Musicx preview"
-// playlist that is replaced each time, so the library doesn't fill with tries.
+// Plays the whole list.
 - (void)playAll {
     if (self.busy || !self.items.count) return;
-    NSMutableArray<NSString *> *ids = [NSMutableArray array];
-    for (YTMUPlaylistItem *it in self.items) if (it.track.videoId.length) [ids addObject:it.track.videoId];
-    if (!ids.count) return;
     [MXDream tap];
-    [[YTMUListenLog shared] markTryingOut:ids];
-    if (self.saved && self.savedPlaylistId.length) {
-        [UIViewController ytm_playVideoWithID:ids.firstObject playlistID:self.savedPlaylistId fromSender:nil];
-        return;
+    [self playFrom:0];
+}
+
+// Plays in YouTube Music's own player, from the song at row on, with the rest queued after it.
+// Nothing is saved: a saved playlist is played as it is, an unsaved one through a temporary
+// YouTube list. This screen closes so the player can take over, and is kept, so ✨ brings
+// the playlist back.
+- (void)playFrom:(NSUInteger)row {
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    NSUInteger start = NSNotFound;
+    for (NSUInteger i = 0; i < self.items.count; i++) {
+        NSString *videoId = self.items[i].track.videoId;
+        if (!videoId.length) continue;
+        if (i >= row && start == NSNotFound) start = ids.count;
+        [ids addObject:videoId];
     }
-    self.busy = YES;
-    NSUInteger token = self.generation;
-    [MXToast show:@"Getting it ready to play…" in:self.view];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSError *error = nil;
-        NSString *playlistId = [YTMUInnerTube replacePreviewPlaylistWith:ids error:&error];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.generation == token) self.busy = NO;
-            if (!playlistId) { [self showError:error]; return; }
-            [UIViewController ytm_playVideoWithID:ids.firstObject playlistID:playlistId fromSender:nil];
-        });
-    });
+    if (start == NSNotFound) return;
+    [[YTMUListenLog shared] markTryingOut:YTMUPlayOrder(ids, start, 50)];
+    NSString *saved = self.saved && self.savedPlaylistId.length ? self.savedPlaylistId : nil;
+    sKept = self;
+    [MXPlayer closeMusicxScreens:^{
+        [MXPlayer playIds:ids from:start savedPlaylist:saved done:nil];
+    }];
 }
 
 - (void)playRecorded {

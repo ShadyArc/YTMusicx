@@ -6,6 +6,10 @@
 
 NSString *const MXThemeDidChangeNotification = @"MXThemeDidChangeNotification";
 
+@interface UIView (MXDreamPrivate)
+- (id)_viewControllerForAncestor;
+@end
+
 #pragma mark - Helpers
 
 static UIColor *Hex(uint32_t hex, CGFloat alpha) {
@@ -135,79 +139,128 @@ static BOOL PictureColor(UIImage *image, YTMURGB *out) {
     return sAccountPhoto;
 }
 
-// The picture an image view shows (a UIImageView, or a view drawing into its layer).
-static UIImage *ShownImage(UIView *v, BOOL *isTemplate) {
+// The picture a layer shows: a UIImageView's image, or a picture in the layer itself. YouTube
+// Music draws many pictures as bare layers with no view of their own, so layers are what's read.
+static UIImage *LayerImage(CALayer *layer, BOOL *isTemplate) {
     *isTemplate = NO;
-    if ([v isKindOfClass:[UIImageView class]]) {
-        UIImage *image = ((UIImageView *)v).image;
+    id owner = layer.delegate;
+    if ([owner isKindOfClass:[UIImageView class]] && ((UIImageView *)owner).image) {
+        UIImage *image = ((UIImageView *)owner).image;
         *isTemplate = image.renderingMode == UIImageRenderingModeAlwaysTemplate || image.isSymbolImage;
         return image;
     }
-    id contents = v.layer.contents;
+    id contents = layer.contents;
     if (contents && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID())
         return [UIImage imageWithCGImage:(__bridge CGImageRef)contents];
     return nil;
 }
 
-// Clear corners and a solid middle: a picture cut round.
-static BOOL HasClearCorners(UIImage *image) {
+// An 8 x 8 copy of a picture, premultiplied RGBA.
+static BOOL SmallCopy(UIImage *image, uint8_t px[8 * 8 * 4]) {
     if (!image.CGImage) return NO;
-    uint8_t px[8 * 8 * 4] = {0};
+    memset(px, 0, 8 * 8 * 4);
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(px, 8, 8, 8, 32, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(space);
     if (!ctx) return NO;
     CGContextDrawImage(ctx, CGRectMake(0, 0, 8, 8), image.CGImage);
     CGContextRelease(ctx);
+    return YES;
+}
+
+// Clear corners and a solid middle: a picture cut round.
+static BOOL HasClearCorners(UIImage *image) {
+    uint8_t px[8 * 8 * 4];
+    if (!SmallCopy(image, px)) return NO;
     return px[3] < 40 && px[(4 * 8 + 4) * 4 + 3] > 200;
 }
 
-static BOOL LooksRound(UIView *v, CGFloat width, UIImage *image) {
+// One colour on a clear background: an icon (cast, search), not a picture.
+static BOOL IsOneColour(UIImage *image) {
+    uint8_t px[8 * 8 * 4];
+    if (!SmallCopy(image, px)) return NO;
+    int seen = 0;
+    double lo[3] = {1, 1, 1}, hi[3] = {0, 0, 0};
+    for (int i = 0; i < 64; i++) {
+        double a = px[i * 4 + 3] / 255.0;
+        if (a < 0.5) continue;
+        seen++;
+        for (int c = 0; c < 3; c++) {
+            double v = px[i * 4 + c] / 255.0 / a;
+            lo[c] = MIN(lo[c], v);
+            hi[c] = MAX(hi[c], v);
+        }
+    }
+    if (seen < 4) return YES;
+    return hi[0] - lo[0] < 0.08 && hi[1] - lo[1] < 0.08 && hi[2] - lo[2] < 0.08;
+}
+
+static BOOL LooksRound(CALayer *layer, CGFloat width, UIImage *image) {
     int depth = 0;
-    for (UIView *u = v; u && depth < 4; u = u.superview, depth++) {
-        if (u.bounds.size.width > width * 1.6) break;
-        CALayer *layer = u.layer;
-        if ((layer.masksToBounds || u.clipsToBounds) && layer.cornerRadius >= width * 0.35) return YES;
-        if (layer.mask) return YES;
+    for (CALayer *l = layer; l && depth < 6; l = l.superlayer, depth++) {
+        if (l.bounds.size.width > width * 1.6) break;
+        if (l.masksToBounds && l.cornerRadius >= width * 0.35) return YES;
+        if (l.mask) return YES;
     }
     return HasClearCorners(image);
 }
 
-static BOOL LabelledAccount(UIView *v) {
+static BOOL LabelledAccount(CALayer *layer) {
     int depth = 0;
-    for (UIView *u = v; u && depth < 5; u = u.superview, depth++) {
+    for (CALayer *l = layer; l && depth < 10; l = l.superlayer, depth++) {
+        if (![l.delegate isKindOfClass:[UIView class]]) continue;
+        UIView *u = (UIView *)l.delegate;
         NSString *text = [NSString stringWithFormat:@"%@ %@", u.accessibilityLabel ?: @"", u.accessibilityIdentifier ?: @""].lowercaseString;
         if ([text containsString:@"account"] || [text containsString:@"avatar"] || [text containsString:@"profile"]) return YES;
     }
     return NO;
 }
 
-static void FindAccountPicture(UIView *v, CGFloat windowWidth, int depth, UIImage **best, double *bestScore) {
-    if (!v || v.hidden || v.alpha < 0.01 || depth > 40) return;
-    CGSize size = v.bounds.size;
-    if (size.width >= 18 && size.width <= 56) {
+typedef NS_ENUM(NSInteger, MXPictureFrom) { MXPictureFromTopBar, MXPictureFromMenu };
+
+// The best-scoring picture under a layer, for the top bar or the account menu. Points are in root's.
+static void FindPicture(CALayer *layer, CALayer *root, CGFloat rootWidth, MXPictureFrom from, int depth,
+                        NSInteger *budget, NSInteger *seen, UIImage **best, double *bestScore) {
+    if (!layer || layer.hidden || layer.opacity < 0.01 || depth > 80 || --*budget < 0) return;
+    CGSize size = layer.bounds.size;
+    BOOL menu = from == MXPictureFromMenu;
+    if (size.width >= (menu ? 28 : 18) && size.width <= (menu ? 120 : 56)) {
         BOOL isTemplate;
-        UIImage *image = ShownImage(v, &isTemplate);
+        UIImage *image = LayerImage(layer, &isTemplate);
         if (image) {
-            CGRect r = [v convertRect:v.bounds toView:nil];
-            double score = YTMUAccountPictureScore(r.origin.x, r.origin.y, r.size.width, r.size.height, windowWidth,
-                                                   LooksRound(v, size.width, image), isTemplate, LabelledAccount(v));
+            (*seen)++;
+            isTemplate = isTemplate || IsOneColour(image);
+            CGRect r = [layer convertRect:layer.bounds toLayer:root];
+            BOOL round = LooksRound(layer, size.width, image);
+            double score = menu
+                ? YTMUMenuPictureScore(r.origin.x, r.origin.y, r.size.width, r.size.height, rootWidth, round, isTemplate)
+                : YTMUAccountPictureScore(r.origin.x, r.origin.y, r.size.width, r.size.height, rootWidth,
+                                          round, isTemplate, LabelledAccount(layer));
             if (score > *bestScore) { *bestScore = score; *best = image; }
         }
     }
-    for (UIView *sub in v.subviews) FindAccountPicture(sub, windowWidth, depth + 1, best, bestScore);
+    for (CALayer *sub in [layer.sublayers copy]) FindPicture(sub, root, rootWidth, from, depth + 1, budget, seen, best, bestScore);
+}
+
+static UIImage *FindPictureIn(UIView *view, MXPictureFrom from, NSInteger *seen) {
+    UIImage *best = nil;
+    double score = 0;
+    NSInteger budget = 8000;
+    *seen = 0;
+    if (view) FindPicture(view.layer, view.layer, view.bounds.size.width, from, 0, &budget, seen, &best, &score);
+    return best;
 }
 
 // YouTube Music's own account picture, from its top bar (main thread), or nil. Only the
 // app's own screen is looked at, not anything presented over it, such as Musicx's.
 static UIImage *AccountPictureOnScreen(void) {
-    UIImage *best = nil;
-    double score = 0;
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
         if (!w.isKeyWindow || !w.rootViewController.isViewLoaded) continue;
-        FindAccountPicture(w.rootViewController.view, w.bounds.size.width, 0, &best, &score);
+        NSInteger seen;
+        UIImage *found = FindPictureIn(w.rootViewController.view, MXPictureFromTopBar, &seen);
+        if (found) return found;
     }
-    return best;
+    return nil;
 }
 
 static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeInterval now, NSString *from) {
@@ -215,7 +268,8 @@ static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeIn
     if (png) [png writeToFile:AccountPhotoPath() atomically:YES];
     MXProbeNote([NSString stringWithFormat:@"Account picture found (%@): %@ (%.2f %.2f %.2f)", from,
                  colorful ? @"colour" : @"mostly grey", c.r, c.g, c.b]);
-    [[NSUserDefaults standardUserDefaults] setObject:@{@"r": @(c.r), @"g": @(c.g), @"b": @(c.b), @"colorful": @(colorful), @"at": @(now)}
+    [[NSUserDefaults standardUserDefaults] setObject:@{@"r": @(c.r), @"g": @(c.g), @"b": @(c.b), @"colorful": @(colorful), @"at": @(now),
+                                                       @"from": from ?: @""}
                                               forKey:kAccountColorKey];
     sTheme = YTMUThemeFrom(c, colorful);
     sThemeLoaded = YES;
@@ -260,6 +314,39 @@ static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeIn
                               link ? @"a link but no picture" : why ?: @"nothing"]);
         });
     });
+}
+
+// YouTube Music's account menu (tap your picture) shows the picture big at its top: the
+// surest place to find it. Read a moment after the menu opens, once it has loaded.
++ (void)noteAccountMenu:(UIView *)menu {
+    __weak UIView *weakMenu = menu;
+    for (NSNumber *delay in @[@0.8, @2.5]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIView *m = weakMenu;
+            if (m.window) [self readAccountMenu:m last:delay.doubleValue > 1];
+        });
+    }
+}
+
++ (void)readAccountMenu:(UIView *)menu last:(BOOL)last {
+    static BOOL taken, noted; // once a launch
+    if (taken) return;
+    NSInteger seen = 0, seenToo = 0;
+    UIImage *found = FindPictureIn(menu, MXPictureFromMenu, &seen);
+    UIViewController *owner = [menu respondsToSelector:@selector(_viewControllerForAncestor)] ? [menu _viewControllerForAncestor] : nil;
+    if (!found && [owner isKindOfClass:[UIViewController class]] && owner.isViewLoaded && owner.view != menu)
+        found = FindPictureIn(owner.view, MXPictureFromMenu, &seenToo);
+    if (!found) {
+        if (last && !noted) {
+            noted = YES;
+            MXProbeNote([NSString stringWithFormat:@"Account picture not found in the account menu (%ld pictures looked at)", (long)(seen + seenToo)]);
+        }
+        return;
+    }
+    taken = YES;
+    YTMURGB c = {0, 0, 0};
+    BOOL colorful = PictureColor(found, &c);
+    UseAccountPicture(found, c, colorful, [[NSDate date] timeIntervalSince1970], @"account menu");
 }
 
 + (NSArray<UIColor *> *)moodColorsForEnergy:(double)energy valence:(double)valence {

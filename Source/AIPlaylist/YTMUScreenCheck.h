@@ -12,3 +12,7 @@ BOOL YTMUBlocksWelcome(NSString *className);
 // view or a near parent clipped round; isTemplate a tinted icon; labelled an account label.
 double YTMUAccountPictureScore(double x, double y, double w, double h, double windowWidth,
                                BOOL round, BOOL isTemplate, BOOL labelled);
+
+// How much an image in YouTube Music's account menu (tap your picture) looks like your picture:
+// 0 not at all, higher for bigger and nearer the top. Points are in the menu's own view.
+double YTMUMenuPictureScore(double x, double y, double w, double h, double menuWidth, BOOL round, BOOL isTemplate);

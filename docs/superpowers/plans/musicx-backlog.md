@@ -6,7 +6,7 @@ gets its own design and plan before any code.
 **Built:** the music model on the phone (6a), with the right song first (6.1) and
 most-played first (7). Plan: `2026-12-09-music-model.md`.
 
-**Built:** section 8, batches 1 and 2 (8.3, 8.9, 8.2, 8.1, 8.6a; 8.5, 8.4, 8.7a, 8.8, 8.10), 8.7b and 8.11, and smooth song changes like Apple Music's (`docs/research/apple-music-transitions.md`, section 7; not tried on a phone yet). **Next:** 8.6b.
+**Built:** section 8, batches 1 and 2 (8.3, 8.9, 8.2, 8.1, 8.6a; 8.5, 8.4, 8.7a, 8.8, 8.10), 8.7b and 8.11, smooth song changes like Apple Music's (`docs/research/apple-music-transitions.md`, section 7; not tried on a phone yet), and playing from the studio without saving, with the profile picture in the studio (not tried on a phone yet). **Next:** 8.6b.
 
 **Checked against the music model:** what's still worth doing on top of it.
 
@@ -269,8 +269,12 @@ counts only for songs the model hasn't heard.
 
 **8.5 Play from the studio.**
 - Tap a song in a made playlist to play it (`ytm_playVideoWithID`).
-- A Play button plays the playlist without saving it. Adding to the app's queue is
-  unknown; the fallback is one private "Musicx preview" playlist, replaced each time.
+- A Play button plays the playlist without saving it. Musicx's screens close first (a
+  play command sent from them doesn't reach the player), the song is started from the
+  app's main screen and checked; the rest is queued with a temporary, unsaved YouTube
+  list (`watch_videos`, `TLGG…`). If the player isn't on the song after 5 seconds, the
+  song's music.youtube.com link is handed to the app, then the song alone is tried.
+  The "Musicx preview" playlist older versions made is removed.
 - Plays started from the studio count as "trying out": not a "no", and they don't
   boost taste the way normal listening does. A scorecard shows them separately.
 
@@ -308,9 +312,10 @@ Batch 3: 8.6b, 8.7b.
   so the "holds across many songs" rule has nothing to guard. Numbers chosen: skips
   fade by half every 60 days; a song rests up to 21 days (a week or so after one
   skip on first hearing); one second chance per 15 songs.
-- 8.5: not tried on a phone. Unknown: whether a song started from the studio plays
-  over or under the studio screen, and whether YouTube accepts the playlist id in
-  the play command. The preview playlist uses `playlist/delete`, also untried.
+- 8.5: the first version didn't play on a phone (the command went to the studio
+  screen) and saved a preview playlist. Now not tried on a phone: whether YouTube
+  Music plays a temporary `TLGG…` list, and whether the link route starts a song.
+  The test log says which way started it ("Studio play: …").
 - 8.8: the A–Z guard needs at least 10 liked songs. Unlikes are only noted when the
   liked list read looks complete. A like counts 0.3 + 0.2 × how new it is; an unlike
   counts −0.3, halving every 90 days.
