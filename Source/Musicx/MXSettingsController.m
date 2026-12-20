@@ -10,11 +10,13 @@
 #import "../AIPlaylist/YTMULibrary.h"
 #import "../AIPlaylist/YTMUSoundModel.h"
 #import "MXProbe.h"
+#import "MXSmoothChanges.h"
 
 typedef NS_ENUM(NSInteger, MXSection) {
     MXSectionAI,
     MXSectionListening,
     MXSectionLibrary,
+    MXSectionPlayback,
     MXSectionHome,
     MXSectionTest,
     MXSectionReset,
@@ -229,6 +231,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
         case MXSectionAI: return [self claudeActive] ? 4 : 3;
         case MXSectionListening: return [YTMUListenLog isEnabled] ? 7 : 2;
         case MXSectionLibrary: return [[YTMUSoundModel shared] isAvailable] ? 3 : 2; // "Listen to songs" when the model is there
+        case MXSectionPlayback: return 1;
         case MXSectionHome: return 1;
         case MXSectionTest: return 1;
         case MXSectionReset: return 2;
@@ -241,6 +244,7 @@ typedef NS_ENUM(NSInteger, MXSection) {
         case MXSectionAI: return @"AI";
         case MXSectionListening: return @"Learning from your listening";
         case MXSectionLibrary: return @"Your library";
+        case MXSectionPlayback: return @"Playback";
         case MXSectionHome: return @"Home screen";
         case MXSectionTest: return @"Test";
     }
@@ -273,6 +277,8 @@ typedef NS_ENUM(NSInteger, MXSection) {
                 about = [about stringByAppendingString:@"\n\nListen to songs: on Wi-Fi, a music model on your phone listens to a 30-second preview of each song (about 0.5 MB, deleted right after) to hear its style, mood and voice. Most played first."];
             return problem ? [NSString stringWithFormat:@"%@\n\n%@", problem, about] : about;
         }
+        case MXSectionPlayback:
+            return @"Like Apple Music: each song fades into the next over 2 seconds, and silence at the end of a song is cut. Albums played in order and videos play as they are.";
         case MXSectionHome:
             return @"A ✨ button in the top bar, next to cast and search, opens Musicx AI.";
         case MXSectionTest:
@@ -381,6 +387,18 @@ typedef NS_ENUM(NSInteger, MXSection) {
             break;
         }
 
+        case MXSectionPlayback: {
+            cell.textLabel.text = @"Smooth song changes";
+            cell.imageView.image = [UIImage systemImageNamed:@"waveform"];
+            UISwitch *sw = [UISwitch new];
+            sw.onTintColor = MXDream.control;
+            sw.on = [MXSmoothChanges isEnabled];
+            [sw addTarget:self action:@selector(toggleSmoothChanges:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            break;
+        }
+
         case MXSectionHome: {
             cell.textLabel.text = @"✨ button in the top bar";
             cell.imageView.image = [UIImage systemImageNamed:@"sparkles"];
@@ -452,6 +470,10 @@ typedef NS_ENUM(NSInteger, MXSection) {
 
 - (void)toggleTopButton:(UISwitch *)sw {
     MXSetPrefBool(MXHideTopButtonKey, !sw.on);
+}
+
+- (void)toggleSmoothChanges:(UISwitch *)sw {
+    [MXSmoothChanges setEnabled:sw.on];
 }
 
 // Off: nothing more is downloaded, even mid-run. On: carries on, like the analysis.

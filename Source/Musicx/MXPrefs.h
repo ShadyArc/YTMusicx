@@ -9,6 +9,7 @@ static NSString *const MXListenLogOffKey = @"listenLogOff";     // learning from
 static NSString *const MXSoundListenOffKey = @"soundListenOff"; // the music model listening to song previews
 static NSString *const MXStudioSourceKey = @"studioSource";     // the studio's "Made from" choice
 static NSString *const MXWelcomeShownKey = @"welcomeShown";     // the welcome with the two setup steps
+static NSString *const MXSmoothChangesOffKey = @"smoothChangesOff"; // songs fading into each other
 // Posted after a Musicx setting changes.
 static NSString *const MXPrefsChangedNotification = @"MusicxPrefsChanged";
 
