@@ -377,7 +377,7 @@ be added), and every build after includes it.
   of songs in it hints at what the owner listens to. Owner to choose: ship all of it,
   or only songs that more than one account (or a wider song list) also has.
 
-## 11. Learning from everyone who uses the app (proposed 2026-12-21, owner to decide)
+## 11. Learning from everyone who uses the app (agreed 2026-12-21, not now)
 
 Every phone running Musicx sends what it learned that's about songs, not about the
 person, to one shared place. Each build then ships the combined set (section 10), so
@@ -403,9 +403,12 @@ fake data and no limits per phone: every result sent is taken. Only broken value
 add the checks back (a song counts once two phones agree; a limit per phone).
 
 **Must have:**
-- Asked once, with a switch in Your Musicx; nothing is sent before a yes.
+- Asked once, with sharing already ticked, and a switch in Your Musicx; nothing is
+  sent before the question has been answered.
 - Check the music model's license allows sharing its results within the group
   (section 6a noted it's fine for personal use).
 
-**Owner to choose:** the service (Supabase or Cloudflare), whether the live lookup is
-wanted or only the shipped snapshot, and whether the question defaults to yes or no.
+**Chosen by the owner (2026-12-21):**
+- Service: Supabase.
+- The live shared lookup: yes, plus the snapshot shipped in each build.
+- The question defaults to yes (sharing is on unless the person says no).
