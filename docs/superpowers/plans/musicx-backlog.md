@@ -319,3 +319,33 @@ Batch 3: 8.6b, 8.7b.
 - 8.8: the A–Z guard needs at least 10 liked songs. Unlikes are only noted when the
   liked list read looks complete. A like counts 0.3 + 0.2 × how new it is; an unlike
   counts −0.3, halving every 90 days.
+
+## 9. Keep what Musicx learns per account (agreed 2026-12-21, not now)
+
+A phone can have more than one YouTube Music account, each with its own history,
+liked songs and taste. Today Musicx keeps one set of data for the whole phone, so
+two accounts would mix.
+
+**Per account** (switches when the signed-in account changes):
+- which songs are in your library and how far the analysis got (`library.plist`);
+- listens, skips, likes and unlikes (`listens.json`), taste memory (`memory.json`);
+- saved Musicx playlists (`playlists.plist`), the "Tried out" scorecard, and the
+  counts on the Your Musicx page.
+
+**Shared on the phone** (facts about a song, or about the phone, not about you):
+- song details and what the music model heard (`features.plist`, `labels.json`):
+  a song sounds the same for everyone, so a second account reuses them as a cache
+  and doesn't analyze those songs again;
+- how long YouTube takes to change songs (`MusicxSmoothLatency`, smooth song
+  changes): that's the app and the phone, the same for every account;
+- switches like smooth song changes on or off.
+
+**Notes.**
+- "In the account" means kept apart on the phone per account. Google gives no place
+  to store app data in the account itself, so it doesn't follow you to another phone.
+- Needs a reliable way to tell which account is signed in. The test log may only show
+  that it changed, never the account's name, email or id.
+- Data saved before this belongs to whichever account is signed in the first time
+  the new build starts.
+- Signed out: Musicx shows nothing personal and learns nothing.
+- Owner to choose: AI keys per account, or one for the phone.
