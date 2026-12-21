@@ -1,6 +1,7 @@
 #import "MXSmoothChanges.h"
 #import <MediaPlayer/MediaPlayer.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #import "MXPrefs.h"
 #import "MXProbe.h"
@@ -10,19 +11,26 @@
 static const double kKeepSeconds = 22;     // how much of a song's end is kept
 static const double kMeasureSeconds = 20;  // how much of it is measured for silence
 static const double kLongestCut = 12;      // never cut more silence than this
-static const double kIntroSeconds = 2.5;   // how much of the next song is measured
 static const double kLongestSong = 15 * 60; // longer is likely a podcast or a mix: left alone
-static const double kStopWait = 1.0;       // how long YouTube may take to leave the song
-static const double kNewSongWait = 6.0;    // how long the old ending waits for the next song
+static const double kSyncAhead = 0.25;     // our player takes over from this far ahead of YouTube's
+static const double kSyncWait = 1.0;       // how long it may take to get in step
+static const int kSyncTries = 3;
+static const double kSyncLastChance = 0.03; // after every try, this far apart still goes ahead
+static const double kSwapSeconds = 0.1;    // the sound moves from YouTube's player to ours
+static const double kNewSongWait = 6.0;    // past the lead, how long the old ending waits for the next song
+static const double kLongestChange = 20;
 static const double kStepSeconds = 0.02;   // fade steps
 static const NSUInteger kMaxKept = 4000;   // buffers: about 80 s of opus
-static const int kMaxNotes = 40;           // lines in the test log
+static const int kMaxNotes = 80;           // lines in the test log
+enum { kLatencies = 7 };                   // how many recent changes the lead is learned from
+static NSString *const kLatencyKey = @"MusicxSmoothLatency";
 
 typedef NS_ENUM(NSInteger, MXChange) {
-    MXChangeNone,    // a song plays
-    MXChangeLeaving, // YouTube was told to go on; the old song still plays there
-    MXChangeWaiting, // the old ending plays on our player; the next song hasn't started
-    MXChangeFading,  // both play, cross-fading
+    MXChangeNone,     // a song plays
+    MXChangeSyncing,  // our player starts on the old song's ending, silent, in step with YouTube's
+    MXChangeSwapping, // the old song's sound moves across to our player
+    MXChangeLeaving,  // YouTube was told to go on; the old song plays on ours until the next is in
+    MXChangeFading,   // both play, cross-fading
 };
 
 static char kOursKey;
@@ -30,7 +38,6 @@ static int sEnabled = -1;            // -1: not read yet
 static double sLastVideoFrame = -100; // host time
 
 static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds(t) : NAN; }
-static CMTime Time(double seconds) { return CMTimeMakeWithSeconds(seconds, 48000); }
 
 static void Note(NSString *line) {
     static int notes = 0;
@@ -183,10 +190,12 @@ static double SoundEndOf(NSArray *buffers) {
     return end >= 0 ? start + end : -1; // all quiet: can't tell silence from a decoder fault
 }
 
-// Where the sound starts, on the buffers' clock; NAN if not known.
-static double SoundStartOf(NSArray *buffers) {
+// Where the sound starts, on the buffers' clock; NAN if there's none. `decoded`
+// says whether they could be decoded at all.
+static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     double rate = 0, start = 0;
     NSData *mono = DecodeMono(buffers, &rate, &start);
+    *decoded = mono != nil;
     if (!mono) return NAN;
     int count = 0;
     float *db = LevelsOf(mono, rate, &count);
@@ -195,20 +204,41 @@ static double SoundStartOf(NSArray *buffers) {
     return at >= 0 ? start + at : NAN;
 }
 
+#pragma mark - What YouTube loads once it was told to go on
+
+// One run of buffers on one of YouTube's players, loaded after it was told to go
+// on: perhaps the next song.
+@interface MXSegment : NSObject {
+@public
+    double first, last;       // its player's clock
+    double soundStart;        // its player's clock; NAN until measured, or when silent
+    BOOL candidate;           // not just more of what was loaded before
+    BOOL measuring, measured;
+    CFTimeInterval host;      // when its first buffer came
+    NSMutableArray *intro;
+}
+@end
+
+@implementation MXSegment
+@end
+
 #pragma mark - Our player for the old song's ending
 
 @interface MXTail : NSObject
 @property (nonatomic, readonly) AVSampleBufferAudioRenderer *renderer;
 @property (nonatomic, readonly) AVSampleBufferRenderSynchronizer *synchronizer;
-@property (nonatomic, readonly) float base; // the old song's volume
-@property (nonatomic, readonly) double end;
+@property (nonatomic, readonly) float base;  // the old song's volume
+@property (nonatomic, readonly) CMTime start; // its first buffer, its clock
+@property (nonatomic, readonly) double end;   // where its sound runs out, its clock
+@property (nonatomic, readonly) BOOL timed;   // started at a set host time
 @end
 
 @implementation MXTail
 
 - (instancetype)initWithBuffers:(NSArray *)buffers volume:(float)volume {
-    if (!(self = [super init])) return nil;
+    if (!buffers.count || !(self = [super init])) return nil;
     _base = volume;
+    _start = CMSampleBufferGetPresentationTimeStamp((__bridge CMSampleBufferRef)buffers.firstObject);
     double first, last;
     Span((__bridge CMSampleBufferRef)buffers.lastObject, &first, &last);
     _end = last;
@@ -216,26 +246,66 @@ static double SoundStartOf(NSArray *buffers) {
     _synchronizer = [AVSampleBufferRenderSynchronizer new];
     objc_setAssociatedObject(_renderer, &kOursKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(_synchronizer, &kOursKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    _renderer.volume = volume;
+    _renderer.volume = 0; // silent until it plays in step with YouTube's
+    // iOS 14.5 and later: start when told, not when it thinks it has enough.
+    SEL delays = NSSelectorFromString(@"setDelaysRateChangeUntilHasSufficientMediaData:");
+    if ([_synchronizer respondsToSelector:delays]) ((void (*)(id, SEL, BOOL))objc_msgSend)(_synchronizer, delays, NO);
     [_synchronizer addRenderer:_renderer];
-    // Loaded now, played from the moment YouTube stops the song.
+    // Loaded before it starts: what it takes now, the rest as it asks.
     AVSampleBufferAudioRenderer *renderer = _renderer;
     NSArray *all = [buffers copy];
     __block NSUInteger next = 0;
-    [renderer requestMediaDataWhenReadyOnQueue:dispatch_queue_create("musicx.smooth.tail", DISPATCH_QUEUE_SERIAL) usingBlock:^{
-        while (next < all.count && renderer.isReadyForMoreMediaData)
-            [renderer enqueueSampleBuffer:(__bridge CMSampleBufferRef)all[next++]];
-        if (next >= all.count) [renderer stopRequestingMediaData];
-    }];
+    while (next < all.count && renderer.isReadyForMoreMediaData)
+        [renderer enqueueSampleBuffer:(__bridge CMSampleBufferRef)all[next++]];
+    if (next < all.count) {
+        [renderer requestMediaDataWhenReadyOnQueue:dispatch_queue_create("musicx.smooth.tail", DISPATCH_QUEUE_SERIAL) usingBlock:^{
+            while (next < all.count && renderer.isReadyForMoreMediaData)
+                [renderer enqueueSampleBuffer:(__bridge CMSampleBufferRef)all[next++]];
+            if (next >= all.count) [renderer stopRequestingMediaData];
+        }];
+    }
     return self;
 }
 
-- (void)playFrom:(double)time { [_synchronizer setRate:1 time:Time(time)]; }
+// Starts so that our first buffer plays the moment YouTube's clock reaches it,
+// `correction` seconds later (from an earlier try). NO if that can't be worked out.
+- (BOOL)startWith:(CMTimebaseRef)theirs correction:(double)correction {
+    if (!theirs) return NO;
+    CMClockRef host = CMClockGetHostTimeClock();
+    SEL atHost = @selector(setRate:time:atHostTime:);
+    if ([_synchronizer respondsToSelector:atHost]) { // iOS 14.5 and later
+        CMTime at = CMTimeAdd(CMSyncConvertTime(_start, theirs, host), CMTimeMakeWithSeconds(correction, 1000000000));
+        double ahead = Seconds(at) - Seconds(CMClockGetTime(host));
+        if (!(ahead >= 0.05 && ahead < 2)) return NO;
+        ((void (*)(id, SEL, float, CMTime, CMTime))objc_msgSend)(_synchronizer, atHost, 1.0f, _start, at);
+        _timed = YES;
+        return YES;
+    }
+    // Earlier: from YouTube's time right now.
+    CMTime now = CMTimeSubtract(CMTimebaseGetTime(theirs), CMTimeMakeWithSeconds(correction, 1000000000));
+    if (!CMTIME_IS_NUMERIC(now)) return NO;
+    [_synchronizer setRate:1 time:now];
+    return YES;
+}
+
+// Whether our first buffer has played for a moment, so a check means something.
+- (BOOL)isUnderway { return _synchronizer.rate > 0 && [self now] >= Seconds(_start) + 0.06; }
+
+// How far ahead of YouTube's our player is (seconds; NAN if unknown), both read at
+// one host time.
+- (double)offFrom:(CMTimebaseRef)theirs {
+    if (!theirs) return NAN;
+    CMClockRef host = CMClockGetHostTimeClock();
+    CMTime now = CMClockGetTime(host);
+    return Seconds(CMSyncConvertTime(now, host, _synchronizer.timebase)) - Seconds(CMSyncConvertTime(now, host, theirs));
+}
+
 - (void)setPaused:(BOOL)paused { if ((_synchronizer.rate > 0) == paused) _synchronizer.rate = paused ? 0 : 1; }
 - (void)setGain:(double)gain { _renderer.volume = (float)(_base * gain); }
 - (double)now { return Seconds(_synchronizer.currentTime); }
 
 - (void)stop {
+    _renderer.volume = 0;
     _synchronizer.rate = 0;
     [_renderer stopRequestingMediaData];
     [_renderer flush];
@@ -250,6 +320,7 @@ static double SoundStartOf(NSArray *buffers) {
     NSMapTable *_synchronizerOf; // renderer -> its synchronizer (weak, weak)
     NSMapTable *_wanted;         // renderer -> the volume YouTube set (weak keys)
     NSHashTable *_renderers;     // YouTube's audio renderers (weak)
+    NSMapTable *_lastEndOf;      // renderer -> where its last buffer ends, until a flush (weak keys)
     float _gain;                 // on YouTube's audio: 1, or 0 to 1 during a change
 
     // The song playing, in YouTube's media time unless said
@@ -261,6 +332,7 @@ static double SoundStartOf(NSArray *buffers) {
     NSString *_album, *_previousAlbum;
     BOOL _albumQueue;            // the last play command was an album
     NSString *_queueAlbum;       // the album it began with
+    double _cut;                 // silence cut, for the test log
 
     // The song's ending, as YouTube loaded it, on the renderer clock
     __weak AVSampleBufferAudioRenderer *_keptFrom;
@@ -268,21 +340,32 @@ static double SoundStartOf(NSArray *buffers) {
     double _keepFrom, _keptEnd;
     CFTimeInterval _lastFlush;
 
+    // How long changes took lately: from the handover to the next song's first audio
+    NSMutableArray *_latencies;
+    double _lead;                // how early to hand over (mx_handover_lead)
+
     // A change in progress
     MXChange _change;
-    CFTimeInterval _changeAt;    // host time the step began
+    CFTimeInterval _changeAt;    // host time the handover began
+    CFTimeInterval _stepAt;      // host time the current step began
+    CFTimeInterval _silentAt;    // host time YouTube's player went silent (0: not yet)
+    CFTimeInterval _seekAt;      // host time YouTube was told to go on
     MXTail *_tail;
+    NSArray *_ending;            // what our player was given, for another try
+    float _tailVolume;
+    int _syncTries;
+    double _syncCorrection;
     NSString *_leavingId;
     double _leavingEnd;          // media time of the song left
-    double _leaveAt;             // renderer clock where the old song was asked to stop
+    double _leavingOffset;       // its renderer clock minus media time
+    double _endOfSound, _fadeLength; // where the old song's sound ends (media time), its fade
     __weak AVSampleBufferAudioRenderer *_leaving;
     __weak AVSampleBufferRenderSynchronizer *_leavingSync;
-    __weak AVSampleBufferAudioRenderer *_incoming;
-    BOOL _newSongSeen, _introMeasuring;
-    double _inFirst, _inSoundStart, _fadeFrom, _fadeLength; // the next song's renderer clock
-    CFTimeInterval _inFirstHost, _fadeFromHost;
-    NSMutableArray *_intro;
-    double _cut;                 // silence cut, for the test log
+    NSMapTable *_segments;       // renderer -> MXSegment loaded since YouTube was told to go on (weak keys)
+    mx_clock _clock;             // the change's clock, the old song's media time
+    mx_overlap _plan;            // the cross-fade, on that clock
+    __weak AVSampleBufferRenderSynchronizer *_inSync; // the next song's
+    NSString *_incomingId;
 
     dispatch_source_t _timer;
 }
@@ -299,13 +382,33 @@ static double SoundStartOf(NSArray *buffers) {
     _synchronizerOf = [NSMapTable weakToWeakObjectsMapTable];
     _wanted = [NSMapTable weakToStrongObjectsMapTable];
     _renderers = [NSHashTable weakObjectsHashTable];
+    _lastEndOf = [NSMapTable weakToStrongObjectsMapTable];
+    _segments = [NSMapTable weakToStrongObjectsMapTable];
     _kept = [NSMutableArray array];
-    _intro = [NSMutableArray array];
     _gain = 1;
     _offset = _songEnd = _keepFrom = NAN;
     _soundEnd = -1;
     _keptEnd = -INFINITY;
+    _latencies = [NSMutableArray array];
+    for (id value in [[NSUserDefaults standardUserDefaults] arrayForKey:kLatencyKey])
+        if ([value isKindOfClass:[NSNumber class]]) [_latencies addObject:value];
+    [self updateLead];
     return self;
+}
+
+- (void)updateLead {
+    double recent[kLatencies];
+    int count = 0;
+    for (NSNumber *value in _latencies) if (count < kLatencies) recent[count++] = value.doubleValue;
+    _lead = mx_handover_lead(recent, count);
+}
+
+- (void)rememberLatency:(double)seconds {
+    if (!(seconds >= 0 && seconds < 10)) return;
+    [_latencies addObject:@(seconds)];
+    while (_latencies.count > kLatencies) [_latencies removeObjectAtIndex:0];
+    [[NSUserDefaults standardUserDefaults] setObject:[_latencies copy] forKey:kLatencyKey];
+    [self updateLead];
 }
 
 + (BOOL)isEnabled {
@@ -382,7 +485,6 @@ static double SoundStartOf(NSArray *buffers) {
     @synchronized (self) {
         _player = player;
         if (![videoId isEqualToString:_videoId]) [self songStarted:videoId at:now];
-        if (_change == MXChangeWaiting && (![videoId isEqualToString:_leavingId] || now < _leavingEnd - 10)) _newSongSeen = YES;
         if ([album isKindOfClass:[NSString class]] && album.length && !_album) _album = album;
 
         AVSampleBufferRenderSynchronizer *sync = [self synchronizerFor:_keptFrom];
@@ -406,7 +508,7 @@ static double SoundStartOf(NSArray *buffers) {
                 measureEnd = _songEnd;
             }
             double end = _soundEnd > 0 ? _soundEnd : _songEnd;
-            arm = now >= end - _fade - 3;
+            arm = now >= end - _fade - _lead - 3;
         }
         if (arm) _armed = YES;
         change = _change;
@@ -475,22 +577,39 @@ static double SoundStartOf(NSArray *buffers) {
     Span(buffer, &start, &end);
     if (!isfinite(start)) return;
     NSArray *intro = nil;
+    MXSegment *measure = nil;
+    BOOL mute = NO;
     @synchronized (self) {
         [_renderers addObject:renderer];
-        if (_change == MXChangeWaiting) {
-            if (!_incoming) {
-                _incoming = renderer;
-                _inFirst = start;
-                _inFirstHost = CACurrentMediaTime();
-                _inSoundStart = NAN;
-                [_intro removeAllObjects];
+        // A player YouTube hasn't set the volume of plays at full volume: during a
+        // change it gets the gain at once, so the next song can't come in loud.
+        mute = _gain < 1 && ![_wanted objectForKey:renderer];
+        if (_change == MXChangeLeaving) {
+            NSNumber *before = [_lastEndOf objectForKey:renderer];
+            MXSegment *segment = [_segments objectForKey:renderer];
+            if (!segment || mx_new_timeline(segment->last, start)) {
+                BOOL carriesOn = !segment && before && !mx_new_timeline(before.doubleValue, start);
+                segment = [MXSegment new];
+                segment->first = segment->last = start;
+                segment->soundStart = NAN;
+                segment->host = CACurrentMediaTime();
+                segment->candidate = !carriesOn; // more of what was loaded before isn't the next song
+                segment->intro = [NSMutableArray array];
+                [_segments setObject:segment forKey:renderer];
             }
-            if (renderer == _incoming && !_introMeasuring && start < _inFirst + kIntroSeconds) {
+            segment->last = MAX(segment->last, end);
+            if (segment->candidate && !segment->measuring && start < segment->first + MX_INTRO_SECONDS) {
                 CMSampleBufferRef copy = CopyBuffer(buffer);
-                if (copy) [_intro addObject:(__bridge_transfer id)copy];
-                if (end >= _inFirst + kIntroSeconds) { _introMeasuring = YES; intro = [_intro copy]; }
+                if (copy) [segment->intro addObject:(__bridge_transfer id)copy];
+                if (end >= segment->first + MX_INTRO_SECONDS) {
+                    segment->measuring = YES;
+                    intro = [segment->intro copy];
+                    [segment->intro removeAllObjects];
+                    measure = segment;
+                }
             }
         }
+        [_lastEndOf setObject:@(end) forKey:renderer];
         // Keep the song's ending: copies of what YouTube loads past the keep point.
         if (renderer != _keptFrom) {
             _keptFrom = renderer;
@@ -506,45 +625,49 @@ static double SoundStartOf(NSArray *buffers) {
             }
         }
     }
+    if (mute) [renderer setVolume:1]; // through the hook, which adds the gain
     if (intro.count) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            double at = SoundStartOf(intro);
-            @synchronized (self) { if (self->_change == MXChangeWaiting) self->_inSoundStart = at; }
+            BOOL decoded = NO;
+            double at = SoundStartOf(intro, &decoded);
+            @synchronized (self) {
+                measure->soundStart = at;
+                measure->measured = decoded; // undecodable counts as not measured: half a second in
+            }
         });
     }
 }
 
 - (void)flushed:(AVSampleBufferAudioRenderer *)renderer {
-    [self leavingStoppedBy:renderer];
-    BOOL cancel = NO;
+    BOOL abandon = NO;
     @synchronized (self) {
         _lastFlush = CACurrentMediaTime();
+        [_lastEndOf removeObjectForKey:renderer];
         if (renderer == _keptFrom) [self clearKept];
-        if (renderer == _incoming) {
-            if (_change == MXChangeWaiting) { // still settling in: wait for its real start
-                _incoming = nil;
-                _introMeasuring = NO;
-                [_intro removeAllObjects];
-            } else if (_change == MXChangeFading) cancel = YES; // skipped or sought during the fade
-        }
+        if (_change == MXChangeLeaving) [_segments removeObjectForKey:renderer]; // what comes next is new
+        abandon = (_change == MXChangeSyncing || _change == MXChangeSwapping) && renderer == _leaving;
     }
-    if (cancel) dispatch_async(dispatch_get_main_queue(), ^{ [self finish:@"stopped: you skipped or sought during the fade"]; });
+    if (abandon) dispatch_async(dispatch_get_main_queue(), ^{ [self abandon:@"YouTube's player started over"]; });
 }
 
 - (void)synchronizer:(AVSampleBufferRenderSynchronizer *)sync willMoveTo:(CMTime)time {
-    [self leavingStoppedBy:sync];
-    BOOL cancel = NO;
+    NSString *abandon = nil, *cancel = nil;
     @synchronized (self) {
         double to = Seconds(time), was = Seconds(sync.currentTime);
         BOOL jump = isfinite(to) && isfinite(was) && fabs(to - was) > 0.5;
         if (!jump) return;
-        if (_change == MXChangeNone && sync == [self synchronizerFor:_keptFrom] && isfinite(_offset)) {
-            _startedAt = to - _offset; // a seek: Apple's cold-start rule looks at this
+        // A seek in the song playing (also one that stops a handover before YouTube
+        // moved on): Apple's cold-start rule looks at where it starts again.
+        BOOL before = _change == MXChangeNone || _change == MXChangeSyncing || _change == MXChangeSwapping;
+        if (before && sync == [self synchronizerFor:_keptFrom] && isfinite(_offset)) {
+            _startedAt = to - _offset;
             _settled = NO;
         }
-        if (_change == MXChangeFading && sync == [self synchronizerFor:_incoming]) cancel = YES;
+        if ((_change == MXChangeSyncing || _change == MXChangeSwapping) && sync == _leavingSync) abandon = @"you sought or skipped";
+        if (_change == MXChangeFading && sync == _inSync) cancel = @"stopped: you sought or skipped during the fade";
     }
-    if (cancel) dispatch_async(dispatch_get_main_queue(), ^{ [self finish:@"stopped: you sought during the fade"]; });
+    if (abandon) dispatch_async(dispatch_get_main_queue(), ^{ [self abandon:abandon]; });
+    if (cancel) dispatch_async(dispatch_get_main_queue(), ^{ [self finish:cancel]; });
 }
 
 #pragma mark Deciding
@@ -568,8 +691,13 @@ static double SoundStartOf(NSArray *buffers) {
     if (![MXSmoothChanges isEnabled]) { [self finish:@"turned off"]; [self stopTimer]; return; }
     MXChange change;
     @synchronized (self) { change = _change; }
-    if (change == MXChangeNone) [self stepPlaying];
-    else [self stepChanging];
+    switch (change) {
+        case MXChangeNone: [self stepPlaying]; break;
+        case MXChangeSyncing: [self stepSyncing]; break;
+        case MXChangeSwapping: [self stepSwapping]; break;
+        case MXChangeLeaving:
+        case MXChangeFading: [self stepChanging]; break;
+    }
 }
 
 // Why this song is left alone, or nil.
@@ -590,20 +718,21 @@ static double SoundStartOf(NSArray *buffers) {
 
 - (void)stepPlaying {
     YTPlayerViewController *player;
-    AVSampleBufferRenderSynchronizer *sync;
+    mx_handover handover;
+    double now, songEnd, cut;
+    BOOL measuring;
     @synchronized (self) {
         if (!_armed || _settled) { _armed = NO; [self stopTimer]; return; }
         player = _player;
-        sync = [self synchronizerFor:_keptFrom];
-    }
-    mx_handover handover;
-    double now, songEnd;
-    @synchronized (self) {
+        AVSampleBufferRenderSynchronizer *sync = [self synchronizerFor:_keptFrom];
         // Only while it plays: never start a change while you've paused.
         if (!sync || !(sync.rate > 0) || !isfinite(_offset)) return;
         now = Seconds(sync.currentTime) - _offset;
         songEnd = _songEnd;
-        handover = mx_handover_at(now, _startedAt, _soundEnd, _songEnd, _fade);
+        // Early by the lead, so the next song is in by the fade point.
+        handover = mx_handover_at(now, _startedAt, _soundEnd, _songEnd, _fade, _lead);
+        cut = (_soundEnd > 0 && _soundEnd <= _songEnd ? _soundEnd : _songEnd) - _fade;
+        measuring = _measuring;
     }
     switch (handover.kind) {
         case MX_HANDOVER_WAIT:
@@ -616,11 +745,13 @@ static double SoundStartOf(NSArray *buffers) {
             [self settle:why];
             if (why) return;
             Note([NSString stringWithFormat:@"cut %.1f s of silence at the end, no fade", songEnd - now]);
-            [player seekToTime:songEnd]; // YouTube goes on as if the song had ended
+            [player seekToTime:songEnd]; // only silence is left: YouTube goes on as if it had ended
             return;
         }
         case MX_HANDOVER_FADE:
-            [self fadeOver:handover.fade at:now player:player];
+            // Still finding where its sound ends: wait for that while there's time.
+            if (measuring && now < cut - 0.3) return;
+            [self handOver:handover.fade at:now cut:cut player:player];
             return;
     }
 }
@@ -633,131 +764,299 @@ static double SoundStartOf(NSArray *buffers) {
     }
 }
 
-- (void)fadeOver:(double)fade at:(double)now player:(YTPlayerViewController *)player {
+// The old song's ending, as YouTube loaded it, from the first buffer at or after
+// `from` up to the song's end (YouTube may have the next song after it).
+- (NSArray *)endingFrom:(double)from {
+    NSMutableArray *out = [NSMutableArray array];
+    double songEnd = _songEnd + _offset;
+    for (id item in _kept) {
+        double start, end;
+        Span((__bridge CMSampleBufferRef)item, &start, &end);
+        if (!out.count && start < from) continue;
+        if (start >= songEnd + 0.3) break;
+        [out addObject:item];
+    }
+    return out;
+}
+
+// Like Apple's player handing over between two prepared items: our player starts
+// on the old song's ending, silent and in step with YouTube's; the sound moves
+// across; only then is YouTube told to go on, where nobody can hear it.
+- (void)handOver:(double)fade at:(double)now cut:(double)cut player:(YTPlayerViewController *)player {
     NSString *why = [self leaveAloneBecause];
     if (why) { [self settle:why]; return; }
     NSArray *ending;
     float volume;
     AVSampleBufferAudioRenderer *leaving;
-    double from, songEnd, cut;
+    AVSampleBufferRenderSynchronizer *leavingSync;
+    double songEnd, endOfSound, offset, ahead, silence;
     @synchronized (self) {
-        from = now + _offset;
-        double end = (_soundEnd > 0 ? _soundEnd : _songEnd - 1.0) + _offset;
-        // Up to the song's end: YouTube may already have the next song after it.
-        NSMutableArray *own = [NSMutableArray array];
-        for (id item in [self keptFrom:from - 0.3]) {
-            double start, ignored;
-            Span((__bridge CMSampleBufferRef)item, &start, &ignored);
-            if (start < _songEnd + _offset + 0.3) [own addObject:item];
-        }
-        ending = own;
-        double first = NAN, last = NAN;
+        leaving = _keptFrom;
+        leavingSync = [self synchronizerFor:leaving];
+        double clock = Seconds(leavingSync.currentTime);
+        offset = _offset;
+        songEnd = _songEnd;
+        endOfSound = _soundEnd > 0 && _soundEnd <= _songEnd ? _soundEnd : _songEnd;
+        ahead = _keptEnd - clock;
+        silence = _cut;
+        double from = clock + kSyncAhead;
+        ending = isfinite(clock) && isfinite(offset) ? [self endingFrom:from] : @[];
+        double first = NAN, last = NAN, ignored;
         if (ending.count) {
-            double ignored;
             Span((__bridge CMSampleBufferRef)ending.firstObject, &first, &ignored);
             Span((__bridge CMSampleBufferRef)ending.lastObject, &ignored, &last);
         }
-        // The ending must be here in full, from now to where the sound ends.
-        if (!isfinite(_offset) || !(first <= from + 0.05) || !(last >= end - 0.1)) {
+        // Our player needs all of it: from just ahead of YouTube's to where the sound ends.
+        if (!player || !(first < from + 0.5) || !(last >= endOfSound + offset - 0.1)) {
+            if (player && isfinite(clock) && now < cut - 0.3) return; // still time for YouTube to load it
             _settled = YES;
             _armed = NO;
-            Note(isfinite(_offset) ? @"none: the song's ending wasn't loaded yet" : @"none: the player's clock wasn't found");
+            Note(!isfinite(clock) ? @"none: the player's clock wasn't found"
+                 : [NSString stringWithFormat:@"none: the song's ending wasn't loaded in time (%.1f s ahead)", ahead]);
             return;
         }
-        leaving = _keptFrom;
         NSNumber *wanted = leaving ? [_wanted objectForKey:leaving] : nil;
         volume = wanted ? wanted.floatValue : 1;
-        songEnd = _songEnd;
-        cut = _cut;
         _settled = YES;
         _armed = NO;
     }
     MXTail *tail = [[MXTail alloc] initWithBuffers:ending volume:volume];
+    if (![tail startWith:leavingSync.timebase correction:0]) {
+        [tail stop];
+        Note(@"none: our player couldn't be started in step");
+        return;
+    }
     @synchronized (self) {
         _tail = tail;
-        _change = MXChangeLeaving;
-        _changeAt = CACurrentMediaTime();
+        _ending = ending;
+        _tailVolume = volume;
+        _syncTries = 1;
+        _syncCorrection = 0;
+        _change = MXChangeSyncing;
+        _changeAt = _stepAt = CACurrentMediaTime();
+        _silentAt = 0;
         _leaving = leaving;
-        _leavingSync = [self synchronizerFor:leaving];
+        _leavingSync = leavingSync;
         _leavingId = _videoId;
         _leavingEnd = songEnd;
-        _leaveAt = from;
+        _leavingOffset = offset;
+        _endOfSound = endOfSound;
         _fadeLength = fade;
-        _incoming = nil;
-        _newSongSeen = _introMeasuring = NO;
-        _inFirst = _inSoundStart = _fadeFrom = NAN;
-        [_intro removeAllObjects];
+        [_segments removeAllObjects];
+        _inSync = nil;
+        _incomingId = nil;
     }
-    Note([NSString stringWithFormat:@"cross-fade %.1f s from %.1f of %.1f s (silence cut %.1f s)", fade, now, songEnd, cut]);
+    Note([NSString stringWithFormat:@"handover at %.1f of %.1f s, %.2f s before the fade point (lead %.2f s): fade %.1f s, silence cut %.1f s, loaded %.1f s ahead",
+          now, songEnd, cut - now, _lead, fade, silence, ahead]);
     [self startTimer];
+}
+
+- (BOOL)stillOn:(NSString *)videoId {
+    NSString *now = nil;
+    @try { now = [_player currentVideoID]; } @catch (__unused NSException *e) {}
+    return !now.length || [now isEqualToString:videoId];
+}
+
+// Our player plays silently: once its first buffer is underway, check it's in
+// step with YouTube's; if not, try again from a little later.
+- (void)stepSyncing {
+    MXTail *tail;
+    AVSampleBufferRenderSynchronizer *theirs;
+    CFTimeInterval since;
+    NSString *leavingId;
+    int tries;
+    BOOL fading = NO;
+    @synchronized (self) {
+        tail = _tail;
+        theirs = _leavingSync;
+        since = CACurrentMediaTime() - _stepAt;
+        leavingId = _leavingId;
+        tries = _syncTries;
+        // Handed over late: the old song is already fading, still on YouTube's player.
+        double outgoing = mx_outgoing_gain(Seconds(theirs.currentTime) - _leavingOffset, _endOfSound, _fadeLength);
+        if (fabs(_gain - outgoing) > 0.001) { _gain = (float)outgoing; fading = YES; }
+    }
+    if (!theirs || !(theirs.rate > 0)) { [self abandon:@"you paused"]; return; }
+    if (![self stillOn:leavingId]) { [self abandon:@"you skipped"]; return; }
+    if (fading) [self applyGain];
+    if (![tail isUnderway]) {
+        if (since > kSyncWait) [self abandon:@"our player didn't start"];
+        return;
+    }
+    double off = [tail offFrom:theirs.timebase];
+    // In step; or close enough after every try (a 0.1 s swap that far apart is barely heard).
+    BOOL close = isfinite(off) && (fabs(off) <= MX_SYNC_TOLERANCE || (tries >= kSyncTries && fabs(off) <= kSyncLastChance));
+    if (close) {
+        @synchronized (self) {
+            _change = MXChangeSwapping;
+            _stepAt = CACurrentMediaTime();
+        }
+        Note([NSString stringWithFormat:@"in step with YouTube's player: %.1f ms apart (try %d, %@ start)",
+              off * 1000, tries, tail.timed ? @"timed" : @"plain"]);
+        return;
+    }
+    if (tries >= kSyncTries || !isfinite(off) || fabs(off) > 0.5) {
+        [self abandon:[NSString stringWithFormat:@"our player wasn't in step (%.0f ms apart after %d tries)",
+                       isfinite(off) ? off * 1000 : NAN, tries]];
+        return;
+    }
+    // Again from a little later, moved by how far off it was.
+    NSArray *ending;
+    float volume;
+    double correction;
+    @synchronized (self) {
+        _syncCorrection += off;
+        correction = _syncCorrection;
+        double from = Seconds(theirs.currentTime) + kSyncAhead;
+        NSMutableArray *later = [NSMutableArray array];
+        for (id item in _ending) {
+            double start, end;
+            Span((__bridge CMSampleBufferRef)item, &start, &end);
+            if (later.count || start >= from) [later addObject:item];
+        }
+        ending = later;
+        volume = _tailVolume;
+    }
+    [tail stop];
+    MXTail *again = ending.count ? [[MXTail alloc] initWithBuffers:ending volume:volume] : nil;
+    if (![again startWith:theirs.timebase correction:correction]) {
+        [again stop];
+        @synchronized (self) { _tail = nil; }
+        [self abandon:@"our player couldn't be started in step again"];
+        return;
+    }
+    @synchronized (self) {
+        _tail = again;
+        _syncTries++;
+        _stepAt = CACurrentMediaTime();
+    }
+}
+
+// The same sound plays on both, in step: it moves across to ours over 0.1 s, so
+// the moment can't be heard. Then YouTube, silent now, is told to go on.
+- (void)stepSwapping {
+    MXTail *tail;
+    AVSampleBufferRenderSynchronizer *theirs;
+    YTPlayerViewController *player;
+    NSString *leavingId;
+    double f, outgoing, songEnd;
+    CFTimeInterval host = CACurrentMediaTime();
+    @synchronized (self) {
+        tail = _tail;
+        theirs = _leavingSync;
+        player = _player;
+        leavingId = _leavingId;
+        f = (host - _stepAt) / kSwapSeconds;
+        outgoing = mx_outgoing_gain([tail now] - _leavingOffset, _endOfSound, _fadeLength);
+        songEnd = _leavingEnd;
+    }
+    if (!theirs || !(theirs.rate > 0)) { [self abandon:@"you paused"]; return; }
+    if (!player || ![self stillOn:leavingId]) { [self abandon:@"you skipped"]; return; }
+    double youtube, ours;
+    mx_swap_gains(f, outgoing, &youtube, &ours);
+    @synchronized (self) { _gain = (float)youtube; }
+    [tail setGain:ours];
+    [self applyGain];
+    if (f < 1) return;
+    @synchronized (self) {
+        // One more step at silence, so YouTube's player is quiet before it moves.
+        if (!_silentAt) { _silentAt = host; return; }
+        if (host - _silentAt < kStepSeconds) return;
+        _change = MXChangeLeaving;
+        _seekAt = _stepAt = host;
+        _gain = 0;
+        mx_clock_start(&_clock, [tail now] - _leavingOffset, host);
+    }
     [player seekToTime:songEnd]; // YouTube goes on as if the song had ended
 }
 
-// YouTube stopped the old song: its ending goes on, on our player, from that point.
-- (void)leavingStoppedBy:(id)object {
+// The old song plays on ours, fading on its own time; the next song comes in on
+// YouTube's the moment its sound starts, and the two cross-fade.
+- (void)stepChanging {
     MXTail *tail;
-    double at;
+    CFTimeInterval host = CACurrentMediaTime();
+    NSString *videoId = nil, *why = nil, *note = nil;
+    double mediaTime = NAN, out = 1, in = 0;
+    BOOL done = NO, paused = NO;
+    @try {
+        videoId = [_player currentVideoID];
+        mediaTime = [_player currentVideoMediaTime];
+    } @catch (__unused NSException *e) {}
     @synchronized (self) {
-        if (_change != MXChangeLeaving || !object || (object != _leaving && object != _leavingSync)) return;
-        double clock = _leavingSync ? Seconds(_leavingSync.currentTime) : NAN;
-        at = isfinite(clock) ? clock : _leaveAt + (CACurrentMediaTime() - _changeAt);
-        Note([NSString stringWithFormat:@"YouTube left the song after %.0f ms", (CACurrentMediaTime() - _changeAt) * 1000]);
-        _change = MXChangeWaiting;
-        _changeAt = CACurrentMediaTime();
-        _gain = 0; // YouTube's next song stays silent until the fade
         tail = _tail;
+        BOOL playing = !(_change == MXChangeFading && _inSync && !(_inSync.rate > 0));
+        double tau = mx_clock_step(&_clock, [tail now] - _leavingOffset, tail.end - _leavingOffset, host, playing);
+        paused = !playing;
+        if (_change == MXChangeLeaving) {
+            out = mx_outgoing_gain(tau, _endOfSound, _fadeLength);
+            note = [self arrivalAt:tau host:host videoId:videoId mediaTime:mediaTime];
+            if (!note && host - _seekAt > _lead + kNewSongWait) { done = YES; why = @"ended: the next song didn't start"; }
+        }
+        if (_change == MXChangeFading) {
+            mx_overlap_gains(&_plan, tau, &out, &in);
+            if (out <= 0 && in >= 1) done = YES;
+            BOOL other = videoId.length && ![videoId isEqualToString:_leavingId];
+            if (other && !_incomingId) _incomingId = videoId;
+            else if (other && ![videoId isEqualToString:_incomingId]) { done = YES; why = @"stopped: you skipped during the fade"; }
+        }
+        if (host - _changeAt > kLongestChange) { done = YES; why = @"ended: took too long"; }
+        if (!done) _gain = (float)in;
     }
-    [tail playFrom:at - 0.02];
+    if (note) Note(note);
+    if (done) { [self finish:why]; return; }
+    [tail setPaused:paused];
+    [tail setGain:out];
     [self applyGain];
 }
 
-- (void)stepChanging {
-    MXTail *tail;
-    MXChange change;
-    double out = 1, in = 0;
-    BOOL done = NO, startFade = NO, paused = NO;
-    NSString *why = nil;
-    @synchronized (self) {
-        change = _change;
-        tail = _tail;
-        CFTimeInterval host = CACurrentMediaTime(), since = host - _changeAt;
-        AVSampleBufferRenderSynchronizer *sync = [self synchronizerFor:_incoming];
-        double clock = sync ? Seconds(sync.currentTime) : NAN;
-        BOOL playing = sync && sync.rate > 0;
-        if (change == MXChangeLeaving) {
-            if (since > kStopWait) { done = YES; why = @"none: YouTube didn't leave the song"; }
-        } else if (change == MXChangeWaiting) {
-            // The next song is in once YouTube shows it and its own sound starts; or once
-            // something has played on for 1.5 s (YouTube may not show it at once).
-            if (_incoming && sync && playing) {
-                double start = isfinite(_inSoundStart) ? _inSoundStart : _inFirst;
-                startFade = (_newSongSeen && clock >= start) || clock - _inFirst > 1.5;
-            } else if (_incoming && !sync) { // its clock wasn't found: go by the time
-                startFade = (_newSongSeen && host - _inFirstHost > 0.3) || host - _inFirstHost > 1.5;
-            }
-            if (startFade) {
-                _change = MXChangeFading;
-                _fadeFrom = isfinite(clock) ? clock : NAN;
-                _fadeFromHost = host;
-                Note([NSString stringWithFormat:@"next song in after %.0f ms, its sound at %.2f s",
-                      since * 1000, isfinite(_inSoundStart) && isfinite(_inFirst) ? _inSoundStart - _inFirst : 0]);
-            } else if (since > kNewSongWait) { done = YES; why = @"ended: the next song didn't start"; }
-        } else if (change == MXChangeFading) {
-            double t = isfinite(_fadeFrom) && isfinite(clock) ? (clock - _fadeFrom) / _fadeLength
-                                                              : (host - _fadeFromHost) / _fadeLength;
-            mx_fade_gains(t, &out, &in);
-            _gain = (float)in;
-            paused = sync && !playing;
-            if (t >= 1) done = YES;
+// Whether the next song is in, at `tau` on the change's clock. If so, plans the
+// cross-fade and returns a line for the test log. Called locked.
+- (NSString *)arrivalAt:(double)tau host:(CFTimeInterval)host videoId:(NSString *)videoId mediaTime:(double)mediaTime {
+    // The latest fresh run of buffers on one of YouTube's players, playing, at its sound.
+    MXSegment *latest = nil;
+    AVSampleBufferAudioRenderer *on = nil;
+    for (AVSampleBufferAudioRenderer *renderer in _segments) {
+        MXSegment *segment = [_segments objectForKey:renderer];
+        if (segment->candidate && (!latest || segment->host > latest->host)) { latest = segment; on = renderer; }
+    }
+    double soundAgo = NAN, firstAgo = NAN;
+    AVSampleBufferRenderSynchronizer *inSync = nil;
+    NSString *how = nil;
+    if (latest) {
+        AVSampleBufferRenderSynchronizer *sync = [self synchronizerFor:on];
+        double clock = Seconds(sync.currentTime);
+        double target = mx_arrival_target(latest->first, latest->soundStart, latest->measured);
+        if (sync.rate > 0 && clock >= latest->first - 0.02 && clock >= target) {
+            soundAgo = clock - target;
+            firstAgo = clock - latest->first;
+            inSync = sync;
+            how = on == _leaving
+                ? [NSString stringWithFormat:@"same player, its clock %+.1f s from the old song's end", latest->first - (_leavingEnd + _leavingOffset)]
+                : [NSString stringWithFormat:@"new player, its clock from %.1f s", latest->first];
+            if (isfinite(latest->soundStart)) how = [how stringByAppendingFormat:@", its sound %.2f s in", latest->soundStart - latest->first];
         }
-        if (since > 15) { done = YES; why = @"ended: took too long"; }
     }
-    if (change == MXChangeFading && !done) {
-        [tail setPaused:paused];
-        [tail setGain:out];
-        [self applyGain];
+    // Otherwise by the time YouTube shows for it, once that's moving.
+    BOOL otherSong = videoId.length && (![videoId isEqualToString:_leavingId] || mediaTime < _leavingEnd - 10);
+    if (!how && otherSong && mediaTime >= 0.2 && host - _seekAt > 0.3) {
+        soundAgo = 0; // brought in from now, never at once
+        firstAgo = mediaTime;
+        inSync = [self synchronizerFor:_keptFrom];
+        how = @"found by its time";
     }
-    if (done) [self finish:why];
+    if (!how) return nil;
+    // Fades in from about now: never at once, even if it was noticed late.
+    double arrive = tau - MIN(soundAgo, 0.05);
+    _plan = mx_overlap_plan(arrive, _endOfSound, _fadeLength);
+    double latency = host - firstAgo - _changeAt;
+    double lead = _lead;
+    [self rememberLatency:latency];
+    _change = MXChangeFading;
+    _inSync = inSync;
+    double early = (_endOfSound - _fadeLength) - arrive;
+    return [NSString stringWithFormat:@"next song in %.0f ms after the handover (lead was %.0f ms; %@); %@ by %.2f s, cross-fade %.1f s",
+            latency * 1000, lead * 1000, how, early >= 0 ? @"early" : @"late", fabs(early),
+            MAX(_plan.outFrom + _plan.outLength, _plan.inFrom + _plan.inLength) - MIN(_plan.outFrom, _plan.inFrom)];
 }
 
 // Sets every YouTube renderer's volume again, through the hook that adds the gain.
@@ -774,6 +1073,14 @@ static double SoundStartOf(NSArray *buffers) {
     for (NSUInteger i = 0; i < renderers.count; i++) [renderers[i] setVolume:[volumes[i] floatValue]];
 }
 
+// Before YouTube was told to go on: back to how it was; this song ends by itself.
+- (void)abandon:(NSString *)why {
+    @synchronized (self) {
+        if (_change != MXChangeSyncing && _change != MXChangeSwapping) return;
+    }
+    [self finish:[@"none: " stringByAppendingString:why]];
+}
+
 - (void)finish:(NSString *)why {
     MXTail *tail;
     @synchronized (self) {
@@ -782,10 +1089,12 @@ static double SoundStartOf(NSArray *buffers) {
         else if (_change == MXChangeFading) Note(@"done");
         tail = _tail;
         _tail = nil;
+        _ending = nil;
         _change = MXChangeNone;
         _gain = 1;
-        _incoming = nil;
-        [_intro removeAllObjects];
+        [_segments removeAllObjects];
+        _inSync = nil;
+        _incomingId = nil;
     }
     [tail stop];
     [self applyGain];

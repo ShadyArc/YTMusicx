@@ -8,7 +8,7 @@
 
 // Smooth song changes (Musicx/MXSmoothChanges.m): what YouTube Music's player
 // does with its audio, and which song plays. Part of Musicx, so it doesn't follow
-// YTMusicUltimate's master switch; turned off in Musicx Settings.
+// YTMusicUltimate's master switch; turned off in Your Musicx (Settings).
 
 %hook AVSampleBufferAudioRenderer
 - (void)enqueueSampleBuffer:(CMSampleBufferRef)buffer {

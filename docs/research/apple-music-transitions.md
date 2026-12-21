@@ -281,7 +281,9 @@ beat-matched styles are out of reach. These parts carry over as they are:
 4. **Dead-Air Removal:** cut the outgoing song where its sound ends and start
    the next where its sound starts. Without Apple's measured silence, we must
    measure it ourselves. A sensible threshold is the planner's −30 dB
-   "insignificant loudness".
+   "insignificant loudness". (Too eager in practice: it cut quiet outros you can
+   still hear. Section 7 uses 45 dB below the loud part, kept between −62 and
+   −50 dBFS.)
 5. **Gapless tail:** a 0.3 s equal-power fade at the very end. Apple uses it even
    in its gapless style, to hide clicks.
 
@@ -294,43 +296,82 @@ device test log will tell.
 The device log showed how YouTube Music 9.49 plays a song: its own player (`HAMPlayer`)
 hands the compressed audio (opus at 48 kHz, sometimes AAC) to Apple's
 `AVSampleBufferAudioRenderer`, one song at a time. There is no AVPlayer to overlap two
-items the way Apple does, so the overlap is made another way.
+prepared items the way Apple does, so the overlap is made another way: the old song's
+ending moves to a player of our own, and YouTube goes on to the next song.
 
-**How it works** (`Source/Musicx/MXSmoothChanges.m`, hooks in `Source/SmoothChanges.x`,
-rules in `Source/AIPlaylist/MusicModel/mx_fade.c`):
+**The first version wasn't seamless** (it jumped and dipped). Reading its code against
+Apple's showed four faults:
+
+1. YouTube was told to go on while the old song could still be heard, and our player
+   only started once YouTube's had stopped: a gap, a 20 ms repeat, and a plain jump when
+   YouTube was slow.
+2. The old song stayed at full volume until the next one turned up; if that was late,
+   its ending ran out abruptly, then the next song faded in from silence.
+3. A new player YouTube made for the next song wasn't muted until the fade began, so it
+   could start loud, drop to nothing and fade back in.
+4. The silence cut was too eager (30 dB below the loud part): it cut quiet outros you
+   can hear, up to 12 s of them, which felt like jumping to the end.
+
+**How it works now** (`Source/Musicx/MXSmoothChanges.m`, hooks in `Source/SmoothChanges.x`,
+rules and their tests in `Source/AIPlaylist/MusicModel/mx_fade.c`):
 
 1. While a song plays, copies of the audio YouTube loads for its last 22 s are kept.
-2. Once the end is loaded, the last 20 s are decoded and the end of the sound found:
-   the last moment that is no more than 30 dB below the song's loud part (and above
-   -60 dBFS). At most 12 s of silence is cut.
-3. At the fade point (sound end minus the fade), YouTube is sent to the end of the song,
-   so it goes on to the next one exactly as if the song had ended (repeat, autoplay and
-   the end of the queue behave as usual). The moment its player stops, the kept ending
-   carries on from that point on a renderer of our own.
-4. The next song stays silent until its own sound starts (silence under -50 dBFS at its
-   start is covered by the old ending), then the two cross-fade: old √(1 − t), new √t,
-   over the fade length.
+2. Once the end is loaded, the last 20 s are decoded and the end of the sound found: the
+   last moment no more than 45 dB below the song's loud part, never louder than -50 dBFS
+   (a soft outro stays) and never quieter than -62 dBFS. At most 12 s is cut.
+3. **Early, by what YouTube needs.** The handover starts before the fade point by the
+   time YouTube took to bring in the next song lately (the middle of the last 7 changes,
+   plus 0.2 s, between 0.4 and 4 s; 1.5 s until there are any). So the next song is in
+   by the fade point, the way Apple's player has the next item ready.
+4. **In step, then swapped.** Our player starts on the old song's ending, silent, timed
+   so that its first buffer plays the moment YouTube's clock reaches it
+   (`setRate:time:atHostTime:` against YouTube's timebase, iOS 14.5 and later). Both
+   clocks are read at one host time; if they're more than 10 ms apart it starts again a
+   little later, moved by how far off it was (3 tries in all; on the last, up to 30 ms
+   apart still goes ahead).
+   Then the sound moves across over 0.1 s. Both play the same sound in step, so their
+   gains add up and the moment can't be heard.
+5. Only then, with YouTube's player silent, is YouTube sent to the end of the song, so it
+   goes on to the next one exactly as if the song had ended (repeat, autoplay and the end
+   of the queue behave as usual). Any player YouTube starts now is silent from its first
+   buffer.
+6. **The old song fades on its own time**, √(1 − t) towards its sound end, whether or not
+   the next song is in yet, so it never runs out abruptly.
+7. **The next song comes in the moment its sound starts**: the first new run of buffers
+   on one of YouTube's players (after a flush, a jump in its clock, or on a new player),
+   with its first 2.5 s measured for where the sound starts; or, if that isn't seen, the
+   moment YouTube's own time for the next song starts moving.
+8. **The cross-fade is planned then**, on the old song's clock. Early or on time: both
+   fade together until the old song's sound ends, √(1 − t) and √t, at most 1.5 s longer
+   than planned. Late: the old song keeps fading on time and the new one comes in over
+   what's left (at least 0.3 s). Pausing during the fade pauses both.
 
 **Apple's rules kept:** the 2.0 s Fallback Cross-Fade with constant power; 30 s of every
 song free of fades (so songs under 34 s get a shorter fade, under 31 s none); no fade
 when playback started within 0.1 s of the fade point or after it; the fade stops at once
 if you seek or skip during it; a song paused at the fade point waits. Videos (video
-frames shown in the last 1.5 s) are left alone.
+frames shown in the last 1.5 s) are left alone. When only silence is left at the end, the
+song is skipped past with no fade, like Dead-Air Removal.
 
 **Albums:** YouTube Music doesn't give track numbers here, so Apple's "same album, next
 track" test is approximated: a queue started from an album playlist (`OLAK5uy_…`) is
 left alone until the album title changes, and so is any song whose album is the same as
 the song before it.
 
-**Not tried on a phone yet.** Each step writes a line to the test log ("Smooth change:
-…"): when YouTube left the song, how long the next song took to start, where its sound
-began, and why a song was left alone. Things the log will settle:
+**Not tried on a phone yet.** Each change writes lines to the test log ("Smooth change:
+…"), with no song names or ids:
 
-- whether seeking to the end makes YouTube go on at once (if it takes longer than 1 s,
-  nothing is changed for that song);
-- the gap before the next song starts, which may call for starting the fade earlier;
-- whether decoding opus works in the app, needed for the silence cut;
-- whether YouTube sets the album title on the lock screen, which the album rule uses.
+- the handover: where in the song, how early, the lead, the fade, the silence cut, and how
+  far ahead YouTube had loaded;
+- how far apart the two players were when they were checked, on which try, and whether
+  the timed start was used;
+- when the next song came in after the handover, against the lead; whether it was on the
+  same player (and where its clock started) or a new one; where its sound started; early
+  or late, and the cross-fade length;
+- why a song was left alone, or why a change stopped.
 
-If anything goes wrong, YouTube's own volume is always restored within 15 s, and the
-switch in Musicx Settings turns it all off.
+What that log will settle: whether the two players really line up on the phone (timed
+start), how long YouTube takes to go on, and whether it reuses its player for the next
+song. If the players can't be lined up, the song ends by itself as it would without
+Musicx: no jump, no fade. YouTube's own volume is always restored within 20 s, and the
+switch in Your Musicx (Settings) turns it all off.

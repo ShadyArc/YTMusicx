@@ -9,12 +9,14 @@
 //
 // YouTube Music plays one song at a time: its player hands the audio to an
 // AVSampleBufferAudioRenderer. Near the end of a song, the last seconds it has
-// already loaded are kept. At the fade point YouTube is sent to the end of the
-// song, so it goes on to the next one just as if the song had ended, while the
-// kept ending plays on a player of our own. The two cross-fade over Apple's 2 s
-// with constant power. Silence at the end of a song is cut; silence at the start
-// of the next is covered by the old song's ending. Albums played in order and
-// videos are left as they are. Off in Musicx Settings.
+// already loaded are kept. Early enough for the next song to be in by the fade
+// point (learned from recent changes), that ending starts on a player of our own,
+// silent and in step with YouTube's; the sound moves across to it; then YouTube,
+// silent, is sent to the end of the song, so it goes on to the next one just as
+// if the song had ended. The old song fades on its own time and the next comes in
+// when its sound starts, cross-fading with Apple's constant-power curves. Silence
+// you can't hear at the end of a song is cut. Albums played in order and videos
+// are left as they are. Off in Your Musicx (Settings).
 @interface MXSmoothChanges : NSObject
 
 + (BOOL)isEnabled;
