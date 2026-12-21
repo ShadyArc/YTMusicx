@@ -351,3 +351,28 @@ two accounts would mix.
   the new build starts.
 - Signed out: Musicx shows nothing personal and learns nothing.
 - AI keys: one for the phone, shared by every account (owner's choice).
+
+## 10. Ship the shared data inside the app (agreed 2026-12-21, not now)
+
+The shared part of section 9 (facts about songs and about YouTube Music, nothing about
+you) goes into the app itself, so a fresh install works well from the first minute,
+even after the app was deleted.
+
+**What's shipped:**
+- song details and what the music model heard (`features.plist`, `labels.json`), as a
+  starting file the app copies into its cache on first start; songs already learned on
+  the phone keep the phone's version;
+- the smooth-song-change lead: a starting value taken from real test logs in place of
+  the fixed 1.5 s, which the phone then keeps learning from.
+
+**How it gets into the repo:** the phone's data never reaches GitHub by itself. Your
+Musicx gets an "Export song details" button that saves only the shared file (no
+history, likes, playlists or account); the owner adds it to the repo (or sends it to
+be added), and every build after includes it.
+
+**Notes.**
+- Each entry carries the music model's version, so a newer model can redo old songs.
+- Size to check before shipping (a few MB for a few thousand songs is fine).
+- The repo is public: the shipped file has no names of people or accounts, but the list
+  of songs in it hints at what the owner listens to. Owner to choose: ship all of it,
+  or only songs that more than one account (or a wider song list) also has.
