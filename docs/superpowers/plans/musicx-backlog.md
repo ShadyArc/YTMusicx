@@ -343,9 +343,11 @@ two accounts would mix.
 **Notes.**
 - "In the account" means kept apart on the phone per account. Google gives no place
   to store app data in the account itself, so it doesn't follow you to another phone.
-- Needs a reliable way to tell which account is signed in. The test log may only show
-  that it changed, never the account's name, email or id.
+- Needs a reliable way to tell which account is signed in. Musicx reads the account's
+  own id inside the app, on the phone, and files the data under a scrambled form of it
+  (a hash). The id, name and email never go in the test log, which only says the
+  account changed.
 - Data saved before this belongs to whichever account is signed in the first time
   the new build starts.
 - Signed out: Musicx shows nothing personal and learns nothing.
-- Owner to choose: AI keys per account, or one for the phone.
+- AI keys: one for the phone, shared by every account (owner's choice).
