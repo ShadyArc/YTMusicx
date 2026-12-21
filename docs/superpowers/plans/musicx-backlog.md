@@ -376,3 +376,36 @@ be added), and every build after includes it.
 - The repo is public: the shipped file has no names of people or accounts, but the list
   of songs in it hints at what the owner listens to. Owner to choose: ship all of it,
   or only songs that more than one account (or a wider song list) also has.
+
+## 11. Learning from everyone who uses the app (proposed 2026-12-21, owner to decide)
+
+Every phone running Musicx sends what it learned that's about songs, not about the
+person, to one shared place. Each build then ships the combined set (section 10), so
+every install starts knowing more songs, and the more people use it, the more it knows.
+
+**What's sent:** for each song the music model heard: its YouTube id, the measured
+details and labels, and the model's version. Plus the song-change timing number, with
+the phone model and YouTube Music version. Nothing else: no account, name, email, play
+counts, likes, skips, times or order.
+
+**Where it goes:** not GitHub directly: a GitHub key inside the app could be pulled out
+and misused by anyone. A small free service that only accepts new entries
+(for example a Supabase table anyone can add to but not read or change, or a
+Cloudflare Worker). The owner downloads the combined set before a build.
+
+**Better still, a live shared lookup:** before listening to a song itself, the app asks
+the shared place whether it's already known; if so it uses that at once (no wait, no
+battery). Builds still ship a snapshot for first start and offline.
+
+**Must have:**
+- Asked once, clearly, with a switch in Your Musicx; nothing is sent before a yes.
+- Checks against bad or fake data: values in range, the same model version, and a song
+  only counts once two or more phones agree (or the owner's own phone measured it).
+- Limits on how much one phone can send.
+- The service still sees each phone's internet address, and a phone's list of songs
+  hints at what that person listens to. Say so in the question.
+- Check the music model's license allows sharing its results with everyone before
+  turning this on (section 6a noted it's fine for personal use).
+
+**Owner to choose:** the service (Supabase or Cloudflare), whether the live lookup is
+wanted or only the shipped snapshot, and whether the question defaults to yes or no.
