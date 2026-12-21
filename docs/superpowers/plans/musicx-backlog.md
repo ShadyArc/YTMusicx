@@ -397,15 +397,15 @@ Cloudflare Worker). The owner downloads the combined set before a build.
 the shared place whether it's already known; if so it uses that at once (no wait, no
 battery). Builds still ship a snapshot for first start and offline.
 
+**Who uses it:** only the owner and friends (owner, 2026-12-21). So no checks against
+fake data and no limits per phone: every result sent is taken. Only broken values
+(not numbers, a different model version) are dropped. If the app is ever shared wider,
+add the checks back (a song counts once two phones agree; a limit per phone).
+
 **Must have:**
-- Asked once, clearly, with a switch in Your Musicx; nothing is sent before a yes.
-- Checks against bad or fake data: values in range, the same model version, and a song
-  only counts once two or more phones agree (or the owner's own phone measured it).
-- Limits on how much one phone can send.
-- The service still sees each phone's internet address, and a phone's list of songs
-  hints at what that person listens to. Say so in the question.
-- Check the music model's license allows sharing its results with everyone before
-  turning this on (section 6a noted it's fine for personal use).
+- Asked once, with a switch in Your Musicx; nothing is sent before a yes.
+- Check the music model's license allows sharing its results within the group
+  (section 6a noted it's fine for personal use).
 
 **Owner to choose:** the service (Supabase or Cloudflare), whether the live lookup is
 wanted or only the shipped snapshot, and whether the question defaults to yes or no.
