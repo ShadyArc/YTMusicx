@@ -1,27 +1,33 @@
 // How one song hands over to the next, after Apple Music's rules
-// (docs/research/apple-music-transitions.md): a constant-power cross-fade, dead
-// air at the end of a song cut, 30 s of every song kept free of fades, and no
-// fade when playback starts right at the end. Longer and gentler than Apple's
-// 2 s on purpose: that one could be felt as a jump. Like Apple's player, the
-// outgoing song's fade runs on its own clock and the incoming song is brought in
-// ahead of time, so neither waits on the other.
+// (docs/research/apple-music-transitions.md): dead air at the end of a song cut,
+// 30 s of every song kept free of fades, and no fade when playback starts right at
+// the end. Like Apple's player, the outgoing song's fade runs on its own clock and
+// the incoming song is brought in ahead of time, so neither waits on the other.
+// The fade itself isn't Apple's: without its beat and key matching, two songs that
+// are both loud clash. So they only overlap quietly (picked by ear): the old song
+// sinks over 4 s, and the new one starts 1.75 s later and rises over 4 s.
 #ifndef MX_FADE_H
 #define MX_FADE_H
 
-#define MX_FADE_SECONDS 6.0        // Apple's own is 2 s
+#define MX_FADE_SECONDS 4.0        // the old song sinks over this long, the new one rises over as long
+#define MX_FADE_LATER 0.4375       // the new song starts this far into the old one's fade (1.75 s of 4)
 #define MX_FADE_SHORT_SECONDS 1.5  // with less time than planned: no shorter than this while there's sound left
 #define MX_COLD_FADE_SECONDS 2.0   // started closer to the end than this: left alone (Apple's own fade point)
 #define MX_FADE_FREE_SECONDS 30.0  // song time that must stay free of fades (in + out)
 #define MX_FADE_MIN_SECONDS 0.5    // shorter than this isn't worth a fade
 #define MX_FADE_COLD_START 0.1     // Apple's cold-start margin
 #define MX_LEVEL_WINDOW 0.05       // seconds per level reading
+#define MX_GONE_QUIET_DB 20.0      // a song that fades out by itself has gone quiet this far below its loud part
+#define MX_LONGEST_FADED_END 6.0   // ...but at most this much of its end is faded away early
+#define MX_FALLING_DB 6.0          // it is fading out if the end's second half is this much quieter than its first
 #define MX_SILENCE_BELOW_LOUD_DB 45.0 // the end: this far below the song's loud part counts as dead air
 #define MX_SILENCE_CEIL_DB -50.0   // ...never louder than this (a soft outro you can hear is kept)
 #define MX_SILENCE_FLOOR_DB -62.0  // ...and never quieter than this
 #define MX_SILENCE_DB -50.0        // the start: only true silence counts
 
-// Gains at point t (0 to 1) of a cross-fade: slow at both ends, so the new song
-// rises out of silence and the old one sinks into it, and out^2 + in^2 = 1.
+// Gains at point t (0 to 1) of a fade: slow at both ends, so the new song rises
+// out of silence and the old one sinks into it. Over one shared span they would be
+// constant power (out^2 + in^2 = 1).
 void mx_fade_gains(double t, double *out, double *in);
 
 // How long a song may fade, in seconds (0 = no fade).
@@ -32,6 +38,12 @@ int mx_levels(const float *mono, long n, double rate, float *db, int max);
 
 // Seconds into the measured part where the sound ends, or -1 if there's none.
 double mx_sound_end(const float *db, int count);
+
+// Seconds into the measured part where the old song's fade should end, or -1 if
+// there's no sound. That's where its sound ends, unless it fades out by itself: then
+// where it has gone quiet, since fading that again would leave a silence between the
+// songs. A soft outro that stays at one level isn't a fade-out and is kept.
+double mx_fade_end(const float *db, int count);
 
 // Seconds into the measured part where the sound starts, or -1 if there's none.
 double mx_sound_start(const float *db, int count);
@@ -45,40 +57,49 @@ typedef enum {
 
 typedef struct { mx_handover_kind kind; double fade; } mx_handover;
 
+// When the next song's sound should start, for a fade that ends at `soundEnd`.
+double mx_next_due(double soundEnd, double fade);
+
 // What to do at `now`, all on the song's own clock in seconds. `startedAt` is
 // where playback last started (a seek or the song's start); `soundEnd` is where
-// its sound ends (-1 if not known); `songEnd` is where the song ends; `fade` is
-// from mx_fade_length; `lead` is how much earlier than the fade point to hand
-// over, so the next song is in by then (mx_handover_lead). Asked later than that
-// (YouTube had the ending loaded late, or you moved near the end), the fade is what's
-// left after the lead, but at least 1.5 s while there's that much sound. Apple's
-// cold-start rule looks at 2 s before the sound's end.
+// its fade should end (mx_fade_end; -1 if not known); `songEnd` is where the song
+// ends; `fade` is from mx_fade_length; `lead` is how long the next song takes to
+// come in (mx_handover_lead). The handover is when the old song's fade starts, or
+// `lead` before the next song is due if that's earlier. Asked later than that
+// (YouTube had the ending loaded late, or you moved near the end), the fade is
+// shorter: what's left, and short enough for the next song to be in on time, but at
+// least 1.5 s while there's that much sound. Apple's cold-start rule looks at 2 s
+// before the end.
 mx_handover mx_handover_at(double now, double startedAt, double soundEnd, double songEnd, double fade, double lead);
+
+// Handed over at `now`: how much longer to wait before telling YouTube to go on, so
+// the next song comes in when it's due and not before.
+double mx_handover_hold(double now, double soundEnd, double fade, double lead);
 
 // The old song's gain at `now` (its own clock) before the next song is in: full
 // until `soundEnd - fade`, then fading out on time, silent from `soundEnd`.
 double mx_outgoing_gain(double now, double soundEnd, double fade);
 
-// The cross-fade, planned the moment the next song's sound starts. All times on
-// the old song's clock.
+// The change, planned the moment the next song's sound starts. All times on the old
+// song's clock.
 typedef struct {
     double outFrom, outLength; // the old song fades out from here, over this long
     double inFrom, inLength;   // the new song fades in from here, over this long
 } mx_overlap;
 
 // `arrive`: when the next song's sound started; `soundEnd`: where the old song's
-// sound ends; `fade`: the planned length.
-// - Early or on time: both fade together from `arrive` until the old song's sound
-//   end, so none of it is lost (at most fade + 1.5 s; past that the rest is lost).
-// - Late: the old song keeps fading on time; the new one comes in over what's left.
-// - Little or nothing left, or no fade length: the new song still takes 1.5 s to rise.
+// fade ends; `fade`: its length. The old song always fades on time.
+// - On time (mx_next_due): the new song rises from then, over as long as the fade.
+// - Early: it starts at once, at most half a second before it's due (silent until
+//   then), rising slower, so it's full at the same moment.
+// - Late: it rises faster, 3 s for every second late, so there's no silence; never
+//   in under 1.5 s.
 mx_overlap mx_overlap_plan(double arrive, double soundEnd, double fade);
 
-// The gains at `now` (old song's clock): mx_fade_gains, each over its own span, so a
-// shared span is constant power.
+// The gains at `now` (old song's clock): mx_fade_gains, each over its own span.
 void mx_overlap_gains(const mx_overlap *plan, double now, double *out, double *in);
 
-// How many seconds before the fade point to hand over, from how long YouTube took
+// How many seconds before the next song is due to hand over, from how long YouTube took
 // to bring the next song in lately (handover to its sound starting): the middle
 // value plus 0.2 s, between 0.4 and 4 s; 1.5 s when nothing is measured yet.
 double mx_handover_lead(const double *recent, int count);

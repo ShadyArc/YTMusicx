@@ -6,10 +6,9 @@
 
 #define MX_LEVEL_FLOOR_DB -120.0f
 
-// Constant power, like Apple's, so the loudness doesn't dip halfway. Apple's curves
-// (sqrt) are steep at the ends: the new song is at -10 dB a tenth of the way in, and
-// the old one drops from there to nothing in the last tenth. Here the point moves
-// slowly at both ends (smoothstep) along a quarter circle.
+// Apple's curves (sqrt) are steep at the ends: the new song is at -10 dB a tenth of the
+// way in, and the old one drops from there to nothing in the last tenth. Here the point
+// moves slowly at both ends (smoothstep) along a quarter circle.
 void mx_fade_gains(double t, double *out, double *in) {
     if (!(t > 0)) t = 0; // also NaN
     double o = 0, i = 1; // exactly, at the end
@@ -78,11 +77,37 @@ double mx_sound_end(const float *db, int count) {
     return -1;
 }
 
+static double MeanLevel(const float *db, int from, int to) {
+    double sum = 0;
+    for (int i = from; i < to; i++) sum += db[i] > MX_SILENCE_FLOOR_DB ? db[i] : MX_SILENCE_FLOOR_DB;
+    return to > from ? sum / (to - from) : MX_SILENCE_FLOOR_DB;
+}
+
+double mx_fade_end(const float *db, int count) {
+    double sound = mx_sound_end(db, count);
+    if (sound < 0) return -1;
+    int last = (int)lround(sound / MX_LEVEL_WINDOW); // one past its last sound
+    float loud = LoudPart(db, count);
+    int quiet = last; // one past the last moment it was still up
+    while (quiet > 0 && db[quiet - 1] < loud - MX_GONE_QUIET_DB) quiet--;
+    int middle = (quiet + last) / 2;
+    if (!quiet || MeanLevel(db, quiet, middle) - MeanLevel(db, middle, last) < MX_FALLING_DB) return sound;
+    double end = quiet * MX_LEVEL_WINDOW;
+    return end > sound - MX_LONGEST_FADED_END ? end : sound - MX_LONGEST_FADED_END;
+}
+
 double mx_sound_start(const float *db, int count) {
     if (!db) return -1;
     for (int i = 0; i < count; i++)
         if (db[i] >= MX_SILENCE_DB) return i * MX_LEVEL_WINDOW;
     return -1;
+}
+
+double mx_next_due(double soundEnd, double fade) { return soundEnd - fade * (1 - MX_FADE_LATER); }
+
+double mx_handover_hold(double now, double soundEnd, double fade, double lead) {
+    double hold = mx_next_due(soundEnd, fade) - lead - now;
+    return hold > 0 && isfinite(hold) ? hold : 0;
 }
 
 mx_handover mx_handover_at(double now, double startedAt, double soundEnd, double songEnd, double fade, double lead) {
@@ -92,17 +117,20 @@ mx_handover mx_handover_at(double now, double startedAt, double soundEnd, double
     if (!(lead > 0) || !isfinite(lead)) lead = 0;
 
     double end = soundEnd > 0 && soundEnd <= songEnd ? soundEnd : songEnd;
-    double cut = end - fade;
+    double due = mx_next_due(end, fade) - lead;
+    double start = end - fade < due ? end - fade : due;
     // Apple cancels the cross-fade when playback starts within 0.1 s of it, or after it.
     double cold = end - (fade < MX_COLD_FADE_SECONDS ? fade : MX_COLD_FADE_SECONDS);
     if (isfinite(startedAt) && startedAt >= cold - MX_FADE_COLD_START) return h;
-    if (now < cut - lead) { h.kind = MX_HANDOVER_WAIT; return h; }
+    if (now < start) { h.kind = MX_HANDOVER_WAIT; return h; }
     if (songEnd - now < MX_FADE_MIN_SECONDS) return h; // about to end anyway
 
     double left = end - now;
     if (left >= MX_FADE_MIN_SECONDS) {
         double least = left < MX_FADE_SHORT_SECONDS ? left : MX_FADE_SHORT_SECONDS;
-        double room = left - lead; // the old song stays up until the next one is due
+        // From now at the latest, and short enough for the next song to be in when it's due.
+        double room = (left - lead) / (1 - MX_FADE_LATER);
+        if (room > left) room = left;
         if (room < least) room = least;
         h.kind = MX_HANDOVER_FADE;
         h.fade = room < fade ? room : fade;
@@ -121,24 +149,21 @@ double mx_outgoing_gain(double now, double soundEnd, double fade) {
     return out;
 }
 
-#define MX_LONGEST_EXTRA 1.5 // an early cross-fade may run this much longer than planned
+#define MX_EARLIEST 0.5 // the new song starts rising at most this long before it's due
+#define MX_CATCH_UP 3.0 // late, it rises this much quicker for each second
 #define MX_QUICKEST MX_FADE_SHORT_SECONDS // the shortest way in: a rise, never a jump
 
 mx_overlap mx_overlap_plan(double arrive, double soundEnd, double fade) {
     mx_overlap p = { arrive, MX_QUICKEST, arrive, MX_QUICKEST };
     if (!isfinite(arrive) || !isfinite(soundEnd) || !(fade > 0)) return p;
-    double fadeOut = soundEnd - fade;
-    if (arrive <= fadeOut) { // early or on time: together, until the old song's sound ends
-        double span = soundEnd - arrive;
-        if (span > fade + MX_LONGEST_EXTRA) span = fade + MX_LONGEST_EXTRA;
-        p.outFrom = p.inFrom = arrive;
-        p.outLength = p.inLength = span;
-        return p;
-    }
-    p.outFrom = fadeOut; // late: the old song has been fading on time
+    p.outFrom = soundEnd - fade;
     p.outLength = fade;
+    double due = mx_next_due(soundEnd, fade);
+    if (arrive < due - MX_EARLIEST) arrive = due - MX_EARLIEST;
+    double late = arrive - due;
+    double rise = fade - late * (late > 0 ? MX_CATCH_UP : 1);
     p.inFrom = arrive;
-    p.inLength = soundEnd - arrive > MX_QUICKEST ? soundEnd - arrive : MX_QUICKEST;
+    p.inLength = rise > MX_QUICKEST ? rise : MX_QUICKEST;
     return p;
 }
 

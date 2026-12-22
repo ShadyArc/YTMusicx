@@ -492,7 +492,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
             return problem ? [NSString stringWithFormat:@"%@\n\n%@", problem, about] : about;
         }
         case YTMUAccountSectionPlayback:
-            return @"Each song slowly fades down while the next one rises under it, over about 6 seconds, and silence at the end of a song is cut. Albums played in order and videos play as they are.";
+            return @"Each song slowly fades down, and the next one rises quietly as it goes, over about 6 seconds. Silence at the end of a song is cut. Albums played in order and videos play as they are.";
         case YTMUAccountSectionHome:
             return @"A ✨ button in the top bar, next to cast and search, opens Musicx AI.";
         case YTMUAccountSectionTest:
