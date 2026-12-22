@@ -38,11 +38,11 @@
 }
 - (void)setRate:(float)rate time:(CMTime)time {
     [MXSmoothChanges synchronizerWillChange:self time:time];
-    %orig;
+    if (![MXSmoothChanges synchronizer:self starts:rate time:time by:@"rate and time"]) %orig;
 }
 - (void)setRate:(float)rate {
     [MXSmoothChanges synchronizerWillChange:self time:kCMTimeInvalid];
-    %orig;
+    if (![MXSmoothChanges synchronizer:self starts:rate time:kCMTimeInvalid by:@"rate"]) %orig;
 }
 %end
 
@@ -51,7 +51,7 @@
 %hook AVSampleBufferRenderSynchronizer
 - (void)setRate:(float)rate time:(CMTime)time atHostTime:(CMTime)hostTime {
     [MXSmoothChanges synchronizerWillChange:self time:time];
-    %orig;
+    if (![MXSmoothChanges synchronizer:self starts:rate time:time by:@"rate, time and host time"]) %orig;
 }
 %end
 %end

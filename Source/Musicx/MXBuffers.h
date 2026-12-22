@@ -1,0 +1,25 @@
+#import <AVFoundation/AVFoundation.h>
+#import <CoreMedia/CoreMedia.h>
+
+// Working with the audio buffers YouTube Music's player hands to its renderers.
+
+// Where a buffer's audio starts and ends in seconds, on its renderer's clock.
+void MXBufferSpan(CMSampleBufferRef buffer, double *start, double *end);
+
+// A copy with its own bytes (YouTube's player may reuse the memory of its own), or NULL.
+CMSampleBufferRef MXCopyBuffer(CMSampleBufferRef source) CF_RETURNS_RETAINED;
+
+typedef NS_ENUM(NSInteger, MXDecoded) {
+    MXDecodedSound,     // here is its sound (it can be a little short: decoders start late)
+    MXDecodedNothing,   // nothing in this one
+    MXDecodedNewFormat, // another format than the buffers before it: not decoded
+    MXDecodedFailed,    // this audio can't be decoded
+};
+
+// Turns one song's buffers into sound, one after the other. Compressed audio only
+// (opus, AAC). One thread at a time.
+@interface MXDecoder : NSObject
+@property (nonatomic, readonly) AVAudioFormat *output; // floats, one plane per channel; nil until the first buffer
+@property (nonatomic) BOOL keepsPriming;               // set before the first buffer: every frame comes out, also the decoder's run-up
+- (MXDecoded)decode:(CMSampleBufferRef)buffer into:(AVAudioPCMBuffer **)sound;
+@end

@@ -223,6 +223,18 @@ double mx_arrival_target(double first, double soundStart, int measured) {
     return at < first ? first : at;
 }
 
+double mx_start_wait(double now, double due, double soundIn) {
+    if (!isfinite(now) || !isfinite(due)) return 0;
+    double wait = due - (isfinite(soundIn) && soundIn > 0 ? soundIn : 0) - now;
+    return wait < 0.02 ? 0 : wait > MX_HOLD_MOST ? MX_HOLD_MOST : wait;
+}
+
+double mx_arrives_in(double clock, double first, double soundStart, int measured) {
+    if (!isfinite(clock) || !isfinite(first)) return NAN;
+    double in = mx_arrival_target(first, soundStart, measured) - clock;
+    return !measured && !isfinite(soundStart) && in > 0 ? NAN : in;
+}
+
 void mx_clock_start(mx_clock *clock, double at, double host) {
     if (!clock) return;
     clock->at = at;

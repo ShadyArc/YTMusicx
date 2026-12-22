@@ -135,6 +135,17 @@ int mx_new_timeline(double lastEnd, double start);
 // it's measured. Never before its first audio (`first`).
 double mx_arrival_target(double first, double soundStart, int measured);
 
+// YouTube starts a song whenever it's ready, up to a second off. When it's early, its
+// start is held so that the sound lands exactly when it's due: how long to hold it,
+// at `now`, both on the old song's clock. `soundIn` is how far into the song its sound
+// starts (NAN: not known). 0: start at once.
+#define MX_HOLD_MOST 1.5
+double mx_start_wait(double now, double due, double soundIn);
+
+// Seconds until the next song's sound starts (negative: it has), with its player's clock
+// at `clock`; NAN while that can't be told yet. The rest as in mx_arrival_target.
+double mx_arrives_in(double clock, double first, double soundStart, int measured);
+
 // The change's own clock, on the old song's timeline: our player's clock while it
 // plays its sound (`reading`, inside `dataEnd`), the time that passed (`host`)
 // once that's used up or unread, and still while paused. It never goes back.

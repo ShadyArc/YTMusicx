@@ -386,8 +386,26 @@ track" test is approximated: a queue started from an album playlist (`OLAK5uy_�
 left alone until the album title changes, and so is any song whose album is the same as
 the song before it.
 
-**The quiet overlap is not tried on a phone yet.** Each change writes lines to the test log ("Smooth change:
-…"), with no song names or ids:
+**The quiet overlap was still too much on a phone.** The next song came in up to 0.9 s from
+where it was planned, almost half a beat off in the pair that was tried, with both basses
+playing. A beat-matched mix replaces it (`docs/superpowers/plans/musicx-backlog.md`,
+section 12). Its first step is built, and not tried on a phone yet:
+
+- **YouTube's start is held.** The next song is asked for 0.4 s sooner than it needs. When
+  YouTube starts its player, the start is set to an exact moment instead
+  (`setRate:time:atHostTime:`), so the song's sound begins right when it's due. It's held
+  1.5 s at most. If YouTube stops the player meanwhile, nothing is held until the app
+  starts again.
+- **The next song's bass is held back while it rises.** YouTube's own sound can only be made
+  louder or quieter. So its first seconds are decoded and filtered (24 dB per octave, from
+  1,600 down to 25 Hz over the rise), and play on a player of our own, in step with
+  YouTube's silent one. Two seconds after the rise the filter has blended out and both sound
+  the same, so the sound moves back to YouTube's over 0.1 s. If anything goes wrong, it
+  moves back at once and the change goes on as before.
+- Both need iOS 14.5. In a simulated player the next song's sound lands on its moment, and the
+  quieter of the two basses is always at least 31 dB down (9 before).
+
+Each change writes lines to the test log ("Smooth change: …"), with no song names or ids:
 
 - the handover: where in the song, when the next song is due, the lead, how long YouTube was
   held back, the fade, how much of its own fade-out is left out, the silence cut, and how far ahead YouTube had loaded, and how long before the end all of it was;
@@ -396,6 +414,10 @@ the song before it.
 - when the next song came in after the handover, against the lead; whether it was on the
   same player (and where its clock started) or a new one; where its sound started; early
   or late, how long it rises, and the length of the whole change;
+- how YouTube started the next song, how long it was held, whether YouTube touched its player
+  meanwhile, and how many milliseconds from its moment the sound really began;
+- when our player took the next song over and gave it back, how far apart the two were,
+  how the decoding went, or why the bass wasn't held back;
 - why a song was left alone, or why a change stopped.
 
 What the log settled: the two players line up (timed start); YouTube takes about 1 to

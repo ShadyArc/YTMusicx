@@ -6,7 +6,7 @@ gets its own design and plan before any code.
 **Built:** the music model on the phone (6a), with the right song first (6.1) and
 most-played first (7). Plan: `2026-12-09-music-model.md`.
 
-**Built:** section 8, batches 1 and 2 (8.3, 8.9, 8.2, 8.1, 8.6a; 8.5, 8.4, 8.7a, 8.8, 8.10), 8.7b and 8.11, smooth song changes like Apple Music's, rebuilt to hand over in step (confirmed by a phone's test log), then given a slow fade with only a quiet overlap, picked by ear from samples (`docs/research/apple-music-transitions.md`, section 7; the quiet overlap is not tried on a phone yet), playing from the studio without saving, with the profile picture in the studio, and the "Your Musicx" page the picture opens, with Listening, AI, Library and Settings tabs (not tried on a phone yet). **Next:** section 12, then 8.6b.
+**Built:** section 8, batches 1 and 2 (8.3, 8.9, 8.2, 8.1, 8.6a; 8.5, 8.4, 8.7a, 8.8, 8.10), 8.7b and 8.11, smooth song changes like Apple Music's, rebuilt to hand over in step (confirmed by a phone's test log), then given a slow fade with only a quiet overlap, picked by ear from samples (`docs/research/apple-music-transitions.md`, section 7; on a phone the quiet overlap was still too much, so section 12 replaces it), playing from the studio without saving, with the profile picture in the studio, and the "Your Musicx" page the picture opens, with Listening, AI, Library and Settings tabs (not tried on a phone yet). **Next:** section 12, then 8.6b.
 
 **Checked against the music model:** what's still worth doing on top of it.
 
@@ -456,6 +456,10 @@ Similar songs next to each other in a playlist would raise that a lot.
 1. Test build: the next song's opening plays on our own player with its bass held back,
    then moves to YouTube's; and YouTube's start is held to an exact moment. The test log
    says how exact.
+   **Built, not tried on a phone yet.** In a simulated player the next song lands on its
+   moment, and the quieter of the two basses is always at least 31 dB down (9 before). Still today's fades,
+   not the mix. A next song with over a second of silence at its start still comes in late:
+   step 3 has to start inside it, which it can once songs are analysed beforehand.
 2. The beat finder on the phone.
 3. The mix and the short fade.
 4. Similar songs next to each other in playlists.
