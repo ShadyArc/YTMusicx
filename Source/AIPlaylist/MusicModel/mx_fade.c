@@ -6,19 +6,25 @@
 
 #define MX_LEVEL_FLOOR_DB -120.0f
 
-// Apple's constant-power curves (style 1 in its style file): the outgoing gain
-// eases in with power 0.5 and the incoming eases out with power 0.5, so
-// out^2 + in^2 = 1 and the loudness doesn't dip halfway.
+// Constant power, like Apple's, so the loudness doesn't dip halfway. Apple's curves
+// (sqrt) are steep at the ends: the new song is at -10 dB a tenth of the way in, and
+// the old one drops from there to nothing in the last tenth. Here the point moves
+// slowly at both ends (smoothstep) along a quarter circle.
 void mx_fade_gains(double t, double *out, double *in) {
     if (!(t > 0)) t = 0; // also NaN
-    if (t > 1) t = 1;
-    if (out) *out = sqrt(1.0 - t);
-    if (in) *in = sqrt(t);
+    double o = 0, i = 1; // exactly, at the end
+    if (t < 1) {
+        double angle = t * t * (3.0 - 2.0 * t) * M_PI_2;
+        o = cos(angle);
+        i = sin(angle);
+    }
+    if (out) *out = o;
+    if (in) *in = i;
 }
 
 double mx_fade_length(double songSeconds) {
     if (!isfinite(songSeconds) || songSeconds <= 0) return 0;
-    double fade = MX_FADE_SECONDS; // also Apple's cap for songs under 60 s
+    double fade = MX_FADE_SECONDS;
     double room = (songSeconds - MX_FADE_FREE_SECONDS) / 2; // a fade in and a fade out
     if (room < fade) fade = room;
     return fade >= MX_FADE_MIN_SECONDS ? fade : 0;
@@ -88,13 +94,20 @@ mx_handover mx_handover_at(double now, double startedAt, double soundEnd, double
     double end = soundEnd > 0 && soundEnd <= songEnd ? soundEnd : songEnd;
     double cut = end - fade;
     // Apple cancels the cross-fade when playback starts within 0.1 s of it, or after it.
-    if (isfinite(startedAt) && startedAt >= cut - MX_FADE_COLD_START) return h;
+    double cold = end - (fade < MX_COLD_FADE_SECONDS ? fade : MX_COLD_FADE_SECONDS);
+    if (isfinite(startedAt) && startedAt >= cold - MX_FADE_COLD_START) return h;
     if (now < cut - lead) { h.kind = MX_HANDOVER_WAIT; return h; }
     if (songEnd - now < MX_FADE_MIN_SECONDS) return h; // about to end anyway
 
-    if (now <= cut + 0.5) { h.kind = MX_HANDOVER_FADE; h.fade = fade; return h; }
     double left = end - now;
-    if (left >= MX_FADE_MIN_SECONDS) { h.kind = MX_HANDOVER_FADE; h.fade = left; return h; }
+    if (left >= MX_FADE_MIN_SECONDS) {
+        double least = left < MX_FADE_SHORT_SECONDS ? left : MX_FADE_SHORT_SECONDS;
+        double room = left - lead; // the old song stays up until the next one is due
+        if (room < least) room = least;
+        h.kind = MX_HANDOVER_FADE;
+        h.fade = room < fade ? room : fade;
+        return h;
+    }
     h.kind = MX_HANDOVER_JUMP; // only the silence at the end is left
     return h;
 }
@@ -103,11 +116,13 @@ static double Clamp01(double x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
 
 double mx_outgoing_gain(double now, double soundEnd, double fade) {
     if (!isfinite(now) || !isfinite(soundEnd) || !(fade > 0)) return 1;
-    return sqrt(1.0 - Clamp01((now - (soundEnd - fade)) / fade));
+    double out = 1;
+    mx_fade_gains((now - (soundEnd - fade)) / fade, &out, NULL);
+    return out;
 }
 
 #define MX_LONGEST_EXTRA 1.5 // an early cross-fade may run this much longer than planned
-#define MX_QUICKEST 0.3      // the shortest way in: no click, no cut
+#define MX_QUICKEST MX_FADE_SHORT_SECONDS // the shortest way in: a rise, never a jump
 
 mx_overlap mx_overlap_plan(double arrive, double soundEnd, double fade) {
     mx_overlap p = { arrive, MX_QUICKEST, arrive, MX_QUICKEST };
@@ -130,8 +145,8 @@ mx_overlap mx_overlap_plan(double arrive, double soundEnd, double fade) {
 void mx_overlap_gains(const mx_overlap *plan, double now, double *out, double *in) {
     double o = 1, i = 0;
     if (plan && isfinite(now)) {
-        o = sqrt(1.0 - Clamp01((now - plan->outFrom) / plan->outLength));
-        i = sqrt(Clamp01((now - plan->inFrom) / plan->inLength));
+        mx_fade_gains((now - plan->outFrom) / plan->outLength, &o, NULL);
+        mx_fade_gains((now - plan->inFrom) / plan->inLength, NULL, &i);
     }
     if (out) *out = o;
     if (in) *in = i;
@@ -152,6 +167,16 @@ double mx_handover_lead(const double *recent, int count) {
     double middle = n % 2 ? kept[n / 2] : (kept[n / 2 - 1] + kept[n / 2]) / 2;
     double lead = middle + 0.2;
     return lead < 0.4 ? 0.4 : lead > 4.0 ? 4.0 : lead;
+}
+
+int mx_wants_more(double clock, double loadedEnd, double songEnd) {
+    if (!isfinite(clock) || !isfinite(loadedEnd) || !isfinite(songEnd)) return 0;
+    if (clock < songEnd - MX_LOAD_EARLY_SECONDS || clock >= songEnd) return 0;
+    return loadedEnd < songEnd - 0.3; // a stream may end a little short of the song's length
+}
+
+int mx_measure_again(double soundEnd, double dataEnd, double loadedEnd) {
+    return loadedEnd > dataEnd + 0.05 && (soundEnd < 0 || soundEnd >= dataEnd - 0.1);
 }
 
 void mx_swap_gains(double f, double outgoing, double *youtube, double *ours) {

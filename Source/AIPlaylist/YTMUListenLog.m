@@ -23,6 +23,7 @@ NSString *const YTMUListenLogDidRecordNotification = @"YTMUListenLogDidRecordNot
 @property (nonatomic, copy) NSString *curId;
 @property (nonatomic) double curDuration, curLastPos, curListened;
 @property (nonatomic) NSUInteger curSeeks;
+@property (nonatomic) BOOL curEnding;          // a smooth change is leaving it: moves near its end aren't yours
 @property (nonatomic) NSTimeInterval curStartedAt, curLastTick;
 @property (nonatomic) BOOL curStartedByUser;   // previous song was cut short, so this one was chosen/skipped to
 // Presence.
@@ -215,12 +216,21 @@ YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
             self.curLastPos = position;
             self.curListened = 0;
             self.curSeeks = 0;
+            self.curEnding = NO;
             self.curStartedAt = now;
             self.curLastTick = now;
             self.curStartedByUser = previousCutShort;
             return;
         }
         if (duration > 0) self.curDuration = duration;
+        if (self.curEnding) {
+            self.curLastTick = now;
+            if (position < self.curDuration / 2) { // it plays again from the start
+                self.curEnding = NO;
+                self.curLastPos = position;
+            }
+            return;
+        }
 
         double delta = position - self.curLastPos;
         NSTimeInterval wall = now - self.curLastTick;
@@ -234,6 +244,14 @@ YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
         if (wall > 5 && fabs(delta) < 1) { self.lastInteraction = now; self.autoChain = 0; }
         self.curLastPos = position;
         self.curLastTick = now;
+    }
+}
+
+- (void)songEndingByItself:(NSString *)videoId {
+    @synchronized (self) {
+        if (!self.curId || ![videoId isEqualToString:self.curId] || !(self.curDuration > 0)) return;
+        self.curLastPos = self.curDuration;
+        self.curEnding = YES;
     }
 }
 

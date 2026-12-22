@@ -14,7 +14,7 @@
 // silent and in step with YouTube's; the sound moves across to it; then YouTube,
 // silent, is sent to the end of the song, so it goes on to the next one just as
 // if the song had ended. The old song fades on its own time and the next comes in
-// when its sound starts, cross-fading with Apple's constant-power curves. Silence
+// when its sound starts, in a slow cross-fade (6 s, gentle at both ends). Silence
 // you can't hear at the end of a song is cut. Albums played in order and videos
 // are left as they are. Off in Your Musicx (Settings).
 @interface MXSmoothChanges : NSObject
@@ -26,6 +26,7 @@
 + (BOOL)isOurs:(id)object; // our own renderer and synchronizer, which the hooks leave alone
 + (void)playerTick:(YTPlayerViewController *)player; // main thread
 + (void)renderer:(AVSampleBufferAudioRenderer *)renderer willEnqueue:(CMSampleBufferRef)buffer;
++ (BOOL)rendererWantsMore:(AVSampleBufferAudioRenderer *)renderer; // load a song's ending early
 + (void)rendererWillFlush:(AVSampleBufferAudioRenderer *)renderer;
 + (float)volumeFor:(AVSampleBufferAudioRenderer *)renderer wanted:(float)volume; // what to really set
 + (void)synchronizer:(AVSampleBufferRenderSynchronizer *)synchronizer added:(id)renderer;

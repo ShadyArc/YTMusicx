@@ -15,6 +15,9 @@
     [MXSmoothChanges renderer:self willEnqueue:buffer];
     %orig;
 }
+- (BOOL)isReadyForMoreMediaData {
+    return %orig || [MXSmoothChanges rendererWantsMore:self];
+}
 - (void)flush {
     [MXSmoothChanges rendererWillFlush:self];
     %orig;

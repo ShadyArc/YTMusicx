@@ -335,20 +335,38 @@ rules and their tests in `Source/AIPlaylist/MusicModel/mx_fade.c`):
    goes on to the next one exactly as if the song had ended (repeat, autoplay and the end
    of the queue behave as usual). Any player YouTube starts now is silent from its first
    buffer.
-6. **The old song fades on its own time**, √(1 − t) towards its sound end, whether or not
+6. **The old song fades on its own time** towards its sound end, whether or not
    the next song is in yet, so it never runs out abruptly.
 7. **The next song comes in the moment its sound starts**: the first new run of buffers
    on one of YouTube's players (after a flush, a jump in its clock, or on a new player),
    with its first 2.5 s measured for where the sound starts; or, if that isn't seen, the
    moment YouTube's own time for the next song starts moving.
 8. **The cross-fade is planned then**, on the old song's clock. Early or on time: both
-   fade together until the old song's sound ends, √(1 − t) and √t, at most 1.5 s longer
+   fade together until the old song's sound ends, at most 1.5 s longer
    than planned. Late: the old song keeps fading on time and the new one comes in over
-   what's left (at least 0.3 s). Pausing during the fade pauses both.
+   what's left (at least 1.5 s). Pausing during the fade pauses both.
 
-**Apple's rules kept:** the 2.0 s Fallback Cross-Fade with constant power; 30 s of every
-song free of fades (so songs under 34 s get a shorter fade, under 31 s none); no fade
-when playback started within 0.1 s of the fade point or after it; the fade stops at once
+**Slower than Apple's, on purpose.** The first phone log of this version showed the change
+working (12 of 12 completed, the two players 0.0 ms apart), yet it still felt like a jump:
+
+- Apple's curve, √(1 − t) and √t over 2 s, is steep at the ends. The new song is at -10 dB
+  after 0.2 s, and the old one falls from -10 dB to nothing in its last 0.2 s. Now the
+  fade is 6 s, still constant power, but slow at both ends: the point t moves as
+  3t² − 2t³ along a quarter circle, so the new song takes about 1.7 s to reach -10 dB.
+- YouTube's player holds only about 4.7 s of audio ahead (songs with 2 to 3 s of silence
+  at the end were handed over the moment their ending was loaded, 5.4 s before the end).
+  That's too late for a 6 s fade, so in the last 25 s of a song its renderer says it has
+  room for more until the ending is loaded (`isReadyForMoreMediaData`). Whether YouTube
+  then loads more isn't confirmed. If it doesn't, the fade is as long as what's loaded
+  allows, about 2 to 3 s, with the same gentle curve.
+- The end of the sound was measured with the last second not loaded yet, so up to a
+  second of music could count as silence. It's now measured again when more comes.
+- The listening log is told that a song left early ended by itself, so it isn't taken for
+  a skip or for you scrubbing.
+
+**Apple's rules kept:** constant power; 30 s of every song free of fades (so songs under
+42 s get a shorter fade, under 31 s none); no fade when playback started 2.1 s or less
+before the end of the sound; the fade stops at once
 if you seek or skip during it; a song paused at the fade point waits. Videos (video
 frames shown in the last 1.5 s) are left alone. When only silence is left at the end, the
 song is skipped past with no fade, like Dead-Air Removal.
@@ -358,11 +376,11 @@ track" test is approximated: a queue started from an album playlist (`OLAK5uy_�
 left alone until the album title changes, and so is any song whose album is the same as
 the song before it.
 
-**Not tried on a phone yet.** Each change writes lines to the test log ("Smooth change:
+**The slow fade is not tried on a phone yet.** Each change writes lines to the test log ("Smooth change:
 …"), with no song names or ids:
 
 - the handover: where in the song, how early, the lead, the fade, the silence cut, and how
-  far ahead YouTube had loaded;
+  far ahead YouTube had loaded, and how long before the end all of it was;
 - how far apart the two players were when they were checked, on which try, and whether
   the timed start was used;
 - when the next song came in after the handover, against the lead; whether it was on the
@@ -370,8 +388,7 @@ the song before it.
   or late, and the cross-fade length;
 - why a song was left alone, or why a change stopped.
 
-What that log will settle: whether the two players really line up on the phone (timed
-start), how long YouTube takes to go on, and whether it reuses its player for the next
-song. If the players can't be lined up, the song ends by itself as it would without
+What the log settled: the two players line up (timed start); YouTube takes about 1 to
+1.6 s to go on, mostly on a new player. Still open: whether it loads the ending early. If the players can't be lined up, the song ends by itself as it would without
 Musicx: no jump, no fade. YouTube's own volume is always restored within 20 s, and the
 switch in Your Musicx (Settings) turns it all off.

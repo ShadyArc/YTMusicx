@@ -1,13 +1,16 @@
-// How one song hands over to the next, by Apple Music's own rules
-// (docs/research/apple-music-transitions.md): a 2 s constant-power cross-fade,
-// dead air at the end of a song cut, 30 s of every song kept free of fades, and
-// no fade when playback starts right at the fade point. Like Apple's player, the
+// How one song hands over to the next, after Apple Music's rules
+// (docs/research/apple-music-transitions.md): a constant-power cross-fade, dead
+// air at the end of a song cut, 30 s of every song kept free of fades, and no
+// fade when playback starts right at the end. Longer and gentler than Apple's
+// 2 s on purpose: that one could be felt as a jump. Like Apple's player, the
 // outgoing song's fade runs on its own clock and the incoming song is brought in
 // ahead of time, so neither waits on the other.
 #ifndef MX_FADE_H
 #define MX_FADE_H
 
-#define MX_FADE_SECONDS 2.0        // Apple's Fallback Cross-Fade
+#define MX_FADE_SECONDS 6.0        // Apple's own is 2 s
+#define MX_FADE_SHORT_SECONDS 1.5  // with less time than planned: no shorter than this while there's sound left
+#define MX_COLD_FADE_SECONDS 2.0   // started closer to the end than this: left alone (Apple's own fade point)
 #define MX_FADE_FREE_SECONDS 30.0  // song time that must stay free of fades (in + out)
 #define MX_FADE_MIN_SECONDS 0.5    // shorter than this isn't worth a fade
 #define MX_FADE_COLD_START 0.1     // Apple's cold-start margin
@@ -17,7 +20,8 @@
 #define MX_SILENCE_FLOOR_DB -62.0  // ...and never quieter than this
 #define MX_SILENCE_DB -50.0        // the start: only true silence counts
 
-// Gains at point t (0 to 1) of a cross-fade: out = sqrt(1 - t), in = sqrt(t).
+// Gains at point t (0 to 1) of a cross-fade: slow at both ends, so the new song
+// rises out of silence and the old one sinks into it, and out^2 + in^2 = 1.
 void mx_fade_gains(double t, double *out, double *in);
 
 // How long a song may fade, in seconds (0 = no fade).
@@ -45,8 +49,10 @@ typedef struct { mx_handover_kind kind; double fade; } mx_handover;
 // where playback last started (a seek or the song's start); `soundEnd` is where
 // its sound ends (-1 if not known); `songEnd` is where the song ends; `fade` is
 // from mx_fade_length; `lead` is how much earlier than the fade point to hand
-// over, so the next song is in by then (mx_handover_lead). Apple's cold-start
-// rule still looks at the fade point itself.
+// over, so the next song is in by then (mx_handover_lead). Asked later than that
+// (YouTube had the ending loaded late, or you moved near the end), the fade is what's
+// left after the lead, but at least 1.5 s while there's that much sound. Apple's
+// cold-start rule looks at 2 s before the sound's end.
 mx_handover mx_handover_at(double now, double startedAt, double soundEnd, double songEnd, double fade, double lead);
 
 // The old song's gain at `now` (its own clock) before the next song is in: full
@@ -65,17 +71,27 @@ typedef struct {
 // - Early or on time: both fade together from `arrive` until the old song's sound
 //   end, so none of it is lost (at most fade + 1.5 s; past that the rest is lost).
 // - Late: the old song keeps fading on time; the new one comes in over what's left.
-// - Nothing left, or no fade length: the new song comes in over 0.3 s, never a cut.
+// - Little or nothing left, or no fade length: the new song still takes 1.5 s to rise.
 mx_overlap mx_overlap_plan(double arrive, double soundEnd, double fade);
 
-// The gains at `now` (old song's clock): out = sqrt(1 - t) and in = sqrt(t), each
-// over its own span, so a shared span is constant power.
+// The gains at `now` (old song's clock): mx_fade_gains, each over its own span, so a
+// shared span is constant power.
 void mx_overlap_gains(const mx_overlap *plan, double now, double *out, double *in);
 
 // How many seconds before the fade point to hand over, from how long YouTube took
 // to bring the next song in lately (handover to its sound starting): the middle
 // value plus 0.2 s, between 0.4 and 4 s; 1.5 s when nothing is measured yet.
 double mx_handover_lead(const double *recent, int count);
+
+// Whether to have YouTube's player load more than it asks for: it loads only about
+// 5 s ahead, too late for a slow fade. 1 in the last 25 s of a song until its ending
+// is loaded. All on that player's clock.
+#define MX_LOAD_EARLY_SECONDS 25.0
+int mx_wants_more(double clock, double loadedEnd, double songEnd);
+
+// Whether to measure a song's sound end again: it had sound right up to `dataEnd`, the
+// last of what was loaded then (or none was found: -1), and more has come since.
+int mx_measure_again(double soundEnd, double dataEnd, double loadedEnd);
 
 // The handover itself, the way Apple's player hands over between two prepared
 // items: our player starts in step with YouTube's, silent, then the sound moves

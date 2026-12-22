@@ -48,6 +48,8 @@ extern NSString *const YTMUListenLogDidRecordNotification;
 
 // From the player hooks.
 - (void)playerAt:(double)position duration:(double)duration videoId:(NSString *)videoId;
+// A smooth song change is leaving this song a few seconds early: it ended by itself.
+- (void)songEndingByItself:(NSString *)videoId;
 // From the touch hook and similar: the user is present.
 - (void)userInteracted;
 - (void)appWillResignActive;
