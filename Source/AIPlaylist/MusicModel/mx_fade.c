@@ -235,6 +235,26 @@ double mx_arrives_in(double clock, double first, double soundStart, int measured
     return !measured && !isfinite(soundStart) && in > 0 ? NAN : in;
 }
 
+#define MX_KEEP_SETTLE 0.1 // off for this long before anything is done about it
+
+mx_keep_action mx_keep_step(mx_keep *keep, double off, double host) {
+    if (!keep) return MX_KEEP_FINE;
+    int last = keep->tries >= MX_SYNC_TRIES;
+    if (isfinite(off) && fabs(off) <= (last ? MX_SYNC_LAST_CHANCE : MX_SYNC_TOLERANCE)) {
+        keep->since = 0;
+        return MX_KEEP_FINE;
+    }
+    if (!(keep->since > 0)) {
+        keep->since = host;
+        return MX_KEEP_FINE;
+    }
+    if (host - keep->since < MX_KEEP_SETTLE) return MX_KEEP_FINE;
+    if (last) return MX_KEEP_GIVE_UP;
+    keep->tries++;
+    keep->since = 0;
+    return MX_KEEP_ALIGN;
+}
+
 void mx_clock_start(mx_clock *clock, double at, double host) {
     if (!clock) return;
     clock->at = at;

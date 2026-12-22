@@ -25,12 +25,12 @@ typedef NS_ENUM(NSInteger, MXOpeningState) {
 - (void)startWith:(AVSampleBufferRenderSynchronizer *)theirs risingFrom:(double)from over:(double)length;
 
 @property (nonatomic, readonly) BOOL isUnderway; // plays, so a check of its clock means something
-- (double)offFrom:(CMTimebaseRef)theirs;         // seconds ahead of YouTube's; NAN if unknown
+- (double)offFrom:(AVSampleBufferRenderSynchronizer *)theirs; // seconds ahead of YouTube's; NAN if unknown
 - (BOOL)isWholeAt:(double)clock;                 // its bass is back: it sounds just like YouTube's
 - (BOOL)hasSoundAt:(double)clock;                // it was given the sound for this moment
 - (void)setVolume:(float)volume;
 - (void)pause;
-- (void)resumeWith:(AVSampleBufferRenderSynchronizer *)theirs; // in step again
+- (void)alignWith:(AVSampleBufferRenderSynchronizer *)theirs; // in step again, also after a pause
 - (void)stop;                                    // for good
 - (NSString *)facts;                             // how the decoding went, for the test log
 @end

@@ -118,6 +118,8 @@ int mx_measure_again(double soundEnd, double dataEnd, double loadedEnd);
 // items: our player starts in step with YouTube's, silent, then the sound moves
 // across to it before YouTube is told to go on, so the moment can't be heard.
 #define MX_SYNC_TOLERANCE 0.010 // the two players count as in step this close (seconds)
+#define MX_SYNC_TRIES 3         // this often a player is set right
+#define MX_SYNC_LAST_CHANCE 0.030 // after every try, this far apart is still good enough
 #define MX_INTRO_SECONDS 2.5    // how much of the next song is measured for its sound start
 
 // Gains while the sound moves across, at point f (0 to 1): the same sound plays on
@@ -145,6 +147,14 @@ double mx_start_wait(double now, double due, double soundIn);
 // Seconds until the next song's sound starts (negative: it has), with its player's clock
 // at `clock`; NAN while that can't be told yet. The rest as in mx_arrival_target.
 double mx_arrives_in(double clock, double first, double soundStart, int measured);
+
+// Keeps a player of ours where it belongs next to YouTube's: `off` is how far out of place
+// it is (seconds; NAN: unknown). Off for 0.1 s: set it right, at most three times; after
+// that 30 ms is good enough, and further off for 0.1 s means give up. Start from {0},
+// also after a pause.
+typedef struct { double since; int tries; } mx_keep; // since: host time it went off; 0: in place
+typedef enum { MX_KEEP_FINE, MX_KEEP_ALIGN, MX_KEEP_GIVE_UP } mx_keep_action;
+mx_keep_action mx_keep_step(mx_keep *keep, double off, double host);
 
 // The change's own clock, on the old song's timeline: our player's clock while it
 // plays its sound (`reading`, inside `dataEnd`), the time that passed (`host`)

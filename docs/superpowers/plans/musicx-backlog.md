@@ -456,7 +456,10 @@ Similar songs next to each other in a playlist would raise that a lot.
 1. Test build: the next song's opening plays on our own player with its bass held back,
    then moves to YouTube's; and YouTube's start is held to an exact moment. The test log
    says how exact.
-   **Built, not tried on a phone yet.** In a simulated player the next song lands on its
+   **Tried on a phone:** holding the start and holding back the bass both work, with our
+   player 0.0 ms from YouTube's. The sound was 243 to 303 ms late and pausing during a change
+   put the songs out of place. Both fixed since (`docs/research/apple-music-transitions.md`,
+   section 7), so far only checked in a simulated player: there the next song lands on its
    moment, and the quieter of the two basses is always at least 31 dB down (9 before). Still today's fades,
    not the mix. A next song with over a second of silence at its start still comes in late:
    step 3 has to start inside it, which it can once songs are analysed beforehand.

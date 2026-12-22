@@ -4,6 +4,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "MXBuffers.h"
+#import "MXClocks.h"
 #import "MXOpening.h"
 #import "MXPrefs.h"
 #import "MXProbe.h"
@@ -19,15 +20,15 @@ static const double kLongestSong = 15 * 60; // longer is likely a podcast or a m
 static const double kLastMoment = 2.0;     // this far before its sound ends, stop waiting for the ending to load
 static const double kSyncAhead = 0.25;     // our player takes over from this far ahead of YouTube's
 static const double kSyncWait = 1.0;       // how long it may take to get in step
-static const int kSyncTries = 3;
-static const double kSyncLastChance = 0.03; // after every try, this far apart still goes ahead
 static const double kSwapSeconds = 0.1;    // the sound moves from YouTube's player to ours
 static const double kNewSongWait = 6.0;    // past the lead, how long the old ending waits for the next song
-static const double kLongestChange = 20;
+static const double kLongestChange = 20;    // not counting pauses
+static const double kLongestPause = 300;    // paused for longer, a change isn't finished any more
 static const double kEarlier = 0.4;        // the next song is brought in this much sooner, so its start can be held to the moment
 static const double kLeastLoaded = 0.3;    // of the next song, before its start is held
-static const double kMeasureWait = 0.08;    // YouTube's start waits this long at most for where the song's sound begins
-static const double kOutOfStep = 0.3;      // our player may be out of step for this long before it's given up
+static const double kMoveAhead = 0.05;     // a held start can be moved until this long before it
+static const double kOwnStop = 0.5;        // stopped while held and started again sooner than this: YouTube did it, not you
+static const double kAfterPause = 0.5;     // everything has to be back in place this long after a pause
 static const double kStepSeconds = 0.02;   // fade steps
 static const NSUInteger kMaxKept = 4000;   // buffers: about 80 s of opus
 static const int kMaxNotes = 160;          // lines in the test log
@@ -149,7 +150,6 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     double soundStart;        // its player's clock; NAN until measured, or when silent
     BOOL candidate;           // not just more of what was loaded before
     BOOL measuring, measured;
-    dispatch_semaphore_t found; // signalled once measured
     CFTimeInterval host;      // when its first buffer came
     NSMutableArray *intro;
     MXOpening *opening;       // plays it with its bass held back; nil before iOS 14.5
@@ -228,18 +228,9 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
 // Whether our first buffer has played for a moment, so a check means something.
 - (BOOL)isUnderway { return _synchronizer.rate > 0 && [self now] >= Seconds(_start) + 0.06; }
 
-// How far ahead of YouTube's our player is (seconds; NAN if unknown), both read at
-// one host time.
-- (double)offFrom:(CMTimebaseRef)theirs {
-    if (!theirs) return NAN;
-    CMClockRef host = CMClockGetHostTimeClock();
-    CMTime now = CMClockGetTime(host);
-    return Seconds(CMSyncConvertTime(now, host, _synchronizer.timebase)) - Seconds(CMSyncConvertTime(now, host, theirs));
-}
-
 - (void)setPaused:(BOOL)paused { if ((_synchronizer.rate > 0) == paused) _synchronizer.rate = paused ? 0 : 1; }
 - (void)setGain:(double)gain { _renderer.volume = (float)(_base * gain); }
-- (double)now { return Seconds(_synchronizer.currentTime); }
+- (double)now { return MXClockNow(_synchronizer); }
 
 - (void)stop {
     _renderer.volume = 0;
@@ -311,12 +302,15 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
 
     // YouTube's start of the next song, held to the moment its sound is due
     BOOL _startSeen;             // YouTube started it
+    double _startFrom;           // where on its clock: nothing before that is heard
     NSString *_startNote;        // how, for the test log
     __weak AVSampleBufferRenderSynchronizer *_heldSync;
     CMTime _heldTime, _heldHost; // its clock reads this at this host time
     double _heldFor;             // seconds; 0: not held
+    BOOL _heldToSound;           // it was set knowing where the song's sound starts
+    double _heldLeft, _heldStopped; // stopped while held: how much was left, and when (host time); 0: not stopped
     int _heldAgain;              // times YouTube started it again meanwhile
-    BOOL _holdBroke, _holdsOff;  // YouTube stopped it meanwhile: not held any more until the app starts again
+    BOOL _holdsOff;              // YouTube stopped one by itself: not held any more until the app starts again
 
     // The next song's opening on our player
     MXOpening *_opening;
@@ -324,7 +318,14 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     double _soundAt;             // where the next song's sound starts, its player's clock
     double _carried;             // 0 to 1: how much of the next song's sound is on our player
     BOOL _inStepOnce, _handedBack, _landed;
-    CFTimeInterval _outOfStepAt, _lastStep; // host time; 0: in step
+    CFTimeInterval _lastStep;    // host time; 0: not started yet
+
+    // Pausing while the next song rises: both songs go on exactly as they were
+    double _apart;               // how far our old song's clock is ahead of the next song's; NAN until known
+    mx_keep _tailKeep, _openingKeep;
+    CFTimeInterval _pausedAt, _resumedAt, _changeStep; // host time; 0: not
+    double _pausedFor, _lastPause; // seconds: in this change, and the last one
+    BOOL _pauseNoted;
 
     dispatch_source_t _timer;
 }
@@ -432,15 +433,19 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     if (![self isOurs:synchronizer]) [[self shared] synchronizer:synchronizer willMoveTo:time];
 }
 
+static __thread BOOL sStarting = NO; // our own start of YouTube's player, which goes through the hooks again
+
+static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime time, CMTime host) {
+    sStarting = YES;
+    ((void (*)(id, SEL, float, CMTime, CMTime))objc_msgSend)(sync, @selector(setRate:time:atHostTime:), rate, time, host);
+    sStarting = NO;
+}
+
 + (BOOL)synchronizer:(AVSampleBufferRenderSynchronizer *)synchronizer starts:(float)rate time:(CMTime)time by:(NSString *)call {
-    static __thread BOOL inside = NO; // Apple's own calls may go through the hooks again
-    if (inside || ![self isEnabled] || [self isOurs:synchronizer] || ![MXOpening isPossible]) return NO;
+    if (sStarting || ![self isEnabled] || [self isOurs:synchronizer] || ![MXOpening isPossible]) return NO;
     CMTime at = kCMTimeInvalid;
-    if (rate > 0) [[self shared] awaitSoundStartOn:synchronizer];
     if (![[self shared] synchronizer:synchronizer starts:rate time:&time by:call at:&at]) return NO;
-    inside = YES;
-    ((void (*)(id, SEL, float, CMTime, CMTime))objc_msgSend)(synchronizer, @selector(setRate:time:atHostTime:), rate, time, at);
-    inside = NO;
+    StartAt(synchronizer, rate, time, at);
     return YES;
 }
 
@@ -593,7 +598,6 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
                 segment->host = CACurrentMediaTime();
                 segment->candidate = !carriesOn; // more of what was loaded before isn't the next song
                 segment->intro = [NSMutableArray array];
-                segment->found = dispatch_semaphore_create(0);
                 if (segment->candidate && [MXOpening isPossible]) segment->opening = [MXOpening new];
                 [_segments setObject:segment forKey:renderer];
             }
@@ -643,7 +647,6 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
                 measure->soundStart = at;
                 measure->measured = decoded; // undecodable counts as not measured: half a second in
             }
-            dispatch_semaphore_signal(measure->found);
         });
     }
 }
@@ -691,18 +694,6 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     return latest;
 }
 
-// YouTube starts a song as soon as it's loaded, often before it's known where its sound
-// begins: that takes a few hundredths of a second more, and nothing can be heard yet.
-- (void)awaitSoundStartOn:(AVSampleBufferRenderSynchronizer *)sync {
-    MXSegment *segment;
-    @synchronized (self) {
-        if (_change != MXChangeLeaving || _startSeen) return;
-        segment = [self candidateOn:sync];
-        if (!segment || !segment->measuring || segment->measured) return;
-    }
-    dispatch_semaphore_wait(segment->found, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMeasureWait * NSEC_PER_SEC)));
-}
-
 // YouTube starts the next song the moment it's ready, which is up to a second off. When
 // that's early, its clock is set to reach the start exactly when the song is due.
 // Returns whether to set it, from `time` at the host time `at`.
@@ -714,14 +705,27 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     @synchronized (self) {
         if (_change != MXChangeLeaving && _change != MXChangeFading) return NO;
         if (_heldFor > 0 && sync == _heldSync) {
-            if (CMTimeCompare(now, _heldHost) >= 0) return NO; // it has started
-            if (!(rate > 0)) { // it doesn't like to wait: leave it alone from now on
-                _heldFor = 0;
-                _holdBroke = _holdsOff = YES;
+            double left = Seconds(_heldHost) - Seconds(now);
+            if (!(rate > 0)) { // stopped while it waits: by you, or because it doesn't like to wait
+                if (left > 0 && !(_heldLeft > 0)) {
+                    _heldLeft = left;
+                    _heldStopped = Seconds(now);
+                }
                 return NO;
             }
-            if (CMTIME_IS_NUMERIC(*time) && fabs(Seconds(*time) - Seconds(_heldTime)) > 0.01) return NO;
-            _heldAgain++;
+            BOOL moved = CMTIME_IS_NUMERIC(*time) && fabs(Seconds(*time) - Seconds(_heldTime)) > 0.01;
+            if (_heldLeft > 0) {
+                left = _heldLeft;
+                _heldLeft = 0;
+                if (moved) return NO;
+                if (Seconds(now) - _heldStopped < kOwnStop) {
+                    _holdsOff = YES;
+                    Note(@"YouTube stopped the next song while its start was held: starts aren't held any more until the app starts again");
+                    return NO;
+                }
+                _heldHost = CMTimeAdd(now, CMTimeMakeWithSeconds(left, 1000000000)); // you paused: what was left of the wait
+            } else if (moved || !(left > 0)) return NO; // somewhere else, or it has started
+            else _heldAgain++;
             *time = _heldTime;
             *at = _heldHost;
             return YES;
@@ -733,8 +737,10 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
         // The old song's own last moments, on its way out.
         if (sync == _leavingSync && start > oldEnd - 30 && start < oldEnd + 0.3) return NO;
         _startSeen = YES;
+        _startFrom = start;
         double tau = [_tail now] - _leavingOffset, due = mx_next_due(_endOfFade, _fadeLength);
         double wait = mx_start_wait(tau, due, segment ? segment->soundStart - start : NAN);
+        _heldToSound = segment && isfinite(segment->soundStart);
         NSString *why = _holdsOff ? @"it stopped when held before" : !segment ? @"its audio wasn't there yet"
             : segment->last - start < kLeastLoaded ? @"too little of it was loaded" : !(fabsf(rate - 1) < 0.01f) ? @"not at normal speed"
             : !(start >= 0) ? @"its clock is unknown" : !(wait > 0) ? @"it's due already" : nil;
@@ -751,6 +757,35 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
         *at = _heldHost;
         return YES;
     }
+}
+
+// YouTube starts a song with only its first second loaded, and where its sound begins is
+// known a moment later. Its start is still ahead then, so it's moved to fit.
+- (void)moveHeldStart {
+    AVSampleBufferRenderSynchronizer *sync;
+    CMTime time, at;
+    @synchronized (self) {
+        sync = _heldSync;
+        if (_change != MXChangeLeaving || !sync || !(_heldFor > 0) || _heldToSound || _heldLeft > 0) return;
+        MXSegment *segment = [self candidateOn:sync];
+        if (!segment || !(segment->measured || isfinite(segment->soundStart))) return;
+        _heldToSound = YES;
+        CMTime now = CMClockGetTime(CMClockGetHostTimeClock());
+        double soundIn = mx_arrival_target(segment->first, segment->soundStart, segment->measured) - Seconds(_heldTime);
+        double left = Seconds(_heldHost) - Seconds(now);
+        double wait = MAX(kMoveAhead, mx_start_wait([_tail now] - _leavingOffset, mx_next_due(_endOfFade, _fadeLength), soundIn));
+        if (left <= kMoveAhead || fabs(wait - left) < 0.001) return;
+        _heldFor += wait - left;
+        _heldHost = CMTimeAdd(now, CMTimeMakeWithSeconds(wait, 1000000000));
+        _startNote = [_startNote stringByAppendingFormat:@", then %.2f s in all, once its sound was found %.2f s in", _heldFor, soundIn];
+        time = _heldTime;
+        at = _heldHost;
+    }
+    StartAt(sync, 1, time, at);
+    // Set outside the lock, so you may have paused in that very moment: then it stays paused.
+    BOOL stopped;
+    @synchronized (self) { stopped = _heldLeft > 0; }
+    if (stopped) sync.rate = 0;
 }
 
 #pragma mark Deciding
@@ -947,10 +982,13 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
 
 // Called locked.
 - (void)forgetStart {
-    _startSeen = _holdBroke = _inStepOnce = _handedBack = _landed = NO;
+    _startSeen = _heldToSound = _inStepOnce = _handedBack = _landed = _pauseNoted = NO;
     _startNote = nil;
     _heldSync = nil;
-    _heldFor = _carried = _outOfStepAt = _lastStep = 0;
+    _heldFor = _heldLeft = _carried = _lastStep = 0;
+    _pausedAt = _resumedAt = _changeStep = _pausedFor = _lastPause = 0;
+    _tailKeep = _openingKeep = (mx_keep){0};
+    _apart = _startFrom = NAN;
     _heldAgain = 0;
     _opening = nil;
     _openingOf = nil;
@@ -989,9 +1027,9 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
         if (since > kSyncWait) [self abandon:@"our player didn't start"];
         return;
     }
-    double off = [tail offFrom:theirs.timebase];
+    double off = MXClocksApart(tail.synchronizer, theirs);
     // In step; or close enough after every try (a 0.1 s swap that far apart is barely heard).
-    BOOL close = isfinite(off) && (fabs(off) <= MX_SYNC_TOLERANCE || (tries >= kSyncTries && fabs(off) <= kSyncLastChance));
+    BOOL close = isfinite(off) && (fabs(off) <= MX_SYNC_TOLERANCE || (tries >= MX_SYNC_TRIES && fabs(off) <= MX_SYNC_LAST_CHANCE));
     if (close) {
         @synchronized (self) {
             _change = MXChangeSwapping;
@@ -1001,7 +1039,7 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
               off * 1000, tries, tail.timed ? @"timed" : @"plain"]);
         return;
     }
-    if (tries >= kSyncTries || !isfinite(off) || fabs(off) > 0.5) {
+    if (tries >= MX_SYNC_TRIES || !isfinite(off) || fabs(off) > 0.5) {
         [self abandon:[NSString stringWithFormat:@"our player wasn't in step (%.0f ms apart after %d tries)",
                        isfinite(off) ? off * 1000 : NAN, tries]];
         return;
@@ -1092,9 +1130,11 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
         videoId = [_player currentVideoID];
         mediaTime = [_player currentVideoMediaTime];
     } @catch (__unused NSException *e) {}
+    [self moveHeldStart];
     @synchronized (self) {
         tail = _tail;
         BOOL playing = !(_change == MXChangeFading && _inSync && !(_inSync.rate > 0));
+        [self notePause:!playing host:host];
         tau = mx_clock_step(&_clock, [tail now] - _leavingOffset, tail.end - _leavingOffset, host, playing);
         paused = !playing;
         if (_change == MXChangeLeaving) {
@@ -1108,21 +1148,62 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
             if (other && !_incomingId) _incomingId = videoId;
             else if (other && ![videoId isEqualToString:_incomingId]) { done = YES; why = @"stopped: you skipped during the fade"; }
         }
-        if (host - _changeAt > kLongestChange) { done = YES; why = @"ended: took too long"; }
+        if (host - _changeAt - _pausedFor > kLongestChange) { done = YES; why = @"ended: took too long"; }
+        if (_pausedAt && host - _pausedAt > kLongestPause) { done = YES; why = @"ended: paused for long"; }
         change = _change;
         // With our player in it, stepOpening works out YouTube's part.
         if (!done && !(change == MXChangeFading && _opening && _inSync)) _gain = (float)in;
     }
     if (note) Note(note);
     if (!done && change == MXChangeFading) {
-        [self checkLanding:tail];
+        [self stepTail:tail host:host paused:paused];
+        [self checkLanding:tail host:host];
         BOOL ours = [self stepOpening:in at:tau host:host paused:paused];
         done = !ours && out <= 0 && in >= 1;
     }
     if (done) { [self finish:why]; return; }
-    [tail setPaused:paused];
     [tail setGain:out];
     [self applyGain];
+}
+
+// Keeps count of pauses, so they don't count as part of the change. Called locked.
+- (void)notePause:(BOOL)paused host:(CFTimeInterval)host {
+    if (paused) {
+        if (!_pausedAt) _pausedAt = host;
+        else _pausedFor += host - _changeStep;
+    } else if (_pausedAt) {
+        _lastPause = host - _pausedAt;
+        _pausedAt = 0;
+        _resumedAt = host;
+        _pauseNoted = NO;
+        _tailKeep = _openingKeep = (mx_keep){0};
+    }
+    _changeStep = host;
+}
+
+// The old song pauses with the next one, and goes on exactly as far from it as it was:
+// two players started again one after the other can be a quarter of a second off.
+- (void)stepTail:(MXTail *)tail host:(CFTimeInterval)host paused:(BOOL)paused {
+    if (paused) { [tail setPaused:YES]; return; }
+    AVSampleBufferRenderSynchronizer *theirs;
+    double apart, off;
+    mx_keep_action action = MX_KEEP_FINE;
+    BOOL running = tail.synchronizer.rate > 0;
+    NSString *note = nil;
+    @synchronized (self) {
+        theirs = _inSync;
+        off = running && theirs.rate > 0 ? MXClocksApart(tail.synchronizer, theirs) : NAN;
+        if (!isfinite(_apart)) _apart = off;
+        apart = _apart;
+        if (_resumedAt && running && isfinite(apart)) action = mx_keep_step(&_tailKeep, off - apart, host);
+        if (_resumedAt && !_pauseNoted && host - _resumedAt > kAfterPause) {
+            _pauseNoted = YES;
+            note = [NSString stringWithFormat:@"went on after a pause of %.1f s: the old song %.1f ms from its place%@", _lastPause, (off - apart) * 1000,
+                    _opening && !_handedBack ? [NSString stringWithFormat:@", our player for the next one %.1f ms", [_opening offFrom:theirs] * 1000] : @""];
+        }
+    }
+    if ((!running || action == MX_KEEP_ALIGN) && !MXFollowClock(tail.synchronizer, theirs, apart, kCMTimeInvalid)) [tail setPaused:NO];
+    if (note) Note(note);
 }
 
 // Whether the next song is in, at `tau` on the change's clock. If so, plans the
@@ -1140,10 +1221,12 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     NSString *how = nil;
     if (latest) {
         AVSampleBufferRenderSynchronizer *sync = [self synchronizerFor:on];
-        double clock = Seconds(sync.currentTime);
+        double clock = MXClockNow(sync);
+        BOOL moving = _heldFor > 0 && !_heldToSound && (latest->measured || isfinite(latest->soundStart)); // its start is about to be moved
         // Known before its sound starts, so everything can be set to that moment.
-        double left = sync.rate > 0 ? mx_arrives_in(clock, latest->first, latest->soundStart, latest->measured) : NAN;
+        double left = sync.rate > 0 && !moving ? mx_arrives_in(clock, latest->first, latest->soundStart, latest->measured) : NAN;
         if (isfinite(left)) {
+            if (isfinite(_startFrom)) left = MAX(left, _startFrom - clock);
             soundAgo = -left;
             firstAgo = clock - latest->first;
             inSync = sync;
@@ -1177,8 +1260,7 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     _inSync = inSync;
     double early = mx_next_due(_endOfFade, _fadeLength) - arrive;
     if (_startNote) how = [how stringByAppendingFormat:@"; %@", _startNote];
-    if (_holdBroke) how = [how stringByAppendingString:@", but YouTube stopped it then"];
-    else if (_heldAgain) how = [how stringByAppendingFormat:@", YouTube started it %d more times", _heldAgain];
+    if (_heldAgain) how = [how stringByAppendingFormat:@", YouTube started it %d more times", _heldAgain];
     return [NSString stringWithFormat:@"next song in %.0f ms after the handover (lead was %.0f ms; %@); %@ by %.2f s, rises over %.1f s, change %.1f s",
             latency * 1000, lead * 1000, how, early >= 0 ? @"early" : @"late", fabs(early), _plan.inLength,
             MAX(_plan.outFrom + _plan.outLength, _plan.inFrom + _plan.inLength) - MIN(_plan.outFrom, _plan.inFrom)];
@@ -1198,14 +1280,15 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
 }
 
 // Once: how far from its moment the next song's sound really started.
-- (void)checkLanding:(MXTail *)tail {
+- (void)checkLanding:(MXTail *)tail host:(CFTimeInterval)host {
     double off;
     @synchronized (self) {
         AVSampleBufferRenderSynchronizer *theirs = _inSync;
-        if (_landed || !tail || !theirs || !isfinite(_soundAt) || !(theirs.rate > 0) || Seconds(theirs.currentTime) < _soundAt + 0.1) return;
+        if (_landed || !tail || !theirs || !isfinite(_soundAt) || !(theirs.rate > 0) || MXClockNow(theirs) < _soundAt + 0.1) return;
+        if (_resumedAt && host - _resumedAt < kAfterPause) return; // still going back to its place
         _landed = YES;
         // Where the old song was when the new one's sound started, against where it should have been.
-        off = [tail offFrom:theirs.timebase] - _leavingOffset + _soundAt - mx_next_due(_endOfFade, _fadeLength);
+        off = MXClocksApart(tail.synchronizer, theirs) - _leavingOffset + _soundAt - mx_next_due(_endOfFade, _fadeLength);
     }
     Note([NSString stringWithFormat:@"the next song's sound started %.1f ms %@ its moment", fabs(off) * 1000, off < 0 ? @"before" : @"after"]);
 }
@@ -1217,13 +1300,16 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     MXOpening *opening;
     AVSampleBufferRenderSynchronizer *theirs;
     double from, length, carried, soundAt;
+    BOOL gone;
     float base;
     BOOL handedBack, inStepOnce, start = NO;
     CFTimeInterval passed;
     @synchronized (self) {
         opening = _opening;
         theirs = _inSync;
-        if (!opening || !theirs) return NO;
+        if (!opening) return NO;
+        gone = !theirs;
+        if (gone) _opening = nil;
         start = !_lastStep;
         passed = start ? 0 : host - _lastStep;
         _lastStep = host;
@@ -1236,31 +1322,36 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
         NSNumber *wanted = _openingOf ? [_wanted objectForKey:_openingOf] : nil;
         base = wanted ? wanted.floatValue : 1;
     }
-    double clock = Seconds(theirs.currentTime);
+    if (gone) { // nothing left to be in step with, and its new player has the sound already
+        [opening stop];
+        Note(@"its bass isn't held back any more: YouTube changed its player");
+        return NO;
+    }
+    double clock = MXClockNow(theirs);
     if (start) [opening startWith:theirs risingFrom:clock + from - tau over:length];
     if (paused) {
         [opening pause];
-        @synchronized (self) { _gain = (float)((1 - carried) * in); _outOfStepAt = 0; }
+        @synchronized (self) { _gain = (float)((1 - carried) * in); }
         return YES;
     }
     NSString *note = nil, *trouble = nil;
     double off = NAN;
     if (opening.state == MXOpeningFailed) trouble = opening.trouble ?: @"it failed";
     else if (opening.state == MXOpeningPlaying && !handedBack) {
-        if (!opening.isUnderway) [opening resumeWith:theirs];
-        else off = [opening offFrom:theirs.timebase];
+        if (!opening.isUnderway) [opening alignWith:theirs];
+        else off = [opening offFrom:theirs];
         if (clock > soundAt + 0.2 && ![opening hasSoundAt:clock + 0.05]) trouble = @"it ran out of sound";
     }
     BOOL inStep = isfinite(off) && fabs(off) <= MX_SYNC_TOLERANCE;
+    mx_keep_action keep = MX_KEEP_FINE;
     BOOL whole = [opening isWholeAt:clock];
     @synchronized (self) {
-        if (inStep || opening.state != MXOpeningPlaying) _outOfStepAt = 0;
-        else if (!_outOfStepAt) _outOfStepAt = host;
-        else if (!handedBack && host - _outOfStepAt > kOutOfStep)
-            trouble = trouble ?: [NSString stringWithFormat:@"it wasn't in step (%.0f ms apart)", off * 1000];
+        if (opening.isUnderway && !handedBack) keep = mx_keep_step(&_openingKeep, off, host);
+        if (keep == MX_KEEP_GIVE_UP) trouble = trouble ?: [NSString stringWithFormat:@"it wasn't in step (%.0f ms apart)", off * 1000];
         // Never took over in the time it had: the song goes on as it is.
         if (!inStepOnce && !trouble && clock > soundAt + length / 2) trouble = @"it wasn't ready in time";
     }
+    if (keep == MX_KEEP_ALIGN) [opening alignWith:theirs];
     if (!handedBack && (trouble || whole)) {
         handedBack = YES;
         note = trouble ? [NSString stringWithFormat:@"its bass isn't held back%@: %@", inStepOnce ? @" any more" : @"", trouble]

@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 #import "Headers/YTPlayerViewController.h"
 #import "Musicx/MXProbe.h"
+#import "Musicx/MXSmoothChanges.h"
 #import "AIPlaylist/YTMUSongFeatures.h"
 
 // Temporary test build. While songs play, writes down how YouTube Music gets
@@ -27,6 +28,14 @@ static dispatch_queue_t ProbeQueue(void) {
     return q;
 }
 
+// The newest lines of a log, at most `most` bytes, from the start of a line.
+static NSData *NewestLines(NSData *log, NSUInteger most) {
+    if (log.length <= most) return log;
+    NSUInteger from = log.length - most;
+    NSRange end = [log rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(from - 1, most + 1)];
+    return end.location == NSNotFound ? [NSData data] : [log subdataWithRange:NSMakeRange(end.location + 1, log.length - end.location - 1)];
+}
+
 static void ProbeLog(NSString *line) {
     if (!line.length) return;
     NSString *stamp = [NSDateFormatter localizedStringFromDate:[NSDate date] dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle];
@@ -35,7 +44,8 @@ static void ProbeLog(NSString *line) {
         NSString *path = MXProbeLogPath();
         NSFileManager *fm = [NSFileManager defaultManager];
         if (![fm fileExistsAtPath:path]) [fm createFileAtPath:path contents:nil attributes:nil];
-        if ([[fm attributesOfItemAtPath:path error:nil] fileSize] > kMaxBytes) return;
+        if ([[fm attributesOfItemAtPath:path error:nil] fileSize] > kMaxBytes)
+            [NewestLines([NSData dataWithContentsOfFile:path], kMaxBytes / 2) writeToFile:path atomically:YES];
         NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:path];
         if (!h) return;
         @try { [h seekToEndOfFile]; [h writeData:data]; } @catch (__unused NSException *e) {}
@@ -205,6 +215,7 @@ static NSString *FourCC(FourCharCode c) {
 %hook AVSampleBufferAudioRenderer
 - (void)enqueueSampleBuffer:(CMSampleBufferRef)buffer {
     %orig;
+    if ([MXSmoothChanges isOurs:self]) return;
     CMFormatDescriptionRef desc = buffer ? CMSampleBufferGetFormatDescription(buffer) : NULL;
     NSString *codec = desc ? FourCC(CMFormatDescriptionGetMediaSubType(desc)) : @"?";
     if (ProbeFirst([@"renderer:" stringByAppendingString:codec])) {
@@ -223,26 +234,20 @@ static NSString *FourCC(FourCharCode c) {
 }
 %end
 
-// Player classes the app has, by name.
-static void ProbeClasses(void) {
-    NSArray *words = @[@"HAM", @"Sabr", @"SABR", @"ServerAbr", @"Onesie", @"MLAV", @"AudioRenderer", @"Cronet"];
-    unsigned int n = 0;
-    Class *classes = objc_copyClassList(&n);
-    NSMutableArray *hits = [NSMutableArray array];
-    for (unsigned int i = 0; i < n; i++) {
-        NSString *name = NSStringFromClass(classes[i]);
-        for (NSString *w in words) if ([name rangeOfString:w].location != NSNotFound) { [hits addObject:name]; break; }
-    }
-    free(classes);
-    [hits sortUsingSelector:@selector(compare:)];
-    NSArray *shown = hits.count > 120 ? [hits subarrayWithRange:NSMakeRange(0, 120)] : hits;
-    ProbeLog([NSString stringWithFormat:@"Player classes (%lu): %@", (unsigned long)hits.count, [shown componentsJoinedByString:@", "]]);
+// Each new build starts a new log.
+static void ProbeStartOver(void) {
+    static NSString *const key = @"MusicxTestLogBuild";
+    NSString *build = @__DATE__ " " __TIME__;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([build isEqualToString:[defaults stringForKey:key]]) return;
+    [defaults setObject:build forKey:key];
+    dispatch_async(ProbeQueue(), ^{ [[NSFileManager defaultManager] removeItemAtPath:MXProbeLogPath() error:nil]; });
 }
 
 %ctor {
+    ProbeStartOver();
     NSDictionary *info = [NSBundle mainBundle].infoDictionary;
     ProbeLog([NSString stringWithFormat:@"--- YouTube Music %@ (%@), iOS %@ ---", info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"], [NSProcessInfo processInfo].operatingSystemVersionString]);
     [YTMUFeatureStore setTimingNote:ProbeTiming];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ ProbeClasses(); });
     %init;
 }

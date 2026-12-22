@@ -1,12 +1,12 @@
 #import "MXOpening.h"
 #import <objc/message.h>
 #import "MXBuffers.h"
+#import "MXClocks.h"
 #import "MXSmoothChanges.h"
 #import "../AIPlaylist/MusicModel/mx_sweep.h"
 
 static const double kMostKept = 15;      // seconds of the song taken in before it starts
 static const double kPastTheRise = 2.0;  // decoded past the end of the filter: time to move the sound over
-static const double kStartAhead = 0.12;  // the start is set this far ahead, so both players get there
 static const double kLargestGap = 0.02;  // buffers further apart than this don't belong together
 
 static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds(t) : NAN; }
@@ -188,27 +188,15 @@ static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds
         [self->_waiting removeAllObjects];
         if (self.stopped) { [self silence]; return; }
         if (self.state == MXOpeningFailed) return;
-        if (![self alignWith:theirs]) { [self fail:@"our player couldn't be started in step"]; return; }
+        if (![self followClockOf:theirs]) { [self fail:@"our player couldn't be started in step"]; return; }
         self.state = MXOpeningPlaying;
     });
 }
 
-// Sets our clock to YouTube's from a moment just ahead. Ours never starts below the
-// song's first frame, so while YouTube's start is held, ours waits with it.
-- (BOOL)alignWith:(AVSampleBufferRenderSynchronizer *)theirs {
-    CMTimebaseRef timebase = theirs.timebase;
-    if (!timebase || !(theirs.rate > 0) || !CMTIME_IS_NUMERIC(_origin)) return NO;
-    CMClockRef host = CMClockGetHostTimeClock();
-    CMTime at = CMTimeAdd(CMClockGetTime(host), CMTimeMakeWithSeconds(kStartAhead, 1000000000));
-    CMTime time = CMSyncConvertTime(at, host, timebase);
-    if (!CMTIME_IS_NUMERIC(time)) return NO;
-    if (CMTimeCompare(time, _origin) < 0) {
-        time = _origin;
-        at = CMSyncConvertTime(time, timebase, host);
-        if (!CMTIME_IS_NUMERIC(at)) return NO;
-    }
-    ((void (*)(id, SEL, float, CMTime, CMTime))objc_msgSend)(self.synchronizer, @selector(setRate:time:atHostTime:), 1.0f, time, at);
-    return YES;
+// Ours never starts below the song's first frame, so while YouTube's start is held, ours
+// waits with it.
+- (BOOL)followClockOf:(AVSampleBufferRenderSynchronizer *)theirs {
+    return CMTIME_IS_NUMERIC(_origin) && MXFollowClock(self.synchronizer, theirs, 0, _origin);
 }
 
 - (BOOL)isUnderway {
@@ -216,23 +204,17 @@ static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds
     return self.state == MXOpeningPlaying && ours.rate > 0;
 }
 
-- (double)offFrom:(CMTimebaseRef)theirs {
-    CMTimebaseRef ours = self.synchronizer.timebase;
-    if (!theirs || !ours) return NAN;
-    CMClockRef host = CMClockGetHostTimeClock();
-    CMTime now = CMClockGetTime(host);
-    return Seconds(CMSyncConvertTime(now, host, ours)) - Seconds(CMSyncConvertTime(now, host, theirs));
-}
+- (double)offFrom:(AVSampleBufferRenderSynchronizer *)theirs { return MXClocksApart(self.synchronizer, theirs); }
 
 - (BOOL)isWholeAt:(double)clock { return clock >= self.wholeFrom; }
 - (BOOL)hasSoundAt:(double)clock { return clock < self.soundTo; }
 - (void)setVolume:(float)volume { self.renderer.volume = volume; }
 - (void)pause { if (self.synchronizer.rate > 0) self.synchronizer.rate = 0; }
 
-- (void)resumeWith:(AVSampleBufferRenderSynchronizer *)theirs {
+- (void)alignWith:(AVSampleBufferRenderSynchronizer *)theirs {
     dispatch_async(_queue, ^{
-        if (self.stopped || self.state != MXOpeningPlaying || self.synchronizer.rate > 0) return;
-        if (![self alignWith:theirs]) [self fail:@"our player couldn't be started in step again"];
+        if (self.stopped || self.state != MXOpeningPlaying) return;
+        if (![self followClockOf:theirs]) [self fail:@"our player couldn't be started in step again"];
     });
 }
 

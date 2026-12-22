@@ -389,23 +389,48 @@ the song before it.
 **The quiet overlap was still too much on a phone.** The next song came in up to 0.9 s from
 where it was planned, almost half a beat off in the pair that was tried, with both basses
 playing. A beat-matched mix replaces it (`docs/superpowers/plans/musicx-backlog.md`,
-section 12). Its first step is built, and not tried on a phone yet:
+section 12). Its first step was tried on a phone (below), and put right after it:
 
 - **YouTube's start is held.** The next song is asked for 0.4 s sooner than it needs. When
   YouTube starts its player, the start is set to an exact moment instead
   (`setRate:time:atHostTime:`), so the song's sound begins right when it's due. It's held
-  1.5 s at most. If YouTube stops the player meanwhile, nothing is held until the app
-  starts again.
+  1.5 s at most. YouTube has only 1 s of the song loaded then, so where its sound begins is
+  found a moment later, and the start is moved to fit while it's still ahead. If YouTube
+  stops the player by itself meanwhile (it starts it again within half a second), nothing is
+  held until the app starts again; if you paused, what was left of the wait is kept.
 - **The next song's bass is held back while it rises.** YouTube's own sound can only be made
   louder or quieter. So its first seconds are decoded and filtered (24 dB per octave, from
   1,600 down to 25 Hz over the rise), and play on a player of our own, in step with
   YouTube's silent one. Two seconds after the rise the filter has blended out and both sound
   the same, so the sound moves back to YouTube's over 0.1 s. If anything goes wrong, it
   moves back at once and the change goes on as before.
+- **After a pause both songs go on exactly as they were.** Our players start again timed
+  against YouTube's clock, are checked, and set right if they're more than 10 ms off for
+  0.1 s (3 tries, then up to 30 ms is good enough). A pause doesn't count towards the
+  longest a change may take (20 s); paused for over 5 minutes, the change ends.
 - Both need iOS 14.5. In a simulated player the next song's sound lands on its moment, and the
   quieter of the two basses is always at least 31 dB down (9 before).
 
-Each change writes lines to the test log ("Smooth change: …"), with no song names or ids:
+**What the phone log of that first step showed** (four changes):
+
+- Holding works: YouTube started the next song 0.9 to 1.0 s early every time, was held, and
+  never objected. Our player took the sound over and gave it back 0.0 ms apart.
+- The sound was still 243 to 303 ms late. YouTube starts a song with 1.0 s of it loaded, but
+  where its sound begins was only measured at 2.5 s, so the song's own quiet start wasn't
+  counted. The measurement was ready about 60 ms after YouTube's start, long before the held
+  start came. Now the start is moved then.
+- While a start is held, a player's `currentTime` stands still at the start instead of
+  counting up to it. So the fade was planned about half a second early and the bass came back
+  late. The clock is now worked out from the player's timebase, which does count.
+- In two of the four, our players didn't fit YouTube's any more part-way through (21 ms apart
+  in one; the other ended without a word). Both look like a pause, after which nothing was
+  lined up again; the log didn't record pauses. It does now, and says so when YouTube changes
+  its player.
+- The fixes pass in the simulated player, changed to behave like that phone. Not confirmed on a
+  phone yet.
+
+Each change writes lines to the test log ("Smooth change: …"), with no song names or ids. Each
+new build starts a new log; when one gets too long, its oldest lines go:
 
 - the handover: where in the song, when the next song is due, the lead, how long YouTube was
   held back, the fade, how much of its own fade-out is left out, the silence cut, and how far ahead YouTube had loaded, and how long before the end all of it was;
@@ -418,6 +443,7 @@ Each change writes lines to the test log ("Smooth change: …"), with no song na
   meanwhile, and how many milliseconds from its moment the sound really began;
 - when our player took the next song over and gave it back, how far apart the two were,
   how the decoding went, or why the bass wasn't held back;
+- after a pause: how long it was, and how far both songs are from their place;
 - why a song was left alone, or why a change stopped.
 
 What the log settled: the two players line up (timed start); YouTube takes about 1 to
