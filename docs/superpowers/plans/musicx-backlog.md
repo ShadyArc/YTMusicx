@@ -6,7 +6,7 @@ gets its own design and plan before any code.
 **Built:** the music model on the phone (6a), with the right song first (6.1) and
 most-played first (7). Plan: `2026-12-09-music-model.md`.
 
-**Built:** section 8, batches 1 and 2 (8.3, 8.9, 8.2, 8.1, 8.6a; 8.5, 8.4, 8.7a, 8.8, 8.10), 8.7b and 8.11, smooth song changes like Apple Music's, rebuilt to hand over in step (confirmed by a phone's test log), then given a slow fade with only a quiet overlap, picked by ear from samples (`docs/research/apple-music-transitions.md`, section 7; the quiet overlap is not tried on a phone yet), playing from the studio without saving, with the profile picture in the studio, and the "Your Musicx" page the picture opens, with Listening, AI, Library and Settings tabs (not tried on a phone yet). **Next:** 8.6b.
+**Built:** section 8, batches 1 and 2 (8.3, 8.9, 8.2, 8.1, 8.6a; 8.5, 8.4, 8.7a, 8.8, 8.10), 8.7b and 8.11, smooth song changes like Apple Music's, rebuilt to hand over in step (confirmed by a phone's test log), then given a slow fade with only a quiet overlap, picked by ear from samples (`docs/research/apple-music-transitions.md`, section 7; the quiet overlap is not tried on a phone yet), playing from the studio without saving, with the profile picture in the studio, and the "Your Musicx" page the picture opens, with Listening, AI, Library and Settings tabs (not tried on a phone yet). **Next:** section 12, then 8.6b.
 
 **Checked against the music model:** what's still worth doing on top of it.
 
@@ -412,3 +412,50 @@ add the checks back (a song counts once two phones agree; a limit per phone).
 - Service: Supabase.
 - The live shared lookup: yes, plus the snapshot shipped in each build.
 - The question defaults to yes (sharing is on unless the person says no).
+
+## 12. Beat-matched song changes (agreed 2026-12-22, being built)
+
+The quiet overlap (`docs/research/apple-music-transitions.md`, section 7) was tried on a
+phone: still too much overlap. The cause was measured: the next song came in almost half
+a beat off, close to the worst spot. Samples made from real songs led to this, picked by ear.
+
+**The mix, when both songs have a steady beat and their speeds are within 6%** (half and
+double speed count as the same):
+- 8 seconds, really 4 bars (16 beats) at the next song's speed, starting on a bar line of
+  both songs and ending at the last bar line before the old song's loud part ends.
+- The old song's speed eases to the next song's over the 8 beats before the mix, by
+  resampling (its pitch moves with it: at most a semitone, usually far less).
+- Volume: the old song follows cos(t·π/2), the next one sin(t·π/2), t from 0 to 1.
+- Filters, both 24 dB per octave: a low-pass on the old song from 20,000 to 200 Hz, a
+  high-pass on the next one from 2,000 to 20 Hz. The cutoff is start × 0.01^g with
+  g = 1 / (1 + e^(−6(t − 0.5))). So the two basses are never loud together.
+- After the mix the high-pass blends out, so the next song plays untouched.
+
+**A long quiet opening** (four bars in a row only come within 4 dB of the song's usual
+level later on, at most 45 s in): the next song starts partway in, so that point lands
+exactly where the old song ends.
+
+**Everything else gets a short fade:** the next song's first bar lands on the old song's
+last bar line. The old one eases down 4 dB over the 4 beats before it, its bass goes in the
+last beat, and it trails off under the next song over 2.5 s. Measured on four pairs, two
+or three of them still dip about 7 dB: tune that first.
+
+**Finding the beats:** Beat This! (CPJKU, MIT licence), its full model (78 MB). The small
+one (8 MB) found the beats too, but got the bar wrong at the end of one song. Beats come
+from the model; the exact line is fitted to them and tuned on the drum hits (1.5 to 9 kHz),
+never on the kick's low boom, which sits up to 80 ms late.
+
+**Left out:** a trained DJ model (DJtransGAN). With the same beat matching, the filters
+above measured equal or better, and saved about 70 MB. Their idea came from how other
+players describe their crossfades; no code is copied.
+
+**How often:** of 56 pairs from eight very different songs, 8 were close enough in speed.
+Similar songs next to each other in a playlist would raise that a lot.
+
+**Steps:**
+1. Test build: the next song's opening plays on our own player with its bass held back,
+   then moves to YouTube's; and YouTube's start is held to an exact moment. The test log
+   says how exact.
+2. The beat finder on the phone.
+3. The mix and the short fade.
+4. Similar songs next to each other in playlists.
