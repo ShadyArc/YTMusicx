@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "YTMUInnerTube.h"
+#import "YTMUAccount.h"
 
 // How a song was really listened to, per song, built from what this tweak
 // sees while the app plays. YouTube Music's own history only says a song was
@@ -38,10 +39,11 @@ FOUNDATION_EXPORT YTMUDayPart YTMUDayPartAt(NSTimeInterval time);
 // Posted on the main queue each time a play is recorded.
 extern NSString *const YTMUListenLogDidRecordNotification;
 
-@interface YTMUListenLog : NSObject
-+ (instancetype)shared;
+// One per account: each has its own listens (listens.json in its place).
+@interface YTMUListenLog : NSObject <YTMUPersonal>
++ (instancetype)shared; // of the account signed in
 
-// The user can turn listening tracking off in Musicx Settings. Off: nothing is
+// The user can turn listening tracking off in Musicx Settings, for the whole phone. Off: nothing is
 // recorded, and what was recorded is still used until cleared.
 + (BOOL)isEnabled;
 + (void)setEnabled:(BOOL)enabled;

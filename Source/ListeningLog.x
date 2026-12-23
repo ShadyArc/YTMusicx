@@ -61,5 +61,6 @@ static void YTMUNoteTime(YTPlayerViewController *player) {
 // Part of Musicx, so it doesn't follow YTMusicUltimate's master switch.
 // Turned off in Musicx Settings (YTMUListenLog then records nothing).
 %ctor {
+    [YTMUAccount alwaysTell:[YTMUListenLog class]]; // what it kept before a sign-in was checked goes to whose it was
     %init;
 }

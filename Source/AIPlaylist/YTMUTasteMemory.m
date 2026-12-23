@@ -3,24 +3,23 @@
 static const NSUInteger kMaxSessions = 30;
 
 @interface YTMUTasteMemory ()
+@property (nonatomic, strong) YTMUAccountPlace *place;
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *mutableSessions;
 @end
 
 @implementation YTMUTasteMemory
 
-+ (instancetype)shared {
-    static YTMUTasteMemory *shared;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ shared = [YTMUTasteMemory new]; [shared load]; });
-    return shared;
++ (instancetype)shared { return [[YTMUAccount shared].place personal:self]; }
+
+- (instancetype)initWithPlace:(YTMUAccountPlace *)place {
+    if ((self = [super init])) {
+        _place = place;
+        [self load];
+    }
+    return self;
 }
 
-- (NSString *)path {
-    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
-                     stringByAppendingPathComponent:@"YTMUAIPlaylist"];
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-    return [dir stringByAppendingPathComponent:@"memory.json"];
-}
+- (NSString *)path { return [self.place pathFor:@"memory.json"]; }
 
 - (void)load {
     NSData *data = [NSData dataWithContentsOfFile:[self path]];
@@ -35,6 +34,7 @@ static const NSUInteger kMaxSessions = 30;
 }
 
 - (void)save {
+    if (![self path]) return; // signed out
     NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"sessions": self.mutableSessions} options:0 error:nil];
     [data writeToFile:[self path] options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
 }

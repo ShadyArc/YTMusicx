@@ -26,7 +26,10 @@ NSString *const YTMUListenLogDidRecordNotification = @"YTMUListenLogDidRecordNot
 @property (nonatomic) BOOL curEnding;          // a smooth change is leaving it: moves near its end aren't yours
 @property (nonatomic) NSTimeInterval curStartedAt, curLastTick;
 @property (nonatomic) BOOL curStartedByUser;   // previous song was cut short, so this one was chosen/skipped to
-// Presence.
+@property (nonatomic) BOOL curUnsure;          // it started before the sign-in in use was checked
+@property (nonatomic, copy) NSString *passing; // the last account's song, still playing after the switch
+@property (nonatomic, strong) YTMUAccountPlace *place;
+// Presence: about the phone, so the same for every account.
 @property (nonatomic) NSTimeInterval lastInteraction;
 @property (nonatomic) NSUInteger autoChain;     // songs that ended on their own since the last interaction
 @property (nonatomic) BOOL deviceLocked;
@@ -56,17 +59,78 @@ static int sEnabled = -1; // -1 = not read yet
     sEnabled = enabled ? 1 : 0;
 }
 
-+ (instancetype)shared {
-    static YTMUListenLog *s; static dispatch_once_t once;
-    dispatch_once(&once, ^{ s = [YTMUListenLog new]; [s load]; [s observe]; });
-    return s;
++ (instancetype)shared { return [[YTMUAccount shared].place personal:self]; }
+
+- (instancetype)initWithPlace:(YTMUAccountPlace *)place {
+    if ((self = [super init])) {
+        _place = place;
+        [self load];
+        [self observe];
+    }
+    return self;
 }
 
-- (NSString *)path {
-    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
-                     stringByAppendingPathComponent:@"YTMUAIPlaylist"];
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-    return [dir stringByAppendingPathComponent:@"listens.json"];
+static NSTimeInterval sLastInteraction;
+static NSUInteger sAutoChain;
+static BOOL sDeviceLocked;
+- (NSTimeInterval)lastInteraction { return sLastInteraction; }
+- (void)setLastInteraction:(NSTimeInterval)t { sLastInteraction = t; }
+- (NSUInteger)autoChain { return sAutoChain; }
+- (void)setAutoChain:(NSUInteger)n { sAutoChain = n; }
+- (BOOL)deviceLocked { return sDeviceLocked; }
+- (void)setDeviceLocked:(BOOL)locked { sDeviceLocked = locked; }
+
+- (NSString *)path { return [self.place pathFor:@"listens.json"]; }
+
+#pragma mark - Accounts
+
+// Plays kept while it wasn't known who was signed in ("w") were theirs, or go to whose they were.
+- (void)accountConfirmed:(YTMUAccountPlace *)place {
+    if (!self.place.name) return; // signed out: nothing was kept
+    BOOL same = place == self.place;
+    NSMutableArray<NSMutableDictionary *> *moved = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSArray *> *names = [NSMutableDictionary dictionary];
+    NSDictionary *current = nil;
+    NSString *passing = nil;
+    @synchronized (self) {
+        for (NSMutableDictionary *p in self.plays) if (p[@"w"]) { [p removeObjectForKey:@"w"]; [moved addObject:p]; }
+        if (same) {
+            self.curUnsure = NO;
+        } else {
+            [self.plays removeObjectsInArray:moved]; // equal plays are the same play
+            if (self.curId && self.curUnsure) {
+                current = [self dictionaryWithValuesForKeys:CurrentKeys()];
+                self.curId = nil;
+            } else passing = self.curId;
+            for (NSString *vid in [[moved valueForKey:@"v"] arrayByAddingObjectsFromArray:current ? @[current[@"curId"]] : @[]])
+                if (self.details[vid]) names[vid] = self.details[vid];
+            if (moved.count) [self rebuildStats];
+        }
+        if (moved.count) self.unsaved++;
+    }
+    if (!same) [(YTMUListenLog *)[place personal:[self class]] take:moved names:names current:current passing:passing];
+    if (moved.count) [self save];
+}
+
+static NSArray<NSString *> *CurrentKeys(void) {
+    return @[@"curId", @"curDuration", @"curLastPos", @"curListened", @"curSeeks", @"curEnding", @"curStartedAt", @"curLastTick", @"curStartedByUser"];
+}
+
+- (void)take:(NSArray<NSMutableDictionary *> *)plays names:(NSDictionary<NSString *, NSArray *> *)names current:(NSDictionary *)current passing:(NSString *)passing {
+    @synchronized (self) {
+        [self.plays addObjectsFromArray:plays];
+        [self.details addEntriesFromDictionary:names];
+        if (current) [self setValuesForKeysWithDictionary:current];
+        self.curUnsure = NO;
+        self.passing = passing;
+        if (plays.count) [self rebuildStats];
+    }
+    if (plays.count) [self save];
+}
+
+- (void)accountLeft {
+    @synchronized (self) { [self finishCurrentAt:[[NSDate date] timeIntervalSince1970] leaving:YES]; }
+    [self save];
 }
 
 - (void)load {
@@ -98,8 +162,10 @@ static int sEnabled = -1; // -1 = not read yet
         root = @{@"plays": [[NSArray alloc] initWithArray:self.plays copyItems:YES], @"details": [self.details copy], @"trying": [self.tryingOut copy]};
         self.unsaved = 0;
     }
+    NSString *path = [self path];
+    if (!path) return;
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
-    [data writeToFile:[self path] options:NSDataWritingAtomic error:nil];
+    [data writeToFile:path options:NSDataWritingAtomic error:nil];
 }
 
 - (void)observe {
@@ -205,12 +271,16 @@ YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
 #pragma mark - Player
 
 - (void)playerAt:(double)position duration:(double)duration videoId:(NSString *)videoId {
-    if (![YTMUListenLog isEnabled] || videoId.length != 11 || !isfinite(position)) return;
+    if (![YTMUListenLog isEnabled] || !self.place.name || videoId.length != 11 || !isfinite(position)) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     @synchronized (self) {
+        if (self.passing) {
+            if ([videoId isEqualToString:self.passing] && position > 10) return; // unless it plays again from the start
+            self.passing = nil;
+        }
         if (![videoId isEqualToString:self.curId]) {
             BOOL previousCutShort = self.curId && !(self.curDuration > 0 && self.curLastPos >= self.curDuration - kEndSlack);
-            [self finishCurrentAt:now];
+            [self finishCurrentAt:now leaving:NO];
             self.curId = videoId;
             self.curDuration = duration;
             self.curLastPos = position;
@@ -220,6 +290,7 @@ YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
             self.curStartedAt = now;
             self.curLastTick = now;
             self.curStartedByUser = previousCutShort;
+            self.curUnsure = ![YTMUAccount shared].confirmed;
             return;
         }
         if (duration > 0) self.curDuration = duration;
@@ -255,7 +326,8 @@ YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
     }
 }
 
-- (void)finishCurrentAt:(NSTimeInterval)now {
+// leaving: another account is signed in now. Cut short by that, the song wasn't skipped.
+- (void)finishCurrentAt:(NSTimeInterval)now leaving:(BOOL)leaving {
     if (!self.curId) return;
     double duration = self.curDuration, listened = self.curListened;
     BOOL finished = duration > 0 && self.curLastPos >= duration - kEndSlack;
@@ -269,11 +341,13 @@ YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
     else if (self.curSeeks >= 2 && (duration <= 0 || listened < duration * 0.6)) kind = @"sampled";
     else if (finished || (duration > 0 && listened >= duration * kFullFraction)) kind = @"full";
     else kind = @"partial";
+    if (leaving && [kind isEqualToString:@"skip"]) { self.curId = nil; return; }
 
     NSMutableDictionary *play = [@{@"v": self.curId, @"t": @(self.curStartedAt), @"k": kind,
                                    @"l": @((int)listened), @"d": @((int)duration), @"u": @(self.curStartedByUser)} mutableCopy];
     NSNumber *marked = self.tryingOut[self.curId];
     if (marked && now - marked.doubleValue <= kTryingOutFor) play[@"y"] = @YES;
+    if (self.curUnsure) play[@"w"] = @YES;
     [self.plays addObject:play];
 
     // Falling asleep isn't noticed until a few songs in: mark the earlier
@@ -317,7 +391,7 @@ static NSString *CleanAuthor(NSString *author) {
 }
 
 - (BOOL)needsDetailsFor:(NSString *)videoId {
-    if (![YTMUListenLog isEnabled] || videoId.length != 11) return NO;
+    if (![YTMUListenLog isEnabled] || !self.place.name || videoId.length != 11) return NO;
     @synchronized (self) {
         if (self.details[videoId]) return NO;
         // The player may still describe the previous song for a moment: try a few times per song.
