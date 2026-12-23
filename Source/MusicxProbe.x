@@ -60,17 +60,67 @@ static void ProbeLog(NSString *line) {
 
 void MXProbeNote(NSString *line) { ProbeLog(line); }
 
+// The app's own classes about accounts, and what they can be asked: names only.
 void MXProbeAccountClasses(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        unsigned int n = 0;
-        const char **names = objc_copyClassNamesForImage([NSBundle mainBundle].executablePath.fileSystemRepresentation, &n);
-        NSMutableArray<NSString *> *found = [NSMutableArray array];
-        for (unsigned int i = 0; i < n && found.count < 80; i++)
-            if (strstr(names[i], "Identity") || strstr(names[i], "AccountManager") || strstr(names[i], "AccountController")) [found addObject:@(names[i])];
-        free(names);
-        ProbeLog([NSString stringWithFormat:@"The app's classes about accounts (%u in all): %@", n, [found componentsJoinedByString:@", "]]);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            NSString *app = [NSBundle mainBundle].bundlePath;
+            unsigned int images = 0;
+            const char **paths = objc_copyImageNames(&images);
+            NSMutableArray<NSString *> *found = [NSMutableArray array];
+            for (unsigned int i = 0; i < images; i++) {
+                if (![@(paths[i]) containsString:app.lastPathComponent]) continue;
+                unsigned int n = 0;
+                const char **names = objc_copyClassNamesForImage(paths[i], &n);
+                for (unsigned int k = 0; k < n; k++) {
+                    const char *c = names[k];
+                    if (strncmp(c, "YT", 2) && strncmp(c, "GOO", 3) && strncmp(c, "SSO", 3) && strncmp(c, "GIP", 3)) continue;
+                    if (strstr(c, "Identity") || strstr(c, "AccountManager") || strstr(c, "AccountController") || strstr(c, "AccountScoped") ||
+                        strstr(c, "AccountSwitch") || strstr(c, "SignInController") || strstr(c, "AuthenticationController")) [found addObject:@(c)];
+                }
+                free(names);
+            }
+            free(paths);
+            [found sortUsingSelector:@selector(compare:)];
+            ProbeLog([NSString stringWithFormat:@"The app's classes about accounts (%lu): %@", (unsigned long)found.count,
+                      [[found subarrayWithRange:NSMakeRange(0, MIN(found.count, 150u))] componentsJoinedByString:@", "]]);
+            NSUInteger told = 0;
+            for (NSString *name in found) {
+                if (!([name hasSuffix:@"Controller"] || [name hasSuffix:@"Manager"] || [name hasSuffix:@"Factory"] || [name hasSuffix:@"Provider"] || [name hasSuffix:@"Store"] ||
+                      [name hasSuffix:@"Identity"]) || [name hasSuffix:@"ViewController"] || told++ >= 16) continue;
+                unsigned int n = 0;
+                Method *methods = class_copyMethodList(NSClassFromString(name), &n);
+                NSMutableArray<NSString *> *can = [NSMutableArray array];
+                for (unsigned int k = 0; k < n && can.count < 40; k++) [can addObject:NSStringFromSelector(method_getName(methods[k]))];
+                free(methods);
+                ProbeLog([NSString stringWithFormat:@"   %@: %@", name, [can componentsJoinedByString:@", "]]);
+            }
+        });
     });
+}
+
+// The app's own announcements about accounts: their names, as they happen.
+static void ProbeAccountNews(void) {
+    [[NSNotificationCenter defaultCenter] addObserverForName:nil object:nil queue:nil usingBlock:^(NSNotification *n) {
+        static NSMutableSet<NSString *> *others; // names that aren't about accounts: looked at once
+        static NSUInteger told;
+        static NSObject *lock;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ others = [NSMutableSet set]; lock = [NSObject new]; });
+        NSString *name = n.name;
+        if (!name) return;
+        @synchronized (lock) {
+            if (told >= 40 || [others containsObject:name]) return;
+            BOOL about = [name containsString:@"Identity"] || [name containsString:@"Account"] || [name containsString:@"SignIn"] || [name containsString:@"SignedIn"] || [name containsString:@"SignOut"];
+            if (!about || [name hasPrefix:@"YTMUAccount"]) { if (others.count < 2000) [others addObject:name]; return; }
+            told++;
+        }
+        // Never an account's number or address, should the app put one in a name.
+        NSRegularExpression *who = [NSRegularExpression regularExpressionWithPattern:@"\\S*@\\S*|[0-9A-Fa-f]*[0-9]{4,}[0-9A-Fa-f]*" options:0 error:nil];
+        name = [who stringByReplacingMatchesInString:name options:0 range:NSMakeRange(0, name.length) withTemplate:@"…"];
+        ProbeLog([NSString stringWithFormat:@"The app says: %@", name]);
+    }];
 }
 
 // How long each song took to listen to: the first 80 songs.
@@ -326,4 +376,5 @@ static void ProbeStartOver(void) {
     ProbeLog([NSString stringWithFormat:@"--- YouTube Music %@ (%@), iOS %@, Musicx built %s ---", info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"], [NSProcessInfo processInfo].operatingSystemVersionString, __DATE__ " " __TIME__]);
     [YTMUFeatureStore setTimingNote:ProbeTiming];
     %init;
+    ProbeAccountNews();
 }

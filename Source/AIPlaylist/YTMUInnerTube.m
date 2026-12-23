@@ -1,6 +1,7 @@
 #import "YTMUInnerTube.h"
 #import "YTMUAccount.h"
 #import "../Musicx/MXProbe.h"
+#import <zlib.h>
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonDigest.h>
 
@@ -41,6 +42,9 @@ static NSString *gSignIn = nil;               // the sign-in last asked about
 static NSUInteger gUnsigned = 0;              // pages asked for without a sign-in, since the last request with one
 static NSTimeInterval gUnsignedSince = 0;
 static NSString *gPhotoURL = nil;
+static BOOL gPageInBody = NO;                 // the app names the channel in what it sends, not in a header
+static NSMutableArray<NSString *> *gTokens;   // seen in this run, only to number them in the test log; never saved
+static NSMutableSet<NSString *> *gAskedLike;  // kinds of requests the test log has already
 static NSMutableDictionary<NSString *, NSDictionary *> *gChecked; // sign-ins checked in this run -> @{@"ids", @"photo"}; never saved
 static NSObject *gLock = nil;
 
@@ -57,6 +61,78 @@ static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
     return [NSString stringWithFormat:@"keys: %@", [keys componentsJoinedByString:@", "]];
 }
 
+#pragma mark - The channel in a request's body
+
+static NSString *const kOurs = @"MusicxOwn"; // on Musicx's own requests: they say nothing about who uses the app now
+
+static NSData *Unpacked(NSData *d) {
+    const uint8_t *b = d.bytes;
+    if (d.length < 18 || b[0] != 0x1f || b[1] != 0x8b) return d;
+    NSMutableData *out = [NSMutableData dataWithLength:256 * 1024]; // a request is far smaller
+    z_stream z;
+    memset(&z, 0, sizeof z);
+    if (inflateInit2(&z, 15 + 16) != Z_OK) return nil;
+    z.next_in = (Bytef *)b;
+    z.avail_in = (uInt)d.length;
+    z.next_out = out.mutableBytes;
+    z.avail_out = (uInt)out.length;
+    int end = inflate(&z, Z_FINISH);
+    out.length = z.total_out;
+    inflateEnd(&z);
+    return end == Z_STREAM_END ? out : nil;
+}
+
+static BOOL Number(const uint8_t **p, const uint8_t *end, uint64_t *out) {
+    *out = 0;
+    for (int shift = 0; *p < end && shift < 64; shift += 7) {
+        uint8_t b = *(*p)++;
+        *out |= (uint64_t)(b & 127) << shift;
+        if (!(b & 128)) return YES;
+    }
+    return NO;
+}
+
+// Google numbers its channels with 21 digits.
+static BOOL IsChannel(const uint8_t *b, uint64_t n) {
+    if (n != 21) return NO;
+    for (int i = 0; i < 21; i++) if (b[i] < '0' || b[i] > '9') return NO;
+    return YES;
+}
+
+// The app's own form: numbered fields inside numbered fields. The context is field 1; its own
+// field 1 is about the phone, and what's about the user is in the others.
+static NSString *ChannelInFields(const uint8_t *p, const uint8_t *end, int depth) {
+    while (p < end) {
+        uint64_t tag, n;
+        if (!Number(&p, end, &tag)) return nil;
+        int field = (int)(tag >> 3), kind = tag & 7;
+        if (kind == 0) { if (!Number(&p, end, &n)) return nil; continue; }
+        if (kind == 1 || kind == 5) {
+            n = kind == 1 ? 8 : 4;
+            if (n > (uint64_t)(end - p)) return nil;
+            p += n;
+            continue;
+        }
+        if (kind != 2 || !Number(&p, end, &n) || n > (uint64_t)(end - p)) return nil;
+        BOOL look = depth == 0 ? field == 1 : depth == 1 ? field != 1 : depth < 5;
+        if (look && depth > 0 && IsChannel(p, n)) return [[NSString alloc] initWithBytes:p length:21 encoding:NSASCIIStringEncoding];
+        NSString *found = look ? ChannelInFields(p, p + n, depth + 1) : nil;
+        if (found) return found;
+        p += n;
+    }
+    return nil;
+}
+
+static NSString *ChannelInBody(NSData *body) {
+    body = Unpacked(body);
+    if (!body.length) return nil;
+    const uint8_t *b = body.bytes;
+    if (b[0] != '{') return ChannelInFields(b, b + body.length, 0);
+    id json = [NSJSONSerialization JSONObjectWithData:body options:0 error:nil], context = [json isKindOfClass:[NSDictionary class]] ? json[@"context"] : nil;
+    id user = [context isKindOfClass:[NSDictionary class]] ? context[@"user"] : nil, page = [user isKindOfClass:[NSDictionary class]] ? user[@"onBehalfOfUser"] : nil;
+    return [page isKindOfClass:[NSString class]] && [page length] ? page : nil;
+}
+
 @implementation YTMUInnerTube
 
 + (void)initialize {
@@ -69,17 +145,47 @@ static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
     NSRange v = [url.path rangeOfString:@"/youtubei/v1/"];
     if (v.location == NSNotFound) return NO;
     NSString *endpoint = [url.path substringFromIndex:NSMaxRange(v)];
-    return [@[@"browse", @"next", @"player", @"search", @"music/get_queue"] containsObject:endpoint] || [endpoint hasPrefix:@"like/"];
+    if ([@[@"browse", @"next", @"player", @"search", @"guide"] containsObject:endpoint]) return YES;
+    for (NSString *about in @[@"music/", @"like/", @"browse/", @"playlist/", @"player/"]) if ([endpoint hasPrefix:about]) return YES;
+    return NO;
 }
 
 + (void)noteRequest:(NSURLRequest *)request {
     [self noteRequest:request at:[NSDate timeIntervalSinceReferenceDate]];
 }
 
+// For the test log, once for each kind of request and sign-in: enough to see a switch. Sign-ins are
+// numbered in the order they came; whose they are, and what was asked for, isn't said.
++ (void)noteHow:(NSURLRequest *)request bearer:(NSString *)bearer inHeader:(BOOL)inHeader inBody:(BOOL)inBody {
+    NSRange v = [request.URL.path rangeOfString:@"/youtubei/v1/"];
+    if (v.location == NSNotFound) return;
+    NSData *body = request.HTTPBody;
+    const uint8_t *b = body.bytes;
+    NSString *form = !body.length ? (request.HTTPBodyStream ? @"a stream" : @"none") : b[0] == '{' ? @"text" : b[0] == 0x1f ? @"packed" : @"fields";
+    NSUInteger who = 0;
+    @synchronized (gLock) {
+        if (!gTokens) { gTokens = [NSMutableArray array]; gAskedLike = [NSMutableSet set]; }
+        if (bearer.length) {
+            if (![gTokens containsObject:bearer]) [gTokens addObject:bearer];
+            who = [gTokens indexOfObject:bearer] + 1;
+        }
+        NSString *kind = [NSString stringWithFormat:@"%@ %lu %d %d", [request.URL.path substringFromIndex:NSMaxRange(v)], (unsigned long)who, inHeader, inBody];
+        if (gAskedLike.count >= 80 || [gAskedLike containsObject:kind]) return;
+        [gAskedLike addObject:kind];
+    }
+    NSArray *names = [request.allHTTPHeaderFields.allKeys sortedArrayUsingSelector:@selector(compare:)];
+    MXProbeNote([NSString stringWithFormat:@"Request: %@, %@, channel %@; body: %@; headers: %@", [request.URL.path substringFromIndex:NSMaxRange(v)],
+                 who ? [NSString stringWithFormat:@"sign-in %lu", (unsigned long)who] : @"no sign-in",
+                 inHeader ? @"in a header" : inBody ? @"in the body" : @"not named", form, [names componentsJoinedByString:@", "]]);
+}
+
 + (void)noteRequest:(NSURLRequest *)request at:(NSTimeInterval)now {
     NSString *bearer = [request valueForHTTPHeaderField:@"Authorization"], *page = [request valueForHTTPHeaderField:@"X-Goog-PageId"];
-    if (bearer && ![bearer hasPrefix:@"Bearer "]) return;
-    BOOL personal = [self isPersonal:request.URL], out = NO;
+    if ((bearer && ![bearer hasPrefix:@"Bearer "]) || [NSURLProtocol propertyForKey:kOurs inRequest:request]) return;
+    BOOL personal = [self isPersonal:request.URL], out = NO, inHeader = page.length > 0;
+    if (!inHeader) page = ChannelInBody(request.HTTPBody);
+    BOOL inBody = !inHeader && page.length > 0;
+    [self noteHow:request bearer:bearer inHeader:inHeader inBody:inBody];
     @synchronized (gLock) {
         if (!bearer.length) {
             // Only pages: a song may be asked for without a sign-in while signed in. And a request
@@ -95,6 +201,7 @@ static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
             else if (gBearer) return;
             gBearer = [bearer copy];
             gPage = page.length ? [page copy] : nil;
+            gPageInBody = inBody;
         }
     }
     if (out) {
@@ -159,6 +266,7 @@ static BOOL WorthAskingAgain(NSError *error) {
     }
     if (again) {
         [account noAnswer:check];
+        MXProbeNote([NSString stringWithFormat:@"Account: no answer to who's signed in (web menu %@; accounts list %@)", ReplyNote(web, webError), ReplyNote(list, listError)]);
         static const double waits[] = {5, 20, 60};
         if (attempt < 3)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(waits[attempt] * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -166,9 +274,18 @@ static BOOL WorthAskingAgain(NSError *error) {
             });
         return;
     }
+    // The app says which channel it is; an answer about another one (the main one) doesn't.
+    NSString *channel;
+    @synchronized (gLock) { channel = gPage; }
+    if (channel && [[ids componentsJoinedByString:@" "] rangeOfString:channel].location == NSNotFound) {
+        ids = @[[NSString stringWithFormat:@"sync:%@||", channel]];
+        by = @"the app, YouTube didn't say";
+        web = nil; // its picture is the other's
+    }
     BOOL first = !account.known;
     BOOL other = [account confirm:ids check:check];
     if (![account isLatest:check] || !account.confirmed) return; // another sign-in came meanwhile
+    MXProbeAccountClasses();
     NSString *photo = [self accountPhotoURLIn:web], *page;
     @synchronized (gLock) {
         gPhotoURL = [photo copy];
@@ -246,7 +363,8 @@ static BOOL WorthAskingAgain(NSError *error) {
 // (the account menu's picture) only come back in the web player's form.
 + (NSDictionary *)post:(NSString *)endpoint body:(NSDictionary *)body asWebPlayer:(BOOL)asWebPlayer error:(NSError **)error {
     NSString *bearer, *page;
-    @synchronized (gLock) { bearer = gBearer; page = gPage; }
+    BOOL pageInBody;
+    @synchronized (gLock) { bearer = gBearer; page = gPage; pageInBody = gPageInBody; }
     NSDictionary *web = bearer.length ? nil : [self webCookieAuth];
     if (!bearer.length && !web) {
         if (error) *error = ITError(@"Not signed in yet. Play a song or open your Library once so the app refreshes your sign-in, then try again.");
@@ -261,11 +379,12 @@ static BOOL WorthAskingAgain(NSError *error) {
         : @{@"clientName": @"WEB_REMIX", @"clientVersion": @"1.20260707.12.00", @"hl": @"en", @"gl": @"US"};
 
     NSMutableDictionary *payload = [body mutableCopy];
-    payload[@"context"] = @{@"client": client};
+    payload[@"context"] = bearer.length && page.length && pageInBody ? @{@"client": client, @"user": @{@"onBehalfOfUser": page}} : @{@"client": client};
 
     NSString *base = appClient ? @"https://youtubei.googleapis.com/youtubei/v1/" : @"https://music.youtube.com/youtubei/v1/";
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@%@?prettyPrint=false", base, endpoint]];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    [NSURLProtocol setProperty:@YES forKey:kOurs inRequest:req];
     req.HTTPMethod = @"POST";
     req.timeoutInterval = 25;
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
