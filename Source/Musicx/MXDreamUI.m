@@ -98,7 +98,9 @@ static BOOL ScreenIsTheirs(void) {
 
 static NSDictionary *SavedLook(YTMUAccountPlace *place) {
     NSDictionary *d = [place settingFor:kAccountColorKey];
-    return [d isKindOfClass:[NSDictionary class]] ? d : nil;
+    if (![d isKindOfClass:[NSDictionary class]]) return nil;
+    // Until 2026-12-23 a second channel could be given the main one's picture under this name.
+    return place.name.length && [d[@"from"] isEqual:@"account menu"] ? nil : d;
 }
 
 static YTMUTheme CurrentTheme(void) {
@@ -160,7 +162,8 @@ static BOOL PictureColor(UIImage *image, YTMURGB *out) {
 }
 
 + (UIImage *)accountPhoto {
-    NSString *path = sAccountPhoto ? nil : AccountPhotoPath(Place());
+    BOOL first = !Place().name.length; // another account's picture only counts with how it was found
+    NSString *path = sAccountPhoto || (!first && !SavedLook(Place())) ? nil : AccountPhotoPath(Place());
     if (path) sAccountPhoto = [UIImage imageWithContentsOfFile:path];
     return sAccountPhoto;
 }
@@ -314,7 +317,7 @@ static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeIn
     sLastTry = 0;
     [[NSNotificationCenter defaultCenter] postNotificationName:MXThemeDidChangeNotification object:nil];
     // Its link comes with the answer that told who it is.
-    for (NSNumber *delay in @[@1, @6])
+    for (NSNumber *delay in @[@0, @6])
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (![self accountPhoto]) [self refreshAccountColor];
         });
@@ -360,7 +363,7 @@ static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeIn
                 sLinkFailed = YES; // the top bar, then
                 sLastTry = 0;
             }
-            if (image) UseAccountPicture(image, c, colorful, now, @"account menu", place);
+            if (image) UseAccountPicture(image, c, colorful, now, @"online", place);
             else if (seen) UseAccountPicture(seen, seenColor, NO, now, @"top bar", place);
             else MXProbeNote([NSString stringWithFormat:@"Account picture not found: not in the top bar; online %@",
                               link ? @"a link but no picture" : why ?: theirs ? @"nothing" : @"not asked: which account it is isn't known yet"]);
@@ -459,7 +462,7 @@ static void Describe(CALayer *layer, int depth, NSMutableArray<NSString *> *out)
     sMenuTaken = YES;
     YTMURGB c = {0, 0, 0};
     BOOL colorful = PictureColor(found, &c);
-    UseAccountPicture(found, c, colorful, [[NSDate date] timeIntervalSince1970], @"account menu", Place());
+    UseAccountPicture(found, c, colorful, [[NSDate date] timeIntervalSince1970], @"account menu on screen", Place());
 }
 
 + (NSArray<UIColor *> *)moodColorsForEnergy:(double)energy valence:(double)valence {

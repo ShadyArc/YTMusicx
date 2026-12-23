@@ -301,17 +301,19 @@ static BOOL WorthAskingAgain(NSError *error) {
     // The app says which channel it is; an answer about another one (the main one) doesn't.
     NSString *channel;
     @synchronized (gLock) { channel = gPage; }
+    // The list has every channel's picture, the main one's first. A web menu that doesn't say whose
+    // it is may show the main one's too.
+    NSString *photo = [self accountPhotoURLIn:[YTMUAccount selectedIn:list]] ?: ((list && channel) ? nil : [self accountPhotoURLIn:web]), *page;
     if (channel && [[ids componentsJoinedByString:@" "] rangeOfString:channel].location == NSNotFound) {
         ids = @[[NSString stringWithFormat:@"sync:%@||", channel]];
         by = @"the app, YouTube didn't say";
-        web = nil; // its picture is the other's
+        photo = nil; // it's the other's
     }
     BOOL first = !account.known;
+    @synchronized (gLock) { if ([account isLatest:check]) gPhotoURL = [photo copy]; } // there when the switch is told
     BOOL other = [account confirm:ids check:check];
     if (![account isLatest:check] || !account.confirmed) return; // another sign-in came meanwhile
-    NSString *photo = [self accountPhotoURLIn:web], *page;
     @synchronized (gLock) {
-        gPhotoURL = [photo copy];
         page = gPage;
         if (!gChecked) gChecked = [NSMutableDictionary dictionary];
         if (gChecked.count >= 20) [gChecked removeAllObjects];
@@ -675,8 +677,9 @@ static void YTMUWalk(id node, NSString *source, NSMutableArray<YTMUTrack *> *tra
     @synchronized (lock) {
         all = [self mergeLiked:liked history:history replay:replay];
         if (!all.count) {
-            if (error) *error = historyError ?: likedError ?: ITError(@"No songs found in your liked songs or history.");
-            return nil;
+            NSError *failed = historyError ?: likedError;
+            if (error) *error = failed ?: ITError(@"No songs found in your liked songs or history.");
+            return failed ? nil : @[]; // a new channel has none: that isn't a failure
         }
     }
     return all;
@@ -1015,6 +1018,15 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
 + (NSString *)fetchAccountPhotoURL:(NSString **)why {
     if (![self hasAuthorization]) { if (why) *why = @"not signed in yet"; return nil; }
     NSError *error = nil;
+    NSString *channel;
+    @synchronized (gLock) { channel = gPage; }
+    if (channel) { // only the list says whose a picture is
+        NSDictionary *list = [self post:@"account/accounts_list" body:@{} error:&error];
+        BOOL theirs = [[[YTMUAccount idsIn:list] componentsJoinedByString:@" "] rangeOfString:channel].location != NSNotFound;
+        NSString *url = theirs ? [self accountPhotoURLIn:[YTMUAccount selectedIn:list]] : nil;
+        if (!url && why) *why = [NSString stringWithFormat:@"accounts list %@%@", ReplyNote(list, error), theirs ? @"" : @" (not about this channel)"];
+        return url;
+    }
     NSDictionary *menu = [self post:@"account/account_menu" body:@{} error:&error];
     NSString *url = [self accountPhotoURLIn:menu];
     if (url) return url;
@@ -1027,7 +1039,7 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
     NSString *webNote = ReplyNote(webMenu, error);
     error = nil;
     NSDictionary *list = [self post:@"account/accounts_list" body:@{} error:&error];
-    url = [self accountPhotoURLIn:list];
+    url = [self accountPhotoURLIn:[YTMUAccount selectedIn:list] ?: list]; // none marked: there's only the one
     if (!url && why) *why = [NSString stringWithFormat:@"account menu %@; web menu %@; accounts list %@", menuNote, webNote, ReplyNote(list, error)];
     return url;
 }

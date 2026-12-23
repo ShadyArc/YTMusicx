@@ -144,6 +144,8 @@ static NSDictionary *SelectedIn(id node, int depth) {
     return nil;
 }
 
++ (NSDictionary *)selectedIn:(NSDictionary *)reply { return SelectedIn(reply, 0); }
+
 + (NSArray<NSString *> *)idsIn:(NSDictionary *)reply {
     if (![reply isKindOfClass:[NSDictionary class]]) return @[];
     NSString *sync = Find(reply[@"responseContext"], @"datasyncId", 0);

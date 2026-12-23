@@ -400,7 +400,8 @@ static NSError *AccountError(NSString *text) {
             if (age > kLibraryMaxAge) [self refreshInBackground];
             base = self.cached;
         } else {
-            base = [self fetchQuietly:NO error:error progress:progress] ?: self.cached; // a failed refresh keeps the old copy
+            NSArray<YTMUTrack *> *fresh = [self fetchQuietly:NO error:error progress:progress];
+            base = fresh.count ? fresh : self.cached ?: fresh; // a failed refresh keeps the old copy
         }
     }
     return base ? [self withListens:base] : nil;

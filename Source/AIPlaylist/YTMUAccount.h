@@ -38,6 +38,8 @@ extern NSString *const YTMUAccountDidChangeNotification;
 
 // The ids that say who a reply of YouTube's is for: "sync:<channel>||<user>" and "user:<channel>||<user>".
 + (NSArray<NSString *> *)idsIn:(NSDictionary *)reply;
+// The account that's in use in an accounts list, or nil.
++ (NSDictionary *)selectedIn:(NSDictionary *)reply;
 
 // A sign-in not seen before. The number goes with its answer; answers for older ones are ignored.
 - (NSUInteger)signInChanged;

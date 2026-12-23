@@ -1573,7 +1573,7 @@ static MXStudioViewController *sKept;
             report(text, MIN(0.1, 0.02 + pages * 0.004));
         }];
         dispatch_async(dispatch_get_main_queue(), ^{ if (weakSelf.generation == token) weakSelf.loadingLibrary = NO; });
-        if (!tracks) {
+        if (!tracks || (!tracks.count && !(query.sources & YTMULibrarySourceEverywhere))) {
             dispatch_async(dispatch_get_main_queue(), ^{ if (weakSelf.generation == token) [weakSelf failWith:error]; });
             return;
         }

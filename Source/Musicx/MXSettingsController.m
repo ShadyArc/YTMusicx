@@ -517,6 +517,7 @@ static UIView *CountCard(NSString *number, NSString *what, NSString *note, BOOL 
     n.text = number;
     n.font = [MXDream fixedRounded:24 weight:UIFontWeightHeavy];
     n.textColor = MXDream.text;
+    if (wide) [n setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal]; // at the right edge
     UILabel *w = [UILabel new];
     w.text = what;
     w.font = [MXDream fixedRounded:13 weight:UIFontWeightRegular];
