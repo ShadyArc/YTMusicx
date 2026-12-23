@@ -72,7 +72,6 @@ static NSDictionary *SmallestGoodCopy(NSDictionary *answer) {
     setup.HTTPCookieStorage = nil; // nothing of the account goes along
     setup.HTTPShouldSetCookies = NO;
     setup.URLCache = nil;
-    setup.allowsConstrainedNetworkAccess = NO; // Low Data Mode
     setup.timeoutIntervalForRequest = 10;
     setup.timeoutIntervalForResource = 30;
     _session = [NSURLSession sessionWithConfiguration:setup];

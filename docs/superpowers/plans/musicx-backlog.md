@@ -515,7 +515,8 @@ Similar songs next to each other in a playlist would raise that a lot.
      gives the same beats within 5 ms. Once the song plays, its whole minute replaces that, and
      the test log says how far off the quick listen was.
    - YouTube gave the copy 6 of 6 times on the phone, about 0.5 MB each. If it says no, the first
-     change is a short fade, as before.
+     change is a short fade, as before. It's fetched on any connection: Wi-Fi, mobile data and Low
+     Data Mode (owner's choice, 2026-12-23). The music model's previews stay Wi-Fi only.
    - Owner to choose: repeating the old song's last bars under the mix would allow it until about
      6 to 7 s before the end, but the repeat may be heard. Samples made; built only if it's liked.
 4. Similar songs next to each other in playlists.
