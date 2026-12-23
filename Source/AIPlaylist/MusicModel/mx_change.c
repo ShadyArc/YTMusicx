@@ -1,0 +1,266 @@
+#include "mx_change.h"
+
+#include <math.h>
+#include <string.h>
+
+#define SHORTEST_SONG 31.0      // a song shorter than this is left alone
+#define SHORTEST_MIXED 60.0
+#define SHORTEST_CUT 0.5        // less dead air than this isn't worth cutting
+#define COLD_SECONDS 2.1        // playback started closer to the end than this: left alone (Apple's rule)
+#define A_LITTLE_LATE 0.3       // our player can still make it when it starts this much later
+#define PLAIN_BEAT 0.5          // for a song with no beat to go by
+#define PLAIN_LEFT 1.0          // ...and this much of its sound is left under the next song
+#define SAME_SPEED 1e-4
+#define NO_FURTHER 400          // steps a change is moved on at once
+
+static double clamp01(double x) { return x > 0 ? (x < 1 ? x : 1) : 0; }
+
+static int has_beat(const mx_song_beats *b) {
+    return b && b->beats > 0 && isfinite(b->period) && b->period > 0.2 && b->period < 2.5;
+}
+
+static int can_mix(const mx_song_beats *b) { return has_beat(b) && b->steady >= MX_MIX_STEADY && b->tight >= MX_MIX_TIGHT; }
+
+// How fast the old song has to go for its beats to fit the next one's; half and double count as the same.
+static double speed_for(const mx_song_beats *old, const mx_song_beats *next) {
+    double r = old->period / next->period, best = r;
+    for (double k = 0.5; k <= 2; k *= 2) if (fabs(log(r * k)) < fabs(log(best))) best = r * k;
+    return fabs(best - 1) < SAME_SPEED ? 1 : best;
+}
+
+// Where a short fade comes into the next song, and what's heard before that.
+static void short_entry(mx_change *c, const mx_song_beats *next, int may_skip) {
+    c->skip = 0;
+    c->next_beat = has_beat(next) ? next->period : 0;
+    c->enter = has_beat(next) ? fmax(0, next->first_bar) : NAN;
+    if (may_skip && has_beat(next) && next->loud_bar > c->enter) c->enter = next->loud_bar;
+    c->from = c->enter > MX_PICKUP_SECONDS ? c->enter - MX_PICKUP_SECONDS : c->enter >= 0 ? 0 : NAN;
+    if (may_skip && c->enter > MX_SKIP_FROM) c->skip = fmax(0, c->from - 0.5);
+}
+
+static double go_for(const mx_change *c, const mx_change_facts *f) {
+    double ahead = c->enter - c->skip;
+    if (!(ahead > MX_SPARE_SECONDS)) ahead = MX_SPARE_SECONDS; // also when it isn't known
+    return c->land - ahead - f->lead - (c->skip > 0 ? f->seek : 0);
+}
+
+// The mix over `bars` bars of the next song, ending at the old one's own time `last`.
+static mx_change mix_for(const mx_change_facts *f, double speed, double last, int bars) {
+    const mx_song_beats *old = f->old, *next = f->next;
+    mx_change c;
+    memset(&c, 0, sizeof c);
+    c.kind = MX_CHANGE_MIX;
+    c.speed = speed;
+    c.next_beat = next->period;
+    c.bar = 4 * next->period;
+    c.length = bars * c.bar;
+    c.beat = old->period / speed;
+    c.ease_length = MX_EASE_BEATS * old->period;
+    double begins = last - c.length * speed; // the old song's own time
+    c.ease = begins - c.ease_length * (1 + speed) / 2;
+    c.land = c.ease + c.ease_length;
+    if (speed == 1) c.land = begins; // exactly
+    c.end = c.land + c.length;
+    c.enter = fmax(0, next->first_bar);
+    double loud = next->loud_bar - c.length;
+    if (next->loud_bar > 0 && loud > c.enter + 0.05) c.enter = loud;
+    c.from = c.enter;
+    if (c.enter > MX_SKIP_FROM) c.skip = c.enter - 0.5;
+    c.go = go_for(&c, f);
+    c.take = (speed != 1 && c.ease < c.go ? c.ease : c.go) - MX_TAKE_SECONDS;
+    return c;
+}
+
+mx_change mx_change_plan(const mx_change_facts *f) {
+    mx_change c;
+    memset(&c, 0, sizeof c);
+    c.speed = 1;
+    if (!f || !isfinite(f->now) || !(f->song_end >= SHORTEST_SONG) || !isfinite(f->song_end)) return c;
+    double sound = f->sound_end > 0 && f->sound_end < f->song_end ? f->sound_end : f->song_end;
+    double latest = f->now - A_LITTLE_LATE;
+
+    if (!(f->started >= sound - COLD_SECONDS)) {
+        double last = sound;
+        int cut = 1; // its quiet end is left out
+        if (has_beat(f->old)) {
+            last = f->old->last_bar;
+            double bar = 4 * f->old->period;
+            if (sound - last > MX_MOST_CUT) {
+                cut = 0;
+                last += floor((sound - last) / bar + 1e-6) * bar;
+            }
+        } else {
+            last = sound - PLAIN_LEFT;
+            if (f->loud_end > 0 && f->loud_end < last && sound - f->loud_end <= MX_MOST_CUT) last = f->loud_end;
+        }
+
+        if (cut && f->exact && f->song_end >= SHORTEST_MIXED && can_mix(f->old) && can_mix(f->next)) {
+            double speed = speed_for(f->old, f->next);
+            int bars = MX_MIX_BARS * 4 * f->next->period > MX_MIX_LONGEST ? MX_MIX_BARS - 1 : MX_MIX_BARS;
+            for (; fabs(speed - 1) <= MX_MIX_SPEED && bars >= 2; bars--) {
+                mx_change mix = mix_for(f, speed, last, bars);
+                if (mix.take >= latest) return mix;
+            }
+        }
+
+        c.kind = MX_CHANGE_SHORT;
+        c.beat = has_beat(f->old) ? f->old->period : PLAIN_BEAT;
+        c.length = MX_TRAIL_SECONDS;
+        short_entry(&c, f->next, f->exact);
+        for (c.land = last; c.land <= sound + 0.5; c.land += c.beat) {
+            c.go = go_for(&c, f);
+            if (c.go - MX_TAKE_SECONDS < latest) continue;
+            c.due = c.land;
+            c.down = fmax(c.land - MX_DOWN_BEATS * c.beat, latest + MX_TAKE_SECONDS);
+            if (c.down > c.due - c.beat) c.down = c.due - c.beat;
+            c.take = fmin(c.down, c.go) - MX_TAKE_SECONDS;
+            return c;
+        }
+        memset(&c, 0, sizeof c);
+        c.speed = 1;
+    }
+    if (f->song_end - sound >= SHORTEST_CUT && f->now < f->song_end - SHORTEST_CUT) {
+        c.kind = MX_CHANGE_JUMP;
+        c.go = c.take = sound;
+    }
+    return c;
+}
+
+double mx_change_song_time(const mx_change *c, double clock) {
+    if (c->kind < MX_CHANGE_SHORT || c->speed == 1 || !(c->ease_length > 0) || !(clock > c->ease)) return clock;
+    double n = c->ease_length, x = clock - c->ease, more = c->speed - 1, t = x < n ? x : n;
+    double own = c->ease + t + more * (t / 2 - n / (2 * M_PI) * sin(M_PI * t / n));
+    return x > n ? own + c->speed * (x - n) : own;
+}
+
+#pragma mark - When it is not on time
+
+// From now on a short fade that lands at `land`.
+static void become_short(mx_change *c, double land, double made) {
+    c->kind = MX_CHANGE_SHORT;
+    c->land = c->due = land;
+    c->length = MX_TRAIL_SECONDS;
+    c->down = fmax(land - MX_DOWN_BEATS * c->beat, isfinite(made) ? made : -INFINITY);
+    if (c->down > c->due - c->beat) c->due = c->down + c->beat;
+    if (c->from >= c->enter) c->from = fmax(fmax(0, c->skip), c->enter - MX_PICKUP_SECONDS);
+}
+
+static void later(mx_change *c, double made) {
+    if (c->kind == MX_CHANGE_MIX) {
+        if (c->land + 2 * c->bar <= c->end + 1e-6) {
+            c->land += c->bar;
+            c->length = c->end - c->land;
+        } else become_short(c, c->end, made);
+    } else c->land += c->beat > 0.05 ? c->beat : PLAIN_BEAT;
+}
+
+// The earliest it can land when the old song is made up to `made`: its bass takes half a beat to go.
+static double earliest(const mx_change *c, double made) { return made + (c->kind == MX_CHANGE_SHORT ? c->beat / 2 : 0); }
+
+void mx_change_push(mx_change *c, double until) {
+    if (!c || c->kind < MX_CHANGE_SHORT || !isfinite(until)) return;
+    for (int i = 0; i < NO_FURTHER && c->land < earliest(c, until) - 1e-9; i++) later(c, until);
+}
+
+mx_change_start_at mx_change_start(mx_change *c, double now, double made, double at, double loaded) {
+    mx_change_start_at s = { 0, at };
+    if (!c || c->kind < MX_CHANGE_SHORT || !isfinite(now) || !isfinite(at)) return s;
+    if (c->enter < at - 1e-6) { // it starts further in than planned
+        double bar = 4 * c->next_beat;
+        c->enter = bar > 0 ? c->enter + ceil((at - c->enter) / bar - 1e-6) * bar : at;
+        if (c->kind == MX_CHANGE_MIX) c->from = c->enter;
+    }
+    double enter = isfinite(c->enter) ? c->enter : at, furthest = fmin(enter, loaded - MX_LEAST_LOADED);
+    mx_change_push(c, made);
+    for (int i = 0; i < NO_FURTHER; i++) {
+        double needs = enter - (c->land - now - MX_START_SOON); // from here it's on time when it starts soon
+        if (needs <= at + 1e-9) {
+            s.wait = c->land - (enter - at) - now;
+            break;
+        }
+        if (needs <= furthest) {
+            s.wait = MX_START_SOON;
+            s.from = needs;
+            break;
+        }
+        later(c, made);
+    }
+    if (s.wait > MX_WAIT_MOST) s.wait = MX_WAIT_MOST;
+    if (isfinite(c->from) && c->from < s.from) c->from = s.from;
+    return s;
+}
+
+int mx_change_sound(mx_change *c, double sound) {
+    if (!c || c->kind != MX_CHANGE_SHORT || !isfinite(sound)) return 0;
+    if (!isfinite(c->enter)) {
+        c->enter = c->from = sound;
+        return 1;
+    }
+    if (sound <= c->enter + 0.1) return 0;
+    double bar = 4 * c->next_beat;
+    c->enter = bar > 0 ? c->enter + ceil((sound - 0.1 - c->enter) / bar) * bar : sound;
+    c->from = fmax(c->from, sound);
+    return 1;
+}
+
+void mx_change_arrived(mx_change *c, double now, double made, double at) {
+    if (!c || c->kind < MX_CHANGE_SHORT || !isfinite(now) || !isfinite(at)) return;
+    double bar = 4 * c->next_beat;
+    if (!isfinite(c->enter)) c->enter = c->from = at;
+    if (c->enter < at) c->enter = bar > 0 ? c->enter + ceil((at - c->enter) / bar) * bar : at;
+    double heard = now + c->enter - at;
+    if (c->kind == MX_CHANGE_MIX) {
+        c->from = c->enter;
+        if (fabs(heard - c->land) < 0.015 && c->land >= made) return;
+        become_short(c, heard, made);
+    }
+    double wait = earliest(c, made) - heard; // the old song is made past that: a later point lands
+    if (wait > 1e-9) {
+        if (c->next_beat > 0) wait = ceil(wait / c->next_beat - 1e-6) * c->next_beat;
+        c->enter += wait;
+        if (c->from < at + wait) c->from = c->next_beat > 0 ? fmin(c->enter, fmax(c->from, at)) : c->enter;
+        heard += wait;
+    }
+    c->land = heard;
+}
+
+void mx_change_other(mx_change *c, double made, const mx_song_beats *next) {
+    if (!c || c->kind < MX_CHANGE_SHORT) return;
+    if (c->kind == MX_CHANGE_MIX) become_short(c, c->land, made);
+    short_entry(c, next, 0);
+}
+
+#pragma mark - Volumes
+
+double mx_change_old_gain(const mx_change *c, double clock) {
+    if (c->kind < MX_CHANGE_SHORT || !isfinite(clock)) return 1;
+    if (c->kind == MX_CHANGE_MIX) {
+        double t = clamp01((clock - c->land) / c->length);
+        return t < 1 ? cos(t * M_PI_2) : 0;
+    }
+    double until = clock < c->land ? clock : c->land, eased = c->due > c->down ? clamp01((until - c->down) / (c->due - c->down)) : 0;
+    double db = -MX_DOWN_DB * eased;
+    if (clock > c->land) {
+        double t = (clock - c->land) / c->length;
+        if (t >= 1) return 0;
+        db += (-MX_TRAIL_DB - db) * t;
+    }
+    return pow(10, db / 20);
+}
+
+double mx_change_old_bass(const mx_change *c, double clock) {
+    if (c->kind != MX_CHANGE_SHORT || !(c->beat > 0)) return 1;
+    return clamp01((c->land - clock) / (c->beat / 2));
+}
+
+double mx_change_next_gain(const mx_change *c, double clock) {
+    if (c->kind < MX_CHANGE_SHORT || !isfinite(clock)) return 0;
+    if (c->kind == MX_CHANGE_MIX) {
+        double t = clamp01((clock - c->land) / c->length);
+        return t < 1 ? sin(t * M_PI_2) : 1;
+    }
+    double pickup = isfinite(c->enter) && c->from < c->enter ? c->enter - c->from : 0;
+    return clamp01((clock - c->land + pickup + 0.01) / (pickup + 0.01));
+}
+
+int mx_change_old_over(const mx_change *c, double clock) { return c->kind >= MX_CHANGE_SHORT && clock >= c->land + c->length; }

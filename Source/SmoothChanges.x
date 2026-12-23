@@ -5,6 +5,7 @@
 #import "Headers/YTPlayerViewController.h"
 #import "Musicx/MXSmoothChanges.h"
 #import "Musicx/MXPlayer.h"
+#import "Musicx/MXNextSong.h"
 
 // Smooth song changes (Musicx/MXSmoothChanges.m): what YouTube Music's player
 // does with its audio, and which song plays. Part of Musicx, so it doesn't follow
@@ -74,6 +75,28 @@
     %orig;
     @try { [MXSmoothChanges playerTick:self]; } @catch (__unused NSException *e) {}
     @try { [MXPlayer playerTick:self]; } @catch (__unused NSException *e) {}
+}
+%end
+
+// The app's queue, to know which song comes next before it's there (Musicx/MXNextSong.m).
+// Newer versions of the app call some of these classes ...Impl.
+%hook YTQueueController
++ (id)allocWithZone:(struct _NSZone *)zone {
+    id controller = %orig;
+    [MXNextSong queueMade:controller];
+    return controller;
+}
+- (BOOL)isAutoplaySupported {
+    [MXNextSong queueMade:self];
+    return %orig;
+}
+%end
+
+%hook YTQueueControllerImpl
++ (id)allocWithZone:(struct _NSZone *)zone {
+    id controller = %orig;
+    [MXNextSong queueMade:controller];
+    return controller;
 }
 %end
 

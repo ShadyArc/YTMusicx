@@ -7,6 +7,7 @@
 
 static const double kMostKept = 15;      // seconds of the song taken in before it starts
 static const double kPastTheRise = 2.0;  // decoded past the end of the filter: time to move the sound over
+static const int kGainStep = 32;         // frames between two points of its rising volume
 static const double kLargestGap = 0.02;  // buffers further apart than this don't belong together
 
 static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds(t) : NAN; }
@@ -43,7 +44,7 @@ static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds
     int _buffers, _channels;
     double _rate;
     BOOL _started;
-    double _riseFrom, _riseLength;
+    mx_change _mix;
     mx_filter _filter;
     id _observer;
 }
@@ -89,7 +90,7 @@ static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds
     double start, end;
     MXBufferSpan(buffer, &start, &end);
     if (!isfinite(start) || !(end > start)) return;
-    if (_started ? start >= _riseFrom + _riseLength + MX_DRY_SECONDS + kPastTheRise
+    if (_started ? start >= _mix.enter + _mix.length + MX_DRY_SECONDS + kPastTheRise
                  : _buffers && start >= Seconds(_origin) + kMostKept) return; // enough
     if (_buffers && fabs(start - _loadedTo) > kLargestGap) { [self fail:@"a gap in what YouTube loaded"]; return; }
     AVAudioPCMBuffer *pcm = nil;
@@ -102,74 +103,55 @@ static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds
         _origin = CMSampleBufferGetPresentationTimeStamp(buffer);
         _rate = _decoder.output.sampleRate;
         _channels = (int)_decoder.output.channelCount;
-        if (!(_rate > 0) || _channels < 1 || _channels > 2 || ![self makeFormat]) { [self fail:@"not stereo or mono"]; return; }
+        if (!(_rate > 0) || _channels < 1 || _channels > 2 || !(_format = MXSoundFormat(_rate, _channels))) { [self fail:@"not stereo or mono"]; return; }
     }
     _buffers++;
     _loadedTo = end;
     _expected += (end - start) * _rate;
     int frames = (int)pcm.frameLength;
-    float *const *planes = pcm.floatChannelData;
     // Much less sound than the buffers hold: the decoder doesn't really work.
     if (_buffers >= 25 && (double)(_decoded + frames) < 0.8 * _expected) { [self fail:@"its sound came out short"]; return; }
-    if (frames <= 0 || !planes) return;
     MXSound *sound = [MXSound new];
     sound->frames = frames;
     sound->first = _decoded;
-    sound->pcm = [NSMutableData dataWithLength:(NSUInteger)frames * (NSUInteger)_channels * sizeof(float)];
-    float *out = sound->pcm.mutableBytes;
-    for (int c = 0; c < _channels; c++)
-        for (int i = 0; i < frames; i++) out[i * _channels + c] = planes[c][i];
+    sound->pcm = MXInterleaved(pcm, _channels);
+    if (!sound->pcm) return;
     _decoded += frames;
     if (_started) [self play:sound];
     else [_waiting addObject:sound];
 }
 
-- (BOOL)makeFormat {
-    AudioStreamBasicDescription a = {0};
-    a.mSampleRate = _rate;
-    a.mFormatID = kAudioFormatLinearPCM;
-    a.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
-    a.mChannelsPerFrame = (UInt32)_channels;
-    a.mBitsPerChannel = 32;
-    a.mFramesPerPacket = 1;
-    a.mBytesPerFrame = a.mBytesPerPacket = (UInt32)(_channels * sizeof(float));
-    return CMAudioFormatDescriptionCreate(kCFAllocatorDefault, &a, 0, NULL, 0, NULL, NULL, &_format) == noErr && _format;
-}
-
-// Holds its bass back as far as it should be at that moment, and gives it to our player.
+// Holds its bass back and turns it down as far as it should be at that moment, and gives it
+// to our player.
 - (void)play:(MXSound *)sound {
     CMTime at = CMTimeAdd(_origin, CMTimeMake(sound->first, (int32_t)_rate));
-    double start = Seconds(at);
-    mx_rise(&_filter, start - _riseFrom, _riseLength, _rate, sound->pcm.mutableBytes, sound->frames, _channels);
-    size_t length = sound->pcm.length;
-    CMBlockBufferRef block = NULL;
-    CMSampleBufferRef buffer = NULL;
-    BOOL made = CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, NULL, length, kCFAllocatorDefault, NULL, 0, length,
-                                                   kCMBlockBufferAssureMemoryNowFlag, &block) == kCMBlockBufferNoErr && block
-        && CMBlockBufferReplaceDataBytes(sound->pcm.bytes, block, 0, length) == kCMBlockBufferNoErr
-        && CMAudioSampleBufferCreateReadyWithPacketDescriptions(kCFAllocatorDefault, block, _format, sound->frames, at, NULL, &buffer) == noErr
-        && buffer;
-    if (made) {
-        // At most about 10 s, however full the player says it is.
-        [self.renderer enqueueSampleBuffer:buffer];
-        self.soundTo = start + sound->frames / _rate;
+    double start = Seconds(at), clock = start - _mix.enter + _mix.land; // its own clock, and the mix's
+    float *pcm = sound->pcm.mutableBytes;
+    mx_rise(&_filter, start - _mix.enter, _mix.length, _rate, pcm, sound->frames, _channels);
+    for (int i = 0; i < sound->frames; i += kGainStep) {
+        int n = MIN(kGainStep, sound->frames - i);
+        double a = mx_change_next_gain(&_mix, clock + i / _rate), b = mx_change_next_gain(&_mix, clock + (i + n) / _rate);
+        for (int k = 0; k < n; k++)
+            for (int c = 0; c < _channels; c++) pcm[(i + k) * _channels + c] *= (float)(a + (b - a) * k / n);
     }
-    if (buffer) CFRelease(buffer);
-    if (block) CFRelease(block);
-    if (!made) [self fail:@"its sound couldn't be handed over"];
-    else if (self.renderer.status == AVQueuedSampleBufferRenderingStatusFailed) [self fail:@"our player wouldn't play it"];
+    CMSampleBufferRef buffer = MXSoundBuffer(pcm, sound->frames, _channels, _format, at);
+    if (!buffer) { [self fail:@"its sound couldn't be handed over"]; return; }
+    // At most about 10 s, however full the player says it is.
+    [self.renderer enqueueSampleBuffer:buffer];
+    CFRelease(buffer);
+    self.soundTo = start + sound->frames / _rate;
+    if (self.renderer.status == AVQueuedSampleBufferRenderingStatusFailed) [self fail:@"our player wouldn't play it"];
 }
 
 #pragma mark Playing
 
-- (void)startWith:(AVSampleBufferRenderSynchronizer *)theirs risingFrom:(double)from over:(double)length {
+- (void)startWith:(AVSampleBufferRenderSynchronizer *)theirs mix:(mx_change)mix {
     dispatch_async(_queue, ^{
         if (self->_started || self.stopped || self.state == MXOpeningFailed) return;
-        if (!(length > 0) || !isfinite(from)) { [self fail:@"no plan for it"]; return; }
+        if (mix.kind != MX_CHANGE_MIX || !(mix.length > 0) || !isfinite(mix.enter)) { [self fail:@"no plan for it"]; return; }
         self->_started = YES;
-        self->_riseFrom = from;
-        self->_riseLength = length;
-        self.wholeFrom = from + length + MX_DRY_SECONDS;
+        self->_mix = mix;
+        self.wholeFrom = mix.enter + mix.length + MX_DRY_SECONDS;
         AVSampleBufferAudioRenderer *renderer = [AVSampleBufferAudioRenderer new];
         AVSampleBufferRenderSynchronizer *synchronizer = [AVSampleBufferRenderSynchronizer new];
         [MXSmoothChanges markOurs:renderer];

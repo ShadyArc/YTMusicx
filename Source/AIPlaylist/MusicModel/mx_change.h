@@ -1,0 +1,120 @@
+// How one song goes over into the next once their beats are known
+// (docs/superpowers/plans/musicx-backlog.md, section 12; the owner picked these by ear):
+// - The mix: both songs have a steady beat at about the same speed. For about 8 seconds, whole
+//   bars, both play with their beats on top of each other. The old song eases to the next one's
+//   speed over the 8 beats before. Volumes cross at equal power, and filters keep the two basses
+//   apart (mx_sweep.h). It ends on the last bar line before the old song's music ends.
+// - The short fade, for everything else: the next song's first bar lands on that bar line. The
+//   old one eases down a little before it, loses its bass just before it, and trails off under it.
+// A next song with a long quiet opening starts partway in, so its full sound is there when the old
+// one is gone. When the next song isn't ready in time the change moves on by a bar or a beat.
+//
+// Times are on "the clock" unless said: the old song's own time until it's sped up, and plain
+// seconds from there on. Our player for the old song (mx_ending.h) runs on it.
+#ifndef MX_CHANGE_H
+#define MX_CHANGE_H
+
+#include "mx_beats.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MX_MIX_BARS 4            // about 8 seconds
+#define MX_MIX_LONGEST 10.5      // four slow bars last longer than this: three
+#define MX_MIX_SPEED 0.06        // the old song's speed is changed by at most this share
+#define MX_MIX_STEADY 0.85       // mx_song_beats.steady and .tight from which its beat can be relied on
+#define MX_MIX_TIGHT 0.7
+#define MX_EASE_BEATS 8          // the old song's speed eases over this many of its beats
+#define MX_DOWN_DB 2.0           // short: the old song eases down this much...
+#define MX_DOWN_BEATS 4          // ...over this many beats
+#define MX_TRAIL_SECONDS 2.5     // short: it trails off under the next song over this long...
+#define MX_TRAIL_DB 40.0         // ...to this far down
+#define MX_PICKUP_SECONDS 1.5    // short: this much of the next song before its first bar is heard, rising
+#define MX_SKIP_FROM 3.0         // a point further into the next song than this is reached by a seek
+#define MX_MOST_CUT 15.0         // of the old song's quiet end; a longer quiet end is played
+#define MX_TAKE_SECONDS 1.2      // our player needs this long to take the old song over, with tries to spare
+#define MX_SPARE_SECONDS 1.2     // the next song is started at least this long before it lands
+#define MX_START_SOON 0.03       // a start is set at least this far ahead
+#define MX_LEAST_LOADED 0.3      // of the next song, from where it starts
+#define MX_WAIT_MOST 4.0         // a start is held at most this long
+
+typedef enum {
+    MX_CHANGE_NONE,  // leave the song to end by itself
+    MX_CHANGE_JUMP,  // go on at `go`: only silence is left by then
+    MX_CHANGE_SHORT,
+    MX_CHANGE_MIX
+} mx_change_kind;
+
+// What is known. Song times in seconds; negative or NAN when unknown.
+typedef struct {
+    double now;                 // the song's own time
+    double started;             // where playback last started: a seek, or the song's start
+    double song_end;            // the song's length
+    double sound_end;           // where dead air begins
+    double loud_end;            // where its music ends, by its level only
+    const mx_song_beats *old;   // its last minute; NULL: not heard yet
+    const mx_song_beats *next;  // the next song's first minute; NULL: not heard yet, or it isn't known which song it is
+    double lead;                // from telling YouTube to go on until the next song starts
+    double seek;                // ...and until it starts again after a seek
+    int exact;                  // the next song's start can be set to an exact moment
+} mx_change_facts;
+
+typedef struct {
+    mx_change_kind kind;
+    double take, go;            // our player starts to take the old song over; YouTube is told to go on
+    // the old song
+    double ease, ease_length, speed; // its speed goes from 1 to `speed` from here on, over this long
+    double beat;                // its beat's length during the change
+    double down, due;           // short: it eases down from `down` to `due`
+    // the change
+    double land;                // `enter` is heard here: the mix begins, or the next song's first bar lands
+    double length;              // mix: how long both play; short: how long the old one trails off
+    double bar;                 // mix: how much later it can begin instead
+    double end;                 // mix: always over here
+    // the next song, its own time
+    double enter;               // NAN: where its sound starts, not known yet
+    double from;                // nothing before this is heard
+    double skip;                // it's started here, by a seek; 0: from its start
+    double next_beat;           // 0: not known
+} mx_change;
+
+// What to do, asked again and again as the song nears its end.
+mx_change mx_change_plan(const mx_change_facts *f);
+
+// The old song's own time at `clock`.
+double mx_change_song_time(const mx_change *c, double clock);
+
+// The old song's sound is about to be made up to `until`, and the next song still isn't sure to be
+// on time: moves the change on until nothing before `until` belongs to it. Always asked before that
+// sound is made, so nothing that's made ever has to be different. A mix begins a bar later; with
+// under a bar left it becomes a short fade, which moves on by beats.
+void mx_change_push(mx_change *c, double until);
+
+// The next song is about to start, at `at` on its own clock, loaded up to `loaded`. Works out when
+// it lands (moving the change on if needed) and returns how long to hold its start, and from where
+// to start it: further in than `at` when it's late, but never past what will be heard.
+typedef struct { double wait, from; } mx_change_start_at;
+mx_change_start_at mx_change_start(mx_change *c, double now, double made, double at, double loaded);
+
+// The next song's sound was found to start at `sound` on its clock. For a short fade the point that
+// lands must have sound: moves it when it doesn't, or when it wasn't known. 1 when it moved.
+int mx_change_sound(mx_change *c, double sound);
+
+// The next song plays already, at `at` on its clock, and its start couldn't be set: the change
+// is made to fit it.
+void mx_change_arrived(mx_change *c, double now, double made, double at);
+
+// Another song than expected is next: a short fade into that one. `next` as in the facts.
+void mx_change_other(mx_change *c, double made, const mx_song_beats *next);
+
+// Volumes from 0 to 1 at `clock`. The old song's bass goes separately in a short fade.
+double mx_change_old_gain(const mx_change *c, double clock);
+double mx_change_old_bass(const mx_change *c, double clock);
+double mx_change_next_gain(const mx_change *c, double clock);
+int mx_change_old_over(const mx_change *c, double clock); // nothing of it is left to hear
+
+#ifdef __cplusplus
+}
+#endif
+#endif

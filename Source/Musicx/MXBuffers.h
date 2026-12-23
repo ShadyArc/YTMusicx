@@ -24,6 +24,14 @@ typedef NS_ENUM(NSInteger, MXDecoded) {
 - (MXDecoded)decode:(CMSampleBufferRef)buffer into:(AVAudioPCMBuffer **)sound;
 @end
 
+// Plain sound to hand to a player of ours: interleaved floats, one or two channels. NULL when
+// it can't be made.
+CMAudioFormatDescriptionRef MXSoundFormat(double rate, int channels) CF_RETURNS_RETAINED;
+CMSampleBufferRef MXSoundBuffer(const float *pcm, int frames, int channels, CMAudioFormatDescriptionRef format, CMTime at) CF_RETURNS_RETAINED;
+
+// Decoded sound (one plane per channel) as interleaved floats; nil when there's none.
+NSMutableData *MXInterleaved(AVAudioPCMBuffer *sound, int channels);
+
 // The buffers' sound as mono floats, from where the first one starts (`start`, their clock).
 // Compressed audio only; nil when it can't be decoded. With `keepsPriming` every frame comes
 // out, also the decoder's run-up, so the sound is exactly where the buffers have it.

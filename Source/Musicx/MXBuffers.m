@@ -106,6 +106,44 @@ CMSampleBufferRef MXCopyBuffer(CMSampleBufferRef source) {
 
 @end
 
+CMAudioFormatDescriptionRef MXSoundFormat(double rate, int channels) {
+    if (!(rate > 0) || channels < 1 || channels > 2) return NULL;
+    AudioStreamBasicDescription a = {0};
+    a.mSampleRate = rate;
+    a.mFormatID = kAudioFormatLinearPCM;
+    a.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+    a.mChannelsPerFrame = (UInt32)channels;
+    a.mBitsPerChannel = 32;
+    a.mFramesPerPacket = 1;
+    a.mBytesPerFrame = a.mBytesPerPacket = (UInt32)((size_t)channels * sizeof(float));
+    CMAudioFormatDescriptionRef format = NULL;
+    return CMAudioFormatDescriptionCreate(kCFAllocatorDefault, &a, 0, NULL, 0, NULL, NULL, &format) == noErr ? format : NULL;
+}
+
+CMSampleBufferRef MXSoundBuffer(const float *pcm, int frames, int channels, CMAudioFormatDescriptionRef format, CMTime at) {
+    size_t length = (size_t)frames * (size_t)channels * sizeof(float);
+    CMBlockBufferRef block = NULL;
+    CMSampleBufferRef buffer = NULL;
+    BOOL made = format && frames > 0
+        && CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, NULL, length, kCFAllocatorDefault, NULL, 0, length,
+                                              kCMBlockBufferAssureMemoryNowFlag, &block) == kCMBlockBufferNoErr && block
+        && CMBlockBufferReplaceDataBytes(pcm, block, 0, length) == kCMBlockBufferNoErr
+        && CMAudioSampleBufferCreateReadyWithPacketDescriptions(kCFAllocatorDefault, block, format, frames, at, NULL, &buffer) == noErr;
+    if (block) CFRelease(block);
+    return made ? buffer : NULL;
+}
+
+NSMutableData *MXInterleaved(AVAudioPCMBuffer *sound, int channels) {
+    int frames = (int)sound.frameLength;
+    float *const *planes = sound.floatChannelData;
+    if (frames <= 0 || !planes) return nil;
+    NSMutableData *pcm = [NSMutableData dataWithLength:(NSUInteger)frames * (NSUInteger)channels * sizeof(float)];
+    float *out = pcm.mutableBytes;
+    for (int c = 0; c < channels; c++)
+        for (int i = 0; i < frames; i++) out[i * channels + c] = planes[c][i];
+    return pcm;
+}
+
 NSData *MXDecodeMono(NSArray *buffers, BOOL keepsPriming, double *rateOut, double *startOut) {
     MXDecoder *decoder = [MXDecoder new];
     decoder.keepsPriming = keepsPriming;

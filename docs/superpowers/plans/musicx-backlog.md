@@ -436,9 +436,9 @@ level later on, at most 45 s in): the next song starts partway in, so that point
 exactly where the old song ends.
 
 **Everything else gets a short fade:** the next song's first bar lands on the old song's
-last bar line. The old one eases down 4 dB over the 4 beats before it, its bass goes in the
-last beat, and it trails off under the next song over 2.5 s. Measured on four pairs, two
-or three of them still dip about 7 dB: tune that first.
+last bar line, at full volume. The old one eases down 2 dB over the 4 beats before it, its bass
+goes in the last half beat, and it trails off under the next song over 2.5 s. (4 dB and a whole
+beat dipped about 7 dB on two or three of four pairs; this was tuned on real songs.)
 
 **Finding the beats:** Beat This! (CPJKU, MIT licence), its full model (78 MB). The small
 one (8 MB) found the beats too, but got the bar wrong at the end of one song. Beats come
@@ -480,5 +480,14 @@ Similar songs next to each other in a playlist would raise that a lot.
      test log so far. The listening log reads song titles from it (`ListeningLog.x`), so songs
      missing from YouTube Music's history likely stay without a name there. Not fixed yet; the
      test log now takes names from the library and the lock screen.
-3. The mix and the short fade.
+3. The mix and the short fade. **Built, not tried on a phone yet** (research notes, section 7).
+   - Checked on a computer, in a simulated phone: two of the picked samples' pairs, played
+     through the app's own code, come out like the samples: the same level each second, 0.0 ms
+     apart. Next songs land 0.0 ms from their moment, also when YouTube is slow, when it goes on
+     to another song than expected, and after pauses.
+   - A mix needs both songs heard before, and the next song known about 15 s before the end. The
+     app has no documented way to ask for it, so Musicx looks through the queue and only trusts
+     the places that turned out right (`MXNextSong`).
+   - Unproven until a phone log shows it: finding the next song in the real queue, starting a song
+     partway in, and holding YouTube's start for up to about 2.6 s (0.7 s was seen to work).
 4. Similar songs next to each other in playlists.

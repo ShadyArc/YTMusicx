@@ -4,6 +4,8 @@
 // The clocks of two players next to each other: YouTube's and one of ours. Seconds; NAN
 // when unknown.
 
+#define MX_START_AHEAD 0.12 // seconds: a start is set this far ahead, so both players get there
+
 // A player's clock now. While a start at a set moment is still ahead, its own currentTime
 // stands still at the start; this counts towards it.
 double MXClockNow(AVSampleBufferRenderSynchronizer *player);
