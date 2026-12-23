@@ -449,8 +449,15 @@ gets loud, and where its music ends. No audio is kept.
 - The network's beats slide by about 40 ms where the drums stop, which bent the line at the end
   of two songs while they still looked steady. The line now follows clear drum hits in stretches
   of 5 s, and `tight` says how well those agree: under 0.7 the line shouldn't be used.
-- At least 30 s of a start or an ending is needed; with 20 s the line wasn't reliable. More of it
-  heard later replaces it.
+- At least 30 s of a start or an ending is needed when it's heard as it plays. More of it heard
+  later replaces it.
+- A next song that never played here is heard from a downloaded copy of its first minute
+  (`MXFirstMinute`): 20 s of it go through the network, and all of it when those don't settle the
+  line or the bar (`mx_song_start_find`). YouTube's player is asked for the copy the way it runs
+  in visionOS's browser, without the account: of the ways that need no token, the only one with
+  opus, by [yt-dlp's guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide) of July 2026. The
+  audio is the opus YouTube's own player plays, so its times are the same; it isn't used when
+  the player plays AAC.
 - An AAC copy of a song can start 23 to 48 ms later than the opus one, so the format is kept too.
 
 Each change writes lines to the test log ("Smooth change: …"). The log names the songs (title and
@@ -469,8 +476,11 @@ new build starts a new log; when one gets too long, its oldest lines go:
   how the decoding went, or why the bass wasn't held back;
 - after a pause: how long it was, and how far both songs are from their place;
 - why a song was left alone, or why a change stopped;
-- for each start or ending listened to ("Beats: …"): the tempo, the bar, how sure it is, and how
-  long decoding and finding took.
+- when another song is put next, or the next one is heard in the meantime: the new plan;
+- for each start or ending listened to ("Beats: …"): the tempo, the bar, how sure it is, how
+  long decoding and finding took, and how far off a quick listen before it was;
+- for each first minute asked for ("First minute: …"): how long it took and its size, or why
+  YouTube didn't give it.
 
 What the log settled: the two players line up (timed start); YouTube takes about 1 to
 1.6 s to go on, mostly on a new player; and it loads the ending early when asked. If the players can't be lined up, the song ends by itself as it would without

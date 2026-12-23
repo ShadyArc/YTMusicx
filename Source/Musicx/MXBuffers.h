@@ -29,6 +29,10 @@ typedef NS_ENUM(NSInteger, MXDecoded) {
 CMAudioFormatDescriptionRef MXSoundFormat(double rate, int channels) CF_RETURNS_RETAINED;
 CMSampleBufferRef MXSoundBuffer(const float *pcm, int frames, int channels, CMAudioFormatDescriptionRef format, CMTime at) CF_RETURNS_RETAINED;
 
+// The first `seconds` of a WebM file's opus packets (MusicModel/mx_webm.h) as buffers of `format`,
+// like the ones YouTube's player loads. The first one is at `start`. nil when they don't fit it.
+NSArray *MXOpusBuffers(NSData *file, CMAudioFormatDescriptionRef format, double start, double seconds);
+
 // Decoded sound (one plane per channel) as interleaved floats; nil when there's none.
 NSMutableData *MXInterleaved(AVAudioPCMBuffer *sound, int channels);
 

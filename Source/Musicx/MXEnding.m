@@ -217,6 +217,15 @@ static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds
 
 #pragma mark The next song
 
+- (void)planAgain:(mx_change_facts)facts {
+    @synchronized (self) {
+        facts.taken = 1;
+        facts.now = self.now;
+        facts.made = _made;
+        mx_change_again(&_change, &facts);
+    }
+}
+
 - (mx_change_start_at)nextStartsAt:(double)at loaded:(double)loaded {
     @synchronized (self) {
         _startSet = YES;

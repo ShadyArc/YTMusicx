@@ -485,9 +485,26 @@ Similar songs next to each other in a playlist would raise that a lot.
      through the app's own code, come out like the samples: the same level each second, 0.0 ms
      apart. Next songs land 0.0 ms from their moment, also when YouTube is slow, when it goes on
      to another song than expected, and after pauses.
-   - A mix needs both songs heard before, and the next song known about 15 s before the end. The
-     app has no documented way to ask for it, so Musicx looks through the queue and only trusts
+   - A mix needs both songs heard before, and the next song known in time (below). The app has no documented way to ask for it, so Musicx looks through the queue and only trusts
      the places that turned out right (`MXNextSong`).
    - Unproven until a phone log shows it: finding the next song in the real queue, starting a song
      partway in, and holding YouTube's start for up to about 2.6 s (0.7 s was seen to work).
+   - **Songs added at the last moment (owner's wish, 2026-12-23). Built, not tried on a phone
+     yet.** Our player now takes the old song over about 20 s before its last bar line, and the
+     change is planned again whenever the next song changes, until YouTube is told to go on.
+     Before the old song's end, for a next song heard before: the full mix until 13 to 15.5 s, a
+     shorter one (3 bars, then 2) until 9 to 13 s, then the short fade. It was 17 s. Most of what's
+     left is the mix itself (8 s) and what comes after the last bar line (1.5 to 3.5 s).
+   - A next song never heard: `MXFirstMinute` gets its first minute as the smallest good opus copy
+     and the beat finder listens to 20 s of it (`mx_song_start_find`), instead of never mixing it
+     the first time. Expected to take about 4 s more, not measured on a phone.
+   - Checked on a computer: on 39 stretches of eight songs, 20 s gave the same line as the whole
+     minute within 2 ms, and on their starts within 4. The bar was wrong in 2, both unsure of
+     it, so the whole minute is listened to when under 90% of the bar starts agree. A 48 kbit/s copy
+     gives the same beats within 5 ms. Once the song plays, its whole minute replaces that, and
+     the test log says how far off the quick listen was.
+   - Unproven: whether YouTube gives the copy (it turns away computers in data centres, so it
+     couldn't be tried here). If it says no, the first change is a short fade, as before.
+   - Owner to choose: repeating the old song's last bars under the mix would allow it until about
+     6 to 7 s before the end, but the repeat may be heard. Samples made; built only if it's liked.
 4. Similar songs next to each other in playlists.

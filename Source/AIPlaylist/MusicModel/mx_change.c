@@ -44,6 +44,13 @@ static double go_for(const mx_change *c, const mx_change_facts *f) {
     return c->land - ahead - f->lead - (c->skip > 0 ? f->seek : 0);
 }
 
+// Whether there's still time for a change that sounds different from `touched` on.
+static int in_time(const mx_change_facts *f, double go, double touched) {
+    double latest = f->now - A_LITTLE_LATE;
+    if (f->taken) return go >= latest && touched >= f->made;
+    return fmin(go, touched) - MX_TAKE_SECONDS >= latest;
+}
+
 // The mix over `bars` bars of the next song, ending at the old one's own time `last`.
 static mx_change mix_for(const mx_change_facts *f, double speed, double last, int bars) {
     const mx_song_beats *old = f->old, *next = f->next;
@@ -75,12 +82,12 @@ mx_change mx_change_plan(const mx_change_facts *f) {
     mx_change c;
     memset(&c, 0, sizeof c);
     c.speed = 1;
+    c.early = INFINITY;
     if (!f || !isfinite(f->now) || !(f->song_end >= SHORTEST_SONG) || !isfinite(f->song_end)) return c;
     double sound = f->sound_end > 0 && f->sound_end < f->song_end ? f->sound_end : f->song_end;
-    double latest = f->now - A_LITTLE_LATE;
 
     if (!(f->started >= sound - COLD_SECONDS)) {
-        double last = sound;
+        double last = sound, early = INFINITY;
         int cut = 1; // its quiet end is left out
         if (has_beat(f->old)) {
             last = f->old->last_bar;
@@ -94,12 +101,14 @@ mx_change mx_change_plan(const mx_change_facts *f) {
             if (f->loud_end > 0 && f->loud_end < last && sound - f->loud_end <= MX_MOST_CUT) last = f->loud_end;
         }
 
-        if (cut && f->exact && f->song_end >= SHORTEST_MIXED && can_mix(f->old) && can_mix(f->next)) {
+        if (cut && f->exact && f->song_end >= SHORTEST_MIXED && can_mix(f->old)) early = last - MX_TAKE_EARLY;
+        if (isfinite(early) && can_mix(f->next)) {
             double speed = speed_for(f->old, f->next);
             int bars = MX_MIX_BARS * 4 * f->next->period > MX_MIX_LONGEST ? MX_MIX_BARS - 1 : MX_MIX_BARS;
             for (; fabs(speed - 1) <= MX_MIX_SPEED && bars >= 2; bars--) {
                 mx_change mix = mix_for(f, speed, last, bars);
-                if (mix.take >= latest) return mix;
+                mix.early = early;
+                if (in_time(f, mix.go, speed != 1 ? mix.ease : mix.land)) return mix;
             }
         }
 
@@ -109,15 +118,20 @@ mx_change mx_change_plan(const mx_change_facts *f) {
         short_entry(&c, f->next, f->exact);
         for (c.land = last; c.land <= sound + 0.5; c.land += c.beat) {
             c.go = go_for(&c, f);
-            if (c.go - MX_TAKE_SECONDS < latest) continue;
+            if (!in_time(f, c.go, c.land)) continue;
             c.due = c.land;
-            c.down = fmax(c.land - MX_DOWN_BEATS * c.beat, latest + MX_TAKE_SECONDS);
-            if (c.down > c.due - c.beat) c.down = c.due - c.beat;
+            c.down = fmax(c.land - MX_DOWN_BEATS * c.beat, f->taken ? f->made : f->now - A_LITTLE_LATE + MX_TAKE_SECONDS);
+            if (c.down > c.due - c.beat) {
+                if (f->taken) c.due = c.down + c.beat;
+                else c.down = c.due - c.beat;
+            }
+            c.early = early;
             c.take = fmin(c.down, c.go) - MX_TAKE_SECONDS;
             return c;
         }
         memset(&c, 0, sizeof c);
         c.speed = 1;
+        c.early = INFINITY;
     }
     if (f->song_end - sound >= SHORTEST_CUT && f->now < f->song_end - SHORTEST_CUT) {
         c.kind = MX_CHANGE_JUMP;
@@ -222,6 +236,22 @@ void mx_change_arrived(mx_change *c, double now, double made, double at) {
         heard += wait;
     }
     c->land = heard;
+}
+
+void mx_change_again(mx_change *c, const mx_change_facts *f) {
+    if (!c || !f || c->kind < MX_CHANGE_SHORT) return;
+    // What's made may be on its way into the change already.
+    int begun = c->kind == MX_CHANGE_SHORT ? c->down < f->made : c->speed != 1 && c->ease < f->made;
+    if (!begun) {
+        mx_change again = mx_change_plan(f);
+        if (again.kind >= MX_CHANGE_SHORT) {
+            *c = again;
+            return;
+        }
+    }
+    if (c->kind == MX_CHANGE_MIX) become_short(c, c->end, f->made);
+    short_entry(c, f->next, f->exact);
+    c->go = go_for(c, f);
 }
 
 void mx_change_other(mx_change *c, double made, const mx_song_beats *next) {

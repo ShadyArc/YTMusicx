@@ -12,6 +12,7 @@ extern "C" {
 #define MX_BEAT_RATE 22050   // samples per second, mono
 #define MX_BEAT_FPS 50       // frames per second
 #define MX_BEAT_SECONDS 59.5 // the clip to use: two runs of the network
+#define MX_START_SECONDS 20  // enough for a song's start; 15 leave some lines 4 ms off, 10 up to 60 ms
 
 // The sound picture: frames for n samples (0 when too short), and the frames themselves,
 // at most max_frames of MX_BEAT_BANDS values. Returns how many.
@@ -41,6 +42,12 @@ typedef struct {
 // pcm: n samples at MX_BEAT_RATE. 0 when *out is filled, 1 when there's no beat to find,
 // negative on an error.
 int mx_song_beats_find(const mx_beatnet *net, const float *pcm, int n, mx_song_beats *out);
+
+// The same for a song's start, when it's needed soon: only its first MX_START_SECONDS go
+// through the network, which is what takes the time. Its loudness is looked at all over, to find a
+// quiet opening. When those seconds don't settle it, or the song's full sound comes in after
+// them, all of it is listened to as above. `heard`: how many seconds went through the network.
+int mx_song_start_find(const mx_beatnet *net, const float *pcm, int n, double *heard, mx_song_beats *out);
 
 #ifdef __cplusplus
 }

@@ -364,24 +364,26 @@ static double music_end(const float *pcm, int n) {
     return end;
 }
 
-int mx_song_beats_find(const mx_beatnet *net, const float *pcm, int n, mx_song_beats *out) {
+// The beats are looked for in the first `heard` samples, the loudness in all n.
+static int find(const mx_beatnet *net, const float *pcm, int n, int heard, mx_song_beats *out) {
     if (!net || !pcm || !out || n < 0) return -1;
     memset(out, 0, sizeof *out);
     out->loud_bar = -1;
-    int frames = mx_beat_frames(n), max = frames / 2 + 2, result = 1, nb = 0, nd = 0;
+    int frames = mx_beat_frames(heard), max = mx_beat_frames(n) / 2 + 2, result = 1, nb = 0, nd = 0;
     if (frames < 4 * MX_BEAT_FPS) return 1; // a few beats at the very least
     float *mel = malloc(sizeof(float) * (size_t)frames * (MX_BEAT_BANDS + 2));
     double *beats = malloc(sizeof(double) * 3 * (size_t)max), *bars = beats + max, *levels = bars + max;
     if (!mel || !beats) { free(mel); free(beats); return -2; }
     float *beat = mel + (size_t)frames * MX_BEAT_BANDS, *down = beat + frames;
-    if (mx_beat_mel(pcm, n, mel, frames) != frames || mx_beat_logits(net, mel, frames, beat, down)) result = -3;
+    if (mx_beat_mel(pcm, heard, mel, frames) != frames || mx_beat_logits(net, mel, frames, beat, down)) result = -3;
     else mx_beat_times(beat, down, frames, beats, max, &nb, bars, max, &nd);
     free(mel);
     double length = (double)n / MX_BEAT_RATE, end = music_end(pcm, n), until = end + .25 < length ? end + .25 : length;
     // Past the end of the music there are no drums to go by.
+    until = fmin(until, (double)heard / MX_BEAT_RATE);
     while (nb && beats[nb - 1] > until) nb--;
     while (nd && bars[nd - 1] > until) nd--;
-    if (result == 1 && nb >= 8 && fit_line(beats, nb, pcm, n, until, out)) {
+    if (result == 1 && nb >= 8 && fit_line(beats, nb, pcm, heard, until, out)) {
         double p = out->period, s = out->start;
         int votes[4] = {0}, bar = 0;
         for (int i = 0; i < nd; i++) votes[((int)round((bars[i] - s) / p) % 4 + 4) % 4]++;
@@ -410,4 +412,18 @@ int mx_song_beats_find(const mx_beatnet *net, const float *pcm, int n, mx_song_b
     }
     free(beats);
     return result;
+}
+
+int mx_song_beats_find(const mx_beatnet *net, const float *pcm, int n, mx_song_beats *out) { return find(net, pcm, n, n, out); }
+
+int mx_song_start_find(const mx_beatnet *net, const float *pcm, int n, double *heard, mx_song_beats *out) {
+    const int soon = MX_START_SECONDS * MX_BEAT_RATE;
+    if (n > soon) {
+        int result = find(net, pcm, n, soon, out);
+        *heard = MX_START_SECONDS;
+        // 20 s got the bar wrong in 2 of 38 stretches of songs, never when 9 in 10 of its starts agreed.
+        if (result < 0 || (result == 0 && out->steady >= .85 && out->tight >= .7 && out->sure >= .9 && out->loud_bar <= MX_START_SECONDS)) return result;
+    }
+    *heard = n > 0 ? (double)n / MX_BEAT_RATE : 0;
+    return find(net, pcm, n, n, out);
 }

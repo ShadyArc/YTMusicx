@@ -15,6 +15,7 @@ static const double kLargestGap = 0.02;    // buffers further apart than this do
 static const double kSongTime = 0.3;       // the player's clock counts as the song's time when it's this close
 static const double kNearlyAll = 0.35;    // the ending is loaded early up to 0.3 s before the song's end (mx_wants_more)
 static const double kUnloadAfter = 60;     // seconds without listening
+static const double kOpusStart = -312.0 / 48000; // where opus songs start on the player's clock, until one was seen
 static const NSUInteger kMostWaiting = 4;  // stretches of audio (about 1.2 MB each)
 static const int kMostNotes = 80;          // lines in the test log
 
@@ -22,6 +23,11 @@ static void Note(NSString *line) {
     static int notes = 0;
     @synchronized ([MXBeatListener class]) { if (notes++ >= kMostNotes) return; }
     MXProbeNote([@"Beats: " stringByAppendingString:line]);
+}
+
+static uint32_t KindOf(CMAudioFormatDescriptionRef format) {
+    const AudioStreamBasicDescription *a = format ? CMAudioFormatDescriptionGetStreamBasicDescription(format) : NULL;
+    return a ? (uint32_t)a->mFormatID : 0;
 }
 
 // The loaded network. Each hearing holds its own reference.
@@ -52,10 +58,13 @@ static void Note(NSString *line) {
 @implementation MXBeatListener {
     NSMapTable *_stretches;  // renderer -> MXStretch (weak keys)
     NSMutableSet *_waiting;  // song and edge, to be heard
-    dispatch_queue_t _queue;
-    MXBeatNet *_net;         // only touched on _queue
-    BOOL _broken;            // no model, or it didn't load: only touched on _queue
-    CFTimeInterval _lastUse; // only touched on _queue
+    dispatch_queue_t _queue, _soonQueue; // the second one for what's needed in seconds
+    NSObject *_netLock;      // for the three below
+    MXBeatNet *_net;
+    BOOL _broken;            // no model, or it didn't load
+    CFTimeInterval _lastUse;
+    id _heardFormat;         // the CMAudioFormatDescription of what YouTube's player loaded last
+    double _opusStart;       // where the last opus song started on its player's clock
     BOOL _otherClockSaid;
 }
 
@@ -71,6 +80,9 @@ static void Note(NSString *line) {
     _stretches = [NSMapTable weakToStrongObjectsMapTable];
     _waiting = [NSMutableSet set];
     _queue = dispatch_queue_create("musicx.beats", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    _soonQueue = dispatch_queue_create("musicx.beats.soon", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    _netLock = [NSObject new];
+    _opusStart = kOpusStart;
     return self;
 }
 
@@ -78,7 +90,9 @@ static void Note(NSString *line) {
 
 - (void)player:(id)renderer loads:(CMSampleBufferRef)buffer from:(double)start to:(double)end {
     if (!renderer || !buffer || !isfinite(start) || !(end > start)) return;
+    CMAudioFormatDescriptionRef format = CMSampleBufferGetFormatDescription(buffer);
     @synchronized (self) {
+        if (format) _heardFormat = (__bridge id)format;
         MXStretch *s = [_stretches objectForKey:renderer];
         if (s && fabs(start - s->end) > kLargestGap) {
             [self leave:s];
@@ -90,6 +104,7 @@ static void Note(NSString *line) {
             s->length = NAN;
             s->buffers = [NSMutableArray array];
             [_stretches setObject:s forKey:renderer];
+            if (fabs(start) < 0.02 && KindOf(format) == kAudioFormatOpus) _opusStart = start;
         }
         s->end = end;
         BOOL needed = isfinite(s->length)
@@ -221,12 +236,37 @@ static void Note(NSString *line) {
     if (!buffers.count) return;
     [_waiting addObject:key];
     dispatch_async(_queue, ^{
-        @autoreleasepool { [self hear:buffers from:from to:to edge:edge of:song]; }
+        @autoreleasepool { [self hear:buffers from:from to:to edge:edge soon:NO of:song]; }
         @synchronized (self) { [self->_waiting removeObject:key]; }
     });
 }
 
-- (void)hear:(NSArray *)buffers from:(double)from to:(double)to edge:(MXSongEdge)edge of:(NSString *)song {
+- (BOOL)canHearFiles {
+    @synchronized (self) { return KindOf((__bridge CMAudioFormatDescriptionRef)_heardFormat) == kAudioFormatOpus; }
+}
+
+- (void)hearStart:(NSData *)file of:(NSString *)videoId {
+    if (!file.length || !videoId.length) return;
+    NSString *key = [NSString stringWithFormat:@"%d%@", (int)MXSongStart, videoId];
+    id format;
+    double from;
+    @synchronized (self) {
+        if (!_heardFormat || [_waiting containsObject:key]) return;
+        [_waiting addObject:key];
+        format = _heardFormat;
+        from = _opusStart;
+    }
+    dispatch_async(_soonQueue, ^{
+        @autoreleasepool {
+            NSArray *buffers = MXOpusBuffers(file, (__bridge CMAudioFormatDescriptionRef)format, from, MX_BEAT_SECONDS);
+            if (buffers.count) [self hear:buffers from:from to:from + MX_BEAT_SECONDS edge:MXSongStart soon:YES of:videoId];
+            else Note(@"the first minute that was downloaded isn't what this phone plays");
+        }
+        @synchronized (self) { [self->_waiting removeObject:key]; }
+    });
+}
+
+- (void)hear:(NSArray *)buffers from:(double)from to:(double)to edge:(MXSongEdge)edge soon:(BOOL)soon of:(NSString *)song {
     NSString *name = MXProbeNameOf(song), *which = edge == MXSongStart ? @"a song's start" : @"a song's ending";
     if (name) which = [(edge == MXSongStart ? @"the start of " : @"the ending of ") stringByAppendingString:name];
     MXBeatNet *net = [self loadedNet];
@@ -241,17 +281,20 @@ static void Note(NSString *line) {
         Note([which stringByAppendingString:@" couldn't be decoded"]);
         return;
     }
-    MXHeard h;
+    MXHeard h, before;
     memset(&h, 0, sizeof h);
-    int result = mx_song_beats_find(net->net, sound.bytes, count, &h.beats);
+    h.seconds = (double)count / MX_BEAT_RATE;
+    int result = soon ? mx_song_start_find(net->net, sound.bytes, count, &h.seconds, &h.beats)
+                      : mx_song_beats_find(net->net, sound.bytes, count, &h.beats);
     CFTimeInterval found = CACurrentMediaTime();
     [self useAgain];
     if (result < 0) {
         Note([NSString stringWithFormat:@"%@ couldn't be heard (%d)", which, result]);
         return;
     }
-    h.seconds = (double)count / MX_BEAT_RATE;
     h.codec = codec;
+    BOOL again = [[MXBeatStore shared] heard:&before edge:edge of:song];
+    if (again && before.seconds > h.seconds) return; // its player was faster
     NSString *took = [NSString stringWithFormat:@"%.1f s of it heard in %.1f s, %.1f s of that decoding", h.seconds, found - began, decoded - began];
     if (result > 0) {
         memset(&h.beats, 0, sizeof h.beats);
@@ -269,6 +312,11 @@ static void Note(NSString *line) {
             : [NSString stringWithFormat:@"last bar at %.3f s, music until %.2f s", b.last_bar, b.loud_end];
         Note([NSString stringWithFormat:@"%@: %.3f beats a minute, %@ (steady %.0f%%, drums agree %.0f%%, sure of the bar %.0f%%); %@",
               which, 60 / b.period, where, b.steady * 100, b.tight * 100, b.sure * 100, took]);
+        if (again && edge == MXSongStart && before.beats.beats) {
+            double at = b.loud_bar >= 0 ? b.loud_bar : b.first_bar, beats = (at - before.beats.first_bar) / before.beats.period;
+            Note([NSString stringWithFormat:@"the quick listen had it %.1f ms off there, on beat %d of the bar",
+                  (beats - round(beats)) * before.beats.period * 1000, ((int)lround(beats) % 4 + 4) % 4 + 1]);
+        }
     }
     [[MXBeatStore shared] keep:h edge:edge of:song];
 }
@@ -299,6 +347,10 @@ static void Note(NSString *line) {
 #pragma mark The model
 
 - (MXBeatNet *)loadedNet {
+    @synchronized (_netLock) { return [self loadNet]; }
+}
+
+- (MXBeatNet *)loadNet {
     if (_net || _broken) return _net;
     NSString *path = [[NSBundle.ytmu_defaultBundle.bundlePath stringByAppendingPathComponent:@"MusicModel"] stringByAppendingPathComponent:@"beat.mxb"];
     MXBeatNet *net = [MXBeatNet new];
@@ -314,9 +366,9 @@ static void Note(NSString *line) {
 
 // Let go of after a minute without listening.
 - (void)useAgain {
-    _lastUse = CACurrentMediaTime();
+    @synchronized (_netLock) { _lastUse = CACurrentMediaTime(); }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kUnloadAfter * NSEC_PER_SEC)), _queue, ^{
-        if (CACurrentMediaTime() - self->_lastUse >= kUnloadAfter - 1) self->_net = nil;
+        @synchronized (self->_netLock) { if (CACurrentMediaTime() - self->_lastUse >= kUnloadAfter - 1) self->_net = nil; }
     });
 }
 

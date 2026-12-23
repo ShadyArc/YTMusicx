@@ -8,7 +8,9 @@ static const NSUInteger kNumbers = 12;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *songs; // id -> @"s" and @"e" -> the numbers
 @end
 
-@implementation MXBeatStore
+@implementation MXBeatStore {
+    NSObject *_writing; // held while the file is written, so an older list never replaces a newer one
+}
 
 + (instancetype)shared {
     static MXBeatStore *s;
@@ -25,6 +27,7 @@ static const NSUInteger kNumbers = 12;
 - (instancetype)initWithPath:(NSString *)path {
     if (!(self = [super init])) return nil;
     _path = [path copy];
+    _writing = [NSObject new];
     NSData *data = [NSData dataWithContentsOfFile:path];
     id root = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil] : nil;
     if (![root isKindOfClass:[NSDictionary class]]) root = nil;
@@ -64,16 +67,18 @@ static NSString *KeyFor(MXSongEdge edge) { return edge == MXSongStart ? @"s" : @
     if (!videoId.length) return;
     NSArray *numbers = @[@(h.seconds), @(h.codec), @(h.beats.beats), @(h.beats.start), @(h.beats.period), @(h.beats.steady),
                          @(h.beats.tight), @(h.beats.sure), @(h.beats.first_bar), @(h.beats.loud_bar), @(h.beats.last_bar), @(h.beats.loud_end)];
-    NSData *data;
-    @synchronized (self) {
-        id before = _songs[videoId];
-        NSMutableDictionary *song = [before isKindOfClass:[NSDictionary class]] ? [before mutableCopy] : [NSMutableDictionary dictionary];
-        song[KeyFor(edge)] = numbers;
-        _songs[videoId] = song;
-        data = [NSPropertyListSerialization dataWithPropertyList:@{@"version": @(kVersion), @"songs": _songs}
-                                                          format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+    @synchronized (_writing) {
+        NSData *data;
+        @synchronized (self) { // not for the writing: the main thread looks things up here
+            id before = _songs[videoId];
+            NSMutableDictionary *song = [before isKindOfClass:[NSDictionary class]] ? [before mutableCopy] : [NSMutableDictionary dictionary];
+            song[KeyFor(edge)] = numbers;
+            _songs[videoId] = song;
+            data = [NSPropertyListSerialization dataWithPropertyList:@{@"version": @(kVersion), @"songs": _songs}
+                                                              format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+        }
+        [data writeToFile:_path atomically:YES];
     }
-    [data writeToFile:_path atomically:YES]; // one at a time: only the listener's queue keeps things
 }
 
 @end

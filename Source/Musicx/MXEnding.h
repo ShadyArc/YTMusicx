@@ -26,6 +26,9 @@
 - (void)setPaused:(BOOL)paused;
 - (void)stop;                                                 // for good
 
+// Another song is next now, or more is known about it (mx_change_again). Before YouTube goes on.
+- (void)planAgain:(mx_change_facts)facts;
+
 // The next song, on its own player's clock (mx_change.h).
 - (mx_change_start_at)nextStartsAt:(double)at loaded:(double)loaded;
 - (BOOL)nextSoundsFrom:(double)sound;                         // YES when that moved where it comes in

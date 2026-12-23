@@ -8,6 +8,7 @@
 //   old one eases down a little before it, loses its bass just before it, and trails off under it.
 // A next song with a long quiet opening starts partway in, so its full sound is there when the old
 // one is gone. When the next song isn't ready in time the change moves on by a bar or a beat.
+// Which song is next can change up to the moment YouTube is told to go on (mx_change_again).
 //
 // Times are on "the clock" unless said: the old song's own time until it's sped up, and plain
 // seconds from there on. Our player for the old song (mx_ending.h) runs on it.
@@ -34,6 +35,7 @@ extern "C" {
 #define MX_SKIP_FROM 3.0         // a point further into the next song than this is reached by a seek
 #define MX_MOST_CUT 15.0         // of the old song's quiet end; a longer quiet end is played
 #define MX_TAKE_SECONDS 1.2      // our player needs this long to take the old song over, with tries to spare
+#define MX_TAKE_EARLY 20.0       // it does so this long before the old song's last bar line when a mix may come of it
 #define MX_SPARE_SECONDS 1.2     // the next song is started at least this long before it lands
 #define MX_START_SOON 0.03       // a start is set at least this far ahead
 #define MX_LEAST_LOADED 0.3      // of the next song, from where it starts
@@ -58,11 +60,13 @@ typedef struct {
     double lead;                // from telling YouTube to go on until the next song starts
     double seek;                // ...and until it starts again after a seek
     int exact;                  // the next song's start can be set to an exact moment
+    int taken;                  // our player has the old song already...
+    double made;                // ...and its sound is made up to here
 } mx_change_facts;
 
 typedef struct {
     mx_change_kind kind;
-    double take, go;            // our player starts to take the old song over; YouTube is told to go on
+    double early, take, go;     // our player may take the old song over from `early` on, and has to by `take`; YouTube is told to go on
     // the old song
     double ease, ease_length, speed; // its speed goes from 1 to `speed` from here on, over this long
     double beat;                // its beat's length during the change
@@ -104,6 +108,10 @@ int mx_change_sound(mx_change *c, double sound);
 // The next song plays already, at `at` on its clock, and its start couldn't be set: the change
 // is made to fit it.
 void mx_change_arrived(mx_change *c, double now, double made, double at);
+
+// Before YouTube is told to go on: another song is next now, or more is known about it. Plans the
+// change again, as far as what's made of the old song allows. `f->taken` is set.
+void mx_change_again(mx_change *c, const mx_change_facts *f);
 
 // Another song than expected is next: a short fade into that one. `next` as in the facts.
 void mx_change_other(mx_change *c, double made, const mx_song_beats *next);

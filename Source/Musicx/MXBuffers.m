@@ -1,4 +1,5 @@
 #import "MXBuffers.h"
+#import "../AIPlaylist/MusicModel/mx_webm.h"
 
 void MXBufferSpan(CMSampleBufferRef buffer, double *start, double *end) {
     CMTime at = CMSampleBufferGetPresentationTimeStamp(buffer), length = CMSampleBufferGetDuration(buffer);
@@ -131,6 +132,45 @@ CMSampleBufferRef MXSoundBuffer(const float *pcm, int frames, int channels, CMAu
         && CMAudioSampleBufferCreateReadyWithPacketDescriptions(kCFAllocatorDefault, block, format, frames, at, NULL, &buffer) == noErr;
     if (block) CFRelease(block);
     return made ? buffer : NULL;
+}
+
+// One buffer of packets `from` up to `to`, which follow each other in the song but not in the file.
+static CMSampleBufferRef PacketsBuffer(const uint8_t *file, const mx_webm_packet *packets, int from, int to, CMAudioFormatDescriptionRef format, UInt32 each, double start) CF_RETURNS_RETAINED {
+    NSMutableData *bytes = [NSMutableData data], *descriptions = [NSMutableData dataWithLength:(NSUInteger)(to - from) * sizeof(AudioStreamPacketDescription)];
+    AudioStreamPacketDescription *d = descriptions.mutableBytes;
+    for (int i = from; i < to; i++) {
+        d[i - from] = (AudioStreamPacketDescription){.mStartOffset = (SInt64)bytes.length, .mVariableFramesInPacket = each ? 0 : (UInt32)packets[i].frames, .mDataByteSize = (UInt32)packets[i].size};
+        [bytes appendBytes:file + packets[i].at length:packets[i].size];
+    }
+    CMBlockBufferRef block = NULL;
+    CMSampleBufferRef buffer = NULL;
+    BOOL made = CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, NULL, bytes.length, kCFAllocatorDefault, NULL, 0, bytes.length,
+                                                   kCMBlockBufferAssureMemoryNowFlag, &block) == kCMBlockBufferNoErr && block
+        && CMBlockBufferReplaceDataBytes(bytes.bytes, block, 0, bytes.length) == kCMBlockBufferNoErr
+        && CMAudioSampleBufferCreateReadyWithPacketDescriptions(kCFAllocatorDefault, block, format, to - from,
+                                                                CMTimeMake(llround((start + packets[from].start) * 48000), 48000), d, &buffer) == noErr;
+    if (block) CFRelease(block);
+    return made ? buffer : NULL;
+}
+
+NSArray *MXOpusBuffers(NSData *file, CMAudioFormatDescriptionRef format, double start, double seconds) {
+    const AudioStreamBasicDescription *a = format ? CMAudioFormatDescriptionGetStreamBasicDescription(format) : NULL;
+    if (!a || a->mFormatID != kAudioFormatOpus) return nil;
+    const int most = (int)ceil(seconds / 0.0025) + 1, together = 50; // packets are 2.5 ms or more, mostly 20
+    NSMutableData *room = [NSMutableData dataWithLength:(NSUInteger)most * sizeof(mx_webm_packet)];
+    mx_webm_packet *packets = room.mutableBytes;
+    mx_webm_info info;
+    int count = mx_webm_packets(file.bytes, file.length, packets, most, &info);
+    if (count <= 0 || info.channels != (int)a->mChannelsPerFrame) return nil;
+    NSMutableArray *out = [NSMutableArray array];
+    while (count && packets[count - 1].start >= seconds) count--;
+    for (int i = 0; i < count; i++) if (a->mFramesPerPacket && packets[i].frames != (int)a->mFramesPerPacket) return nil;
+    for (int from = 0; from < count; from += together) {
+        CMSampleBufferRef buffer = PacketsBuffer(file.bytes, packets, from, MIN(from + together, count), format, a->mFramesPerPacket, start);
+        if (!buffer) return nil;
+        [out addObject:(__bridge_transfer id)buffer];
+    }
+    return out;
 }
 
 NSMutableData *MXInterleaved(AVAudioPCMBuffer *sound, int channels) {
