@@ -5,6 +5,8 @@
 NSString *MXProbeLogPath(void);
 // A line in the test log (main thread or not).
 void MXProbeNote(NSString *line);
+// The names of the app's own classes about accounts, once: other ways to tell who's signed in.
+void MXProbeAccountClasses(void);
 
 // The names of songs played since the app started, for the lines about them.
 void MXProbeKeepName(NSString *videoId, NSString *title, NSString *artist);

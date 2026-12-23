@@ -34,9 +34,16 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 // in AIPlaylist.x); the web cookies are a fallback.
 @interface YTMUInnerTube : NSObject
 
-// Called from the hook whenever the app sends an authorized request.
-+ (void)noteAuthorizationHeader:(NSString *)value;
+// A request of the app's own to YouTube, once its headers are set (the hook in AIPlaylist.x).
+// Its sign-in is the one Musicx uses, and a new one is asked about: who is it (YTMUAccount)?
++ (void)noteRequest:(NSURLRequest *)request;
++ (void)noteRequest:(NSURLRequest *)request at:(NSTimeInterval)now;
 + (BOOL)hasAuthorization;
+// Blocking. Before and after reading something that's one account's: when the two are the
+// same, it was that account all along. nil when it isn't known who's signed in.
++ (NSString *)accountPass;
+// The picture's link from the answer that said who's signed in; nil when there was none.
++ (NSString *)knownAccountPhotoURL;
 
 // Blocking calls: run them off the main thread.
 // Liked songs and history are fetched at the same time. progress(liked, history)

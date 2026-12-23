@@ -1,4 +1,6 @@
 #import "YTMUInnerTube.h"
+#import "YTMUAccount.h"
+#import "../Musicx/MXProbe.h"
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonDigest.h>
 
@@ -34,7 +36,12 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
 }
 @end
 
-static NSString *gBearer = nil;
+static NSString *gBearer = nil, *gPage = nil; // the app's sign-in, and the channel's page id when it sends one
+static NSString *gSignIn = nil;               // the sign-in last asked about
+static BOOL gFromPersonal = NO;               // seen on a request that's about them
+static NSUInteger gUnsigned = 0;              // requests about them without a sign-in, since the last with one
+static NSTimeInterval gUnsignedSince = 0;
+static NSString *gPhotoURL = nil;
 static NSObject *gLock = nil;
 
 static NSError *ITErrorCode(NSString *message, NSInteger code) {
@@ -43,15 +50,142 @@ static NSError *ITErrorCode(NSString *message, NSInteger code) {
 }
 static NSError *ITError(NSString *message) { return ITErrorCode(message, 1); }
 
+// What a reply had, for the test log: its top keys, or the error.
+static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
+    if (!reply) return [NSString stringWithFormat:@"error: %@", error.localizedDescription ?: @"no answer"];
+    NSArray *keys = [reply isKindOfClass:[NSDictionary class]] ? [[reply allKeys] sortedArrayUsingSelector:@selector(compare:)] : @[];
+    return [NSString stringWithFormat:@"keys: %@", [keys componentsJoinedByString:@", "]];
+}
+
 @implementation YTMUInnerTube
 
 + (void)initialize {
     if (self == [YTMUInnerTube class]) gLock = [NSObject new];
 }
 
-+ (void)noteAuthorizationHeader:(NSString *)value {
-    if (![value hasPrefix:@"Bearer "]) return;
-    @synchronized (gLock) { gBearer = [value copy]; }
+// What the app asks for as the account in use. Other requests can be another account's: its
+// account switcher asks for each one's picture and name in turn.
++ (BOOL)isPersonal:(NSURL *)url {
+    NSRange v = [url.path rangeOfString:@"/youtubei/v1/"];
+    if (v.location == NSNotFound) return NO;
+    NSString *endpoint = [url.path substringFromIndex:NSMaxRange(v)];
+    return [@[@"browse", @"next", @"player", @"search", @"music/get_queue"] containsObject:endpoint] || [endpoint hasPrefix:@"like/"];
+}
+
++ (void)noteRequest:(NSURLRequest *)request {
+    [self noteRequest:request at:[NSDate timeIntervalSinceReferenceDate]];
+}
+
++ (void)noteRequest:(NSURLRequest *)request at:(NSTimeInterval)now {
+    NSString *bearer = [request valueForHTTPHeaderField:@"Authorization"], *page = [request valueForHTTPHeaderField:@"X-Goog-PageId"];
+    if (bearer && ![bearer hasPrefix:@"Bearer "]) return;
+    BOOL personal = [self isPersonal:request.URL], out = NO;
+    @synchronized (gLock) {
+        if (!bearer.length) {
+            if (!personal || !gBearer) return;
+            // A request can be seen before it's signed, so signed out is several over some seconds.
+            if (!gUnsigned++) gUnsignedSince = now;
+            out = gUnsigned >= 3 && now - gUnsignedSince >= 10;
+            if (!out) return;
+            gBearer = gPage = gSignIn = gPhotoURL = nil;
+            gFromPersonal = NO;
+            gUnsigned = 0;
+        } else {
+            if (personal) gUnsigned = 0;
+            else if (gBearer && gFromPersonal) return;
+            else if (gBearer && ![gBearer isEqualToString:bearer] && !personal) return;
+            gFromPersonal = gFromPersonal || personal;
+            gBearer = [bearer copy];
+            gPage = page.length ? [page copy] : nil;
+        }
+    }
+    if (out) {
+        [[YTMUAccount shared] signedOut];
+        MXProbeNote(@"Account: signed out");
+        return;
+    }
+    NSString *signIn = [self signIn];
+    NSUInteger check;
+    @synchronized (gLock) {
+        if (!signIn || [signIn isEqualToString:gSignIn]) return;
+        gSignIn = signIn;
+        gPhotoURL = nil;
+        check = [[YTMUAccount shared] signInChanged];
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self askWhoItIs:check attempt:0]; });
+}
+
+// The sign-in Musicx's requests go out with, as one text to compare.
++ (NSString *)signIn {
+    NSString *bearer, *page;
+    @synchronized (gLock) { bearer = gBearer; page = gPage; }
+    if (bearer) return [NSString stringWithFormat:@"%@|%@", bearer, page ?: @""];
+    return [self webCookieAuth][@"sapisid"];
+}
+
+#pragma mark - Who's signed in
+
+// Whether asking again later could help: no internet, or YouTube having trouble.
+static BOOL WorthAskingAgain(NSError *error) {
+    return error && (![error.domain isEqualToString:YTMUInnerTubeErrorDomain] || error.code == 1 || error.code == 429 || error.code >= 500);
+}
+
+// Asks YouTube who the sign-in is, by its own ids (never by name or email).
++ (void)askWhoItIs:(NSUInteger)check attempt:(NSUInteger)attempt {
+    YTMUAccount *account = [YTMUAccount shared];
+    NSError *webError = nil, *listError = nil;
+    NSDictionary *web = [self post:@"account/account_menu" body:@{} asWebPlayer:YES error:&webError], *list = nil;
+    NSArray<NSString *> *ids = [YTMUAccount idsIn:web];
+    NSString *by = @"web menu";
+    if (!ids.count) {
+        list = [self post:@"account/accounts_list" body:@{} error:&listError];
+        ids = [YTMUAccount idsIn:list];
+        by = @"accounts list";
+    }
+    BOOL again = !ids.count && (WorthAskingAgain(webError) || WorthAskingAgain(listError));
+    if (!ids.count && !again) {
+        [account cantTell:check];
+        if (!account.cannotTell) return;
+        MXProbeNote([NSString stringWithFormat:@"Account: can't tell. Web menu %@ (signed in there: %@); accounts list%@",
+                     web ? [ReplyNote(web, nil) stringByReplacingOccurrencesOfString:@"keys:" withString:@"had:"] : ReplyNote(nil, webError),
+                     [web[@"responseContext"][@"mainAppWebResponseContext"][@"loggedOut"] boolValue] ? @"no" : @"it doesn't say",
+                     list ? [ReplyNote(list, nil) stringByReplacingOccurrencesOfString:@"keys:" withString:@" had:"] : [@": " stringByAppendingString:ReplyNote(nil, listError)]]);
+        MXProbeAccountClasses();
+        return;
+    }
+    if (again) {
+        [account noAnswer:check];
+        static const double waits[] = {5, 20, 60};
+        if (attempt < 3)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(waits[attempt] * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                if (account.wantsCheck && [account isLatest:check]) [self askWhoItIs:check attempt:attempt + 1];
+            });
+        return;
+    }
+    BOOL first = !account.known;
+    BOOL other = [account confirm:ids check:check];
+    if (![account isLatest:check] || !account.confirmed) return; // another sign-in came meanwhile
+    NSString *photo = [self accountPhotoURLIn:web], *page;
+    @synchronized (gLock) { gPhotoURL = [photo copy]; page = gPage; }
+    MXProbeNote([NSString stringWithFormat:@"Account: %@ (told by: %@; page id: %@)",
+                 first ? @"the first one on this phone" : other ? [NSString stringWithFormat:@"another one, %lu known on this phone", (unsigned long)account.known] : @"the same",
+                 by, page ? @"yes" : @"no"]);
+}
+
++ (NSString *)accountPass {
+    YTMUAccount *account = [YTMUAccount shared];
+    if (account.wantsCheck) {
+        NSString *signIn = [self signIn];
+        if (!signIn) return nil;
+        NSUInteger check;
+        @synchronized (gLock) { gSignIn = signIn; check = [account signInChanged]; }
+        [self askWhoItIs:check attempt:3]; // now, and no more by itself: whoever needs it asks again
+    }
+    return [account passWithin:20];
+}
+
++ (NSString *)knownAccountPhotoURL {
+    @synchronized (gLock) { return gPhotoURL; }
 }
 
 + (NSString *)bearer {
@@ -83,7 +217,7 @@ static NSError *ITError(NSString *message) { return ITErrorCode(message, 1); }
     CC_SHA1(cstr, (CC_LONG)strlen(cstr), digest);
     NSMutableString *hex = [NSMutableString string];
     for (int i = 0; i < CC_SHA1_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
-    return @{@"cookie": [parts componentsJoinedByString:@"; "],
+    return @{@"sapisid": sapisid, @"cookie": [parts componentsJoinedByString:@"; "],
              @"authorization": [NSString stringWithFormat:@"SAPISIDHASH %@_%@", ts, hex]};
 }
 
@@ -96,7 +230,8 @@ static NSError *ITError(NSString *message) { return ITErrorCode(message, 1); }
 // asWebPlayer: asked the way music.youtube.com asks, with the app's own sign-in. Some answers
 // (the account menu's picture) only come back in the web player's form.
 + (NSDictionary *)post:(NSString *)endpoint body:(NSDictionary *)body asWebPlayer:(BOOL)asWebPlayer error:(NSError **)error {
-    NSString *bearer = [self bearer];
+    NSString *bearer, *page;
+    @synchronized (gLock) { bearer = gBearer; page = gPage; }
     NSDictionary *web = bearer.length ? nil : [self webCookieAuth];
     if (!bearer.length && !web) {
         if (error) *error = ITError(@"Not signed in yet. Play a song or open your Library once so the app refreshes your sign-in, then try again.");
@@ -137,6 +272,7 @@ static NSError *ITError(NSString *message) { return ITErrorCode(message, 1); }
         [req setValue:@"67" forHTTPHeaderField:@"X-YouTube-Client-Name"];
         [req setValue:@"1.20260707.12.00" forHTTPHeaderField:@"X-YouTube-Client-Version"];
     }
+    if (page.length) [req setValue:page forHTTPHeaderField:@"X-Goog-PageId"]; // the channel in use, as the app says it
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
 
     __block NSData *data = nil;
@@ -158,7 +294,8 @@ static NSError *ITError(NSString *message) { return ITErrorCode(message, 1); }
     }
     id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if (http.statusCode == 401 || http.statusCode == 403) {
-        @synchronized (gLock) { gBearer = nil; }
+        // The web player's way can refuse a token that's fine in the app's own.
+        if (!asWebPlayer) @synchronized (gLock) { if ([gBearer isEqualToString:bearer]) gBearer = nil; }
         if (error) *error = ITError(@"YouTube Music rejected the sign-in (it may have expired). Browse the app for a moment, then try again.");
         return nil;
     }
@@ -715,13 +852,6 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
 
 + (NSString *)fetchAccountPhotoURL {
     return [self fetchAccountPhotoURL:NULL];
-}
-
-// What a reply had, for the test log: its top keys, or the error.
-static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
-    if (!reply) return [NSString stringWithFormat:@"error: %@", error.localizedDescription ?: @"no answer"];
-    NSArray *keys = [reply isKindOfClass:[NSDictionary class]] ? [[reply allKeys] sortedArrayUsingSelector:@selector(compare:)] : @[];
-    return [NSString stringWithFormat:@"keys: %@", [keys componentsJoinedByString:@", "]];
 }
 
 + (NSString *)fetchAccountPhotoURL:(NSString **)why {

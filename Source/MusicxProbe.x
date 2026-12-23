@@ -60,6 +60,19 @@ static void ProbeLog(NSString *line) {
 
 void MXProbeNote(NSString *line) { ProbeLog(line); }
 
+void MXProbeAccountClasses(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        unsigned int n = 0;
+        const char **names = objc_copyClassNamesForImage([NSBundle mainBundle].executablePath.fileSystemRepresentation, &n);
+        NSMutableArray<NSString *> *found = [NSMutableArray array];
+        for (unsigned int i = 0; i < n && found.count < 80; i++)
+            if (strstr(names[i], "Identity") || strstr(names[i], "AccountManager") || strstr(names[i], "AccountController")) [found addObject:@(names[i])];
+        free(names);
+        ProbeLog([NSString stringWithFormat:@"The app's classes about accounts (%u in all): %@", n, [found componentsJoinedByString:@", "]]);
+    });
+}
+
 // How long each song took to listen to: the first 80 songs.
 static void ProbeTiming(NSString *line) {
     static NSInteger n = 0;
