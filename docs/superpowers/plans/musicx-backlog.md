@@ -320,7 +320,7 @@ Batch 3: 8.6b, 8.7b.
   liked list read looks complete. A like counts 0.3 + 0.2 × how new it is; an unlike
   counts −0.3, halving every 90 days.
 
-## 9. Keep what Musicx learns per account (built 2026-12-23, not yet seen on a phone)
+## 9. Keep what Musicx learns per account (built 2026-12-23; the first phone test didn't notice a switch, second try not yet seen on a phone)
 
 **Built by the plan in** `docs/superpowers/plans/2026-12-23-separate-accounts.md`. A phone test log
 still has to show that YouTube says who's signed in when asked with the app's token, that the app
@@ -442,7 +442,10 @@ double speed count as the same):
 level later on, at most 45 s in): the next song starts partway in, so that point lands
 exactly where the old song ends. For the other two kinds of change, one bar's break doesn't make an
 opening quiet: 3 of 4 bars at that level are enough, so the next song starts from there. A mix
-goes by the four bars in a row, as picked.
+goes by the four bars in a row, as picked. Never more than 13 s of music are left out (after a
+phone test on 2026-12-23, where a song with a beat from the start came in 28 s late): when that
+point is further in, the song plays from its first bar. Silence before the music doesn't count and
+is always skipped.
 
 **Beat to beat, when the old song's beat stops and a long echo is all that's left** (over 15 s of
 quiet end; agreed 2026-12-23, picked by ear from four samples): the next song's first bar lands,

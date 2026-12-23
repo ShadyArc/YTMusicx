@@ -1,7 +1,8 @@
 #import "MXBeatStore.h"
+#import "../AIPlaylist/MusicModel/mx_change.h"
 
 static const int kVersion = 1; // of the beat finder: what another one heard doesn't count
-static const NSUInteger kNumbers = 13;
+static const NSUInteger kNumbers = 14; // the last one only says that silence was told from a quiet opening
 
 @interface MXBeatStore ()
 @property (nonatomic, copy) NSString *path;
@@ -43,7 +44,7 @@ static NSString *KeyFor(MXSongEdge edge) { return edge == MXSongStart ? @"s" : @
     NSDictionary *song;
     @synchronized (self) { song = _songs[videoId]; }
     NSArray *n = [song isKindOfClass:[NSDictionary class]] ? song[KeyFor(edge)] : nil;
-    if (![n isKindOfClass:[NSArray class]] || n.count < kNumbers - 1) return NO;
+    if (![n isKindOfClass:[NSArray class]] || n.count < kNumbers - 2) return NO;
     for (id value in n) if (![value isKindOfClass:[NSNumber class]]) return NO;
     MXHeard h;
     memset(&h, 0, sizeof h);
@@ -59,10 +60,12 @@ static NSString *KeyFor(MXSongEdge edge) { return edge == MXSongStart ? @"s" : @
     h.beats.loud_bar = [n[9] doubleValue];
     h.beats.last_bar = [n[10] doubleValue];
     h.beats.loud_end = [n[11] doubleValue];
-    if (n.count >= kNumbers) h.beats.early_bar = [n[12] doubleValue];
+    if (n.count >= kNumbers - 1) h.beats.early_bar = [n[12] doubleValue];
     // Saved without it: a quiet opening may only have a break in it, so that's heard again.
     else if (edge == MXSongStart && h.beats.loud_bar >= 0) return NO;
     else h.beats.early_bar = -1;
+    // From before that: a long opening may have been silence, so it's heard again.
+    if (n.count < kNumbers && edge == MXSongStart && h.beats.loud_bar - h.beats.first_bar > MX_MOST_SKIPPED) return NO;
     if (out) *out = h;
     return YES;
 }
@@ -70,7 +73,7 @@ static NSString *KeyFor(MXSongEdge edge) { return edge == MXSongStart ? @"s" : @
 - (void)keep:(MXHeard)h edge:(MXSongEdge)edge of:(NSString *)videoId {
     if (!videoId.length) return;
     NSArray *numbers = @[@(h.seconds), @(h.codec), @(h.beats.beats), @(h.beats.start), @(h.beats.period), @(h.beats.steady),
-                         @(h.beats.tight), @(h.beats.sure), @(h.beats.first_bar), @(h.beats.loud_bar), @(h.beats.last_bar), @(h.beats.loud_end), @(h.beats.early_bar)];
+                         @(h.beats.tight), @(h.beats.sure), @(h.beats.first_bar), @(h.beats.loud_bar), @(h.beats.last_bar), @(h.beats.loud_end), @(h.beats.early_bar), @1];
     @synchronized (_writing) {
         NSData *data;
         @synchronized (self) { // not for the writing: the main thread looks things up here

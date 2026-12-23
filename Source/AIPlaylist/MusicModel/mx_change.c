@@ -33,7 +33,8 @@ static void short_entry(mx_change *c, const mx_song_beats *next, int may_skip) {
     c->skip = 0;
     c->next_beat = has_beat(next) ? next->period : 0;
     c->enter = has_beat(next) ? fmax(0, next->first_bar) : NAN;
-    if (may_skip && has_beat(next)) c->enter = fmax(c->enter, next->early_bar >= 0 ? next->early_bar : next->loud_bar);
+    double loud = !may_skip || !has_beat(next) ? NAN : next->early_bar >= 0 ? next->early_bar : next->loud_bar;
+    if (loud > c->enter && loud - c->enter <= MX_MOST_SKIPPED) c->enter = loud;
     double pickup = c->echo ? MX_ECHO_PICKUP : MX_PICKUP_SECONDS;
     c->from = c->enter > pickup ? c->enter - pickup : c->enter >= 0 ? 0 : NAN;
     if (may_skip && c->enter > MX_SKIP_FROM) c->skip = fmax(0, c->from - 0.5);
@@ -71,7 +72,7 @@ static mx_change mix_for(const mx_change_facts *f, double speed, double last, in
     c.end = c.land + c.length;
     c.enter = fmax(0, next->first_bar);
     double loud = next->loud_bar - c.length;
-    if (next->loud_bar > 0 && loud > c.enter + 0.05) c.enter = loud;
+    if (next->loud_bar > 0 && loud > c.enter + 0.05 && loud - c.enter <= MX_MOST_SKIPPED) c.enter = loud;
     c.from = c.enter;
     if (c.enter > MX_SKIP_FROM) c.skip = c.enter - 0.5;
     c.go = go_for(&c, f);

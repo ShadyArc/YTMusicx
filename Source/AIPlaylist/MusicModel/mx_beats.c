@@ -409,6 +409,11 @@ static int find(const mx_beatnet *net, const float *pcm, int n, int heard, mx_so
                 if (early >= 0) out->early_bar = out->first_bar + early * 4 * p;
                 break;
             }
+            // Silence before the music isn't part of its opening.
+            int silent = 0;
+            while (silent < count - 1 && levels[silent] < usual - 30) silent++;
+            out->first_bar += silent * 4 * p;
+            if (out->loud_bar >= 0 && out->loud_bar < out->first_bar + p) out->loud_bar = -1;
         }
         result = 0;
     }
