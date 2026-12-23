@@ -462,15 +462,23 @@ Similar songs next to each other in a playlist would raise that a lot.
    landed 0.0 ms from their moment. Still today's fades, not the mix. A next song with over a
    second of silence at its start still comes in late: step 3 has to start inside it, which it
    can once songs are analysed beforehand.
-2. The beat finder on the phone. **Built, not yet tried on a phone.** It listens along while a
+2. The beat finder on the phone. **Built and confirmed on a phone.** It listens along while a
    song plays and keeps the beats and bars of its first and last minute (`MXBeatListener`,
    `MXBeatStore`; details in the research notes, section 7). It adds about 40 MB to the app.
    - Checked on a computer: the same beats and bars as the original model on 16 clips from
      eight songs, and bar lines within 3 ms of it through the whole chain, on both ends of
-     four of them. The phone's own decoder and its speed are only known from a test log.
+     four of them.
+   - On the phone (three songs): the same tempo as on the computer for the two it could be
+     compared with, within 0.003 beats a minute. For the two songs heard at both ends, the
+     start's bar line and the ending's, found apart, are a whole number of bars from each
+     other within 1 ms. A minute of a song takes 7 to 8 s to hear, once per end.
    - A song's start is known once a minute of it has loaded, its ending once it has played to
      the end. So the first time a song plays, nothing is known about it yet.
    - Step 3 may use a line only when it's steady and `tight` is 0.7 or more, and has to mind
      that the same song starts 23 to 48 ms later in AAC than in opus.
+   - Found on the way: the player's `playerResponse` is empty in YouTube Music 9.49, in every
+     test log so far. The listening log reads song titles from it (`ListeningLog.x`), so songs
+     missing from YouTube Music's history likely stay without a name there. Not fixed yet; the
+     test log now takes names from the library and the lock screen.
 3. The mix and the short fade.
 4. Similar songs next to each other in playlists.

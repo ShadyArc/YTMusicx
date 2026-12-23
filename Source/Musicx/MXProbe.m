@@ -30,3 +30,9 @@ NSString *MXProbeNameOf(NSString *videoId) {
     if (!videoId.length) return nil;
     @synchronized (Names()) { return Names()[videoId]; }
 }
+
+BOOL MXProbeShowsSong(NSString *title, double duration, NSString *before, double length, double waited) {
+    if (![title isKindOfClass:[NSString class]] || !title.length) return NO;
+    if (duration > 0 && length > 0 && fabs(duration - length) > 2) return NO;
+    return ![title isEqualToString:before] || waited >= 5;
+}
