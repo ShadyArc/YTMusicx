@@ -322,6 +322,11 @@ Batch 3: 8.6b, 8.7b.
 
 ## 9. Keep what Musicx learns per account (agreed 2026-12-21, not now)
 
+**Full plan, written 2026-12-23, waiting for the owner's start:**
+`docs/superpowers/plans/2026-12-23-separate-accounts.md`. It goes by the notes below, and adds: the
+first account keeps today's files where they are, so nothing is moved; and the picture, its
+colour, like dates and unliked songs are per account too.
+
 A phone can have more than one YouTube Music account, each with its own history,
 liked songs and taste. Today Musicx keeps one set of data for the whole phone, so
 two accounts would mix.
