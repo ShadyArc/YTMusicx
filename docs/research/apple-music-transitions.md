@@ -426,8 +426,28 @@ section 12). Its first step was tried on a phone (below), and put right after it
   in one; the other ended without a word). Both look like a pause, after which nothing was
   lined up again; the log didn't record pauses. It does now, and says so when YouTube changes
   its player.
-- The fixes pass in the simulated player, changed to behave like that phone. Not confirmed on a
-  phone yet.
+- The fixes pass in the simulated player, changed to behave like that phone.
+
+**The next phone log** (six changes, iOS 26, YouTube Music 9.49) confirmed them: every next song
+landed 0.0 ms from its moment, every bass was handed back 0.0 ms apart, and after a pause both
+songs were in place. Once our player couldn't be started in step, so that song came in without
+its bass held back; why isn't known. Going back to the song before wasn't seen as a skip, so the
+change ran on; fixed since.
+
+**Finding the beats** (`MXBeatListener`, `MusicModel/mx_beats.h`). The buffers YouTube loads are
+copied as they pass, for a song's first and last 59.5 s only, decoded, brought to 22,050 Hz mono
+and run through Beat This! on the phone. What is kept per song and end (`MXBeatStore`): the beat
+line (one exact time and the tempo), how steady it is, the first and last bar, where the song
+gets loud, and where its music ends. No audio is kept.
+
+- The phone's players start each song at -0.0 s, so a buffer's time is the time in the song. Songs
+  where that isn't so are left alone, and the log says it.
+- The network's beats slide by about 40 ms where the drums stop, which bent the line at the end
+  of two songs while they still looked steady. The line now follows clear drum hits in stretches
+  of 5 s, and `tight` says how well those agree: under 0.7 the line shouldn't be used.
+- At least 30 s of a start or an ending is needed; with 20 s the line wasn't reliable. More of it
+  heard later replaces it.
+- An AAC copy of a song can start 23 to 48 ms later than the opus one, so the format is kept too.
 
 Each change writes lines to the test log ("Smooth change: …"), with no song names or ids. Each
 new build starts a new log; when one gets too long, its oldest lines go:
@@ -444,7 +464,9 @@ new build starts a new log; when one gets too long, its oldest lines go:
 - when our player took the next song over and gave it back, how far apart the two were,
   how the decoding went, or why the bass wasn't held back;
 - after a pause: how long it was, and how far both songs are from their place;
-- why a song was left alone, or why a change stopped.
+- why a song was left alone, or why a change stopped;
+- for each start or ending listened to ("Beats: …"): the tempo, the bar, how sure it is, and how
+  long decoding and finding took.
 
 What the log settled: the two players line up (timed start); YouTube takes about 1 to
 1.6 s to go on, mostly on a new player; and it loads the ending early when asked. If the players can't be lined up, the song ends by itself as it would without

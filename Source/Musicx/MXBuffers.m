@@ -105,3 +105,48 @@ CMSampleBufferRef MXCopyBuffer(CMSampleBufferRef source) {
 }
 
 @end
+
+NSData *MXDecodeMono(NSArray *buffers, BOOL keepsPriming, double *rateOut, double *startOut) {
+    MXDecoder *decoder = [MXDecoder new];
+    decoder.keepsPriming = keepsPriming;
+    NSMutableData *mono = [NSMutableData data];
+    double start = NAN, expected = 0;
+    for (id item in buffers) {
+        CMSampleBufferRef buffer = (__bridge CMSampleBufferRef)item;
+        AVAudioPCMBuffer *pcm = nil;
+        MXDecoded result = [decoder decode:buffer into:&pcm];
+        if (result == MXDecodedFailed) return nil;
+        if (result == MXDecodedNothing) continue;
+        if (result == MXDecodedNewFormat) {
+            if (mono.length) break; // the format changed part way: keep what's done
+            decoder = [MXDecoder new];
+            decoder.keepsPriming = keepsPriming;
+            result = [decoder decode:buffer into:&pcm];
+            if (result == MXDecodedFailed) return nil;
+            if (result != MXDecodedSound) continue;
+        }
+        double first, last;
+        MXBufferSpan(buffer, &first, &last);
+        if (!isfinite(start)) start = first;
+        expected += last - first;
+        AVAudioFrameCount frames = pcm.frameLength;
+        AVAudioChannelCount channels = pcm.format.channelCount;
+        float *const *planes = pcm.floatChannelData;
+        if (!frames || !planes) continue;
+        NSUInteger at = mono.length;
+        [mono increaseLengthBy:frames * sizeof(float)];
+        float *out = (float *)mono.mutableBytes + at / sizeof(float);
+        for (AVAudioFrameCount i = 0; i < frames; i++) {
+            float sum = 0;
+            for (AVAudioChannelCount c = 0; c < channels; c++) sum += planes[c][i];
+            out[i] = sum / channels;
+        }
+    }
+    double rate = decoder.output.sampleRate;
+    double decoded = rate > 0 ? mono.length / sizeof(float) / rate : 0;
+    // Much less sound than the buffers hold: the decoder didn't really work.
+    if (!(rate > 0) || decoded < 0.8 * expected) return nil;
+    *rateOut = rate;
+    *startOut = start;
+    return mono;
+}

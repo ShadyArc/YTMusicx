@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "MXBeatListener.h"
 #import "MXBuffers.h"
 #import "MXClocks.h"
 #import "MXOpening.h"
@@ -58,51 +59,6 @@ static void Note(NSString *line) {
 
 #pragma mark - Buffers
 
-// The buffers' sound as mono floats, from where the first one starts. Compressed
-// audio only (opus, AAC); nil when it can't be decoded.
-static NSData *DecodeMono(NSArray *buffers, double *rateOut, double *startOut) {
-    MXDecoder *decoder = [MXDecoder new];
-    NSMutableData *mono = [NSMutableData data];
-    double start = NAN, expected = 0;
-    for (id item in buffers) {
-        CMSampleBufferRef buffer = (__bridge CMSampleBufferRef)item;
-        AVAudioPCMBuffer *pcm = nil;
-        MXDecoded result = [decoder decode:buffer into:&pcm];
-        if (result == MXDecodedFailed) return nil;
-        if (result == MXDecodedNothing) continue;
-        if (result == MXDecodedNewFormat) {
-            if (mono.length) break; // the format changed part way: keep what's done
-            decoder = [MXDecoder new];
-            result = [decoder decode:buffer into:&pcm];
-            if (result == MXDecodedFailed) return nil;
-            if (result != MXDecodedSound) continue;
-        }
-        double first, last;
-        MXBufferSpan(buffer, &first, &last);
-        if (!isfinite(start)) start = first;
-        expected += last - first;
-        AVAudioFrameCount frames = pcm.frameLength;
-        AVAudioChannelCount channels = pcm.format.channelCount;
-        float *const *planes = pcm.floatChannelData;
-        if (!frames || !planes) continue;
-        NSUInteger at = mono.length;
-        [mono increaseLengthBy:frames * sizeof(float)];
-        float *out = (float *)mono.mutableBytes + at / sizeof(float);
-        for (AVAudioFrameCount i = 0; i < frames; i++) {
-            float sum = 0;
-            for (AVAudioChannelCount c = 0; c < channels; c++) sum += planes[c][i];
-            out[i] = sum / channels;
-        }
-    }
-    double rate = decoder.output.sampleRate;
-    double decoded = rate > 0 ? mono.length / sizeof(float) / rate : 0;
-    // Much less sound than the buffers hold: the decoder didn't really work.
-    if (!(rate > 0) || decoded < 0.8 * expected) return nil;
-    *rateOut = rate;
-    *startOut = start;
-    return mono;
-}
-
 static float *LevelsOf(NSData *mono, double rate, int *count) {
     long n = (long)(mono.length / sizeof(float));
     int max = (int)(n / (rate * MX_LEVEL_WINDOW)) + 2;
@@ -116,7 +72,7 @@ static float *LevelsOf(NSData *mono, double rate, int *count) {
 static double SoundEndOf(NSArray *buffers, double *fadeEnd) {
     *fadeEnd = -1;
     double rate = 0, start = 0;
-    NSData *mono = DecodeMono(buffers, &rate, &start);
+    NSData *mono = MXDecodeMono(buffers, NO, &rate, &start);
     if (!mono) return -1;
     int count = 0;
     float *db = LevelsOf(mono, rate, &count);
@@ -130,7 +86,7 @@ static double SoundEndOf(NSArray *buffers, double *fadeEnd) {
 // says whether they could be decoded at all.
 static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     double rate = 0, start = 0;
-    NSData *mono = DecodeMono(buffers, &rate, &start);
+    NSData *mono = MXDecodeMono(buffers, NO, &rate, &start);
     *decoded = mono != nil;
     if (!mono) return NAN;
     int count = 0;
@@ -380,7 +336,9 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
 + (void)setEnabled:(BOOL)enabled {
     MXSetPrefBool(MXSmoothChangesOffKey, !enabled);
     sEnabled = enabled ? 1 : 0;
-    if (!enabled) dispatch_async(dispatch_get_main_queue(), ^{ [[self shared] finish:@"turned off"]; });
+    if (enabled) return;
+    [[MXBeatListener shared] forget];
+    dispatch_async(dispatch_get_main_queue(), ^{ [[self shared] finish:@"turned off"]; });
 }
 
 + (BOOL)isOurs:(id)object { return object && objc_getAssociatedObject(object, &kOursKey) != nil; }
@@ -410,7 +368,9 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
 }
 
 + (void)rendererWillFlush:(AVSampleBufferAudioRenderer *)renderer {
-    if (![self isOurs:renderer]) [[self shared] flushed:renderer];
+    if ([self isOurs:renderer]) return;
+    [[self shared] flushed:renderer];
+    [[MXBeatListener shared] playerStartsOver:renderer];
 }
 
 + (float)volumeFor:(AVSampleBufferAudioRenderer *)renderer wanted:(float)volume {
@@ -473,6 +433,8 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
     NSString *album = now > 5 ? [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo[MPMediaItemPropertyAlbumTitle] : nil;
     NSArray *measure = nil;
     double measureOffset = NAN, measureEnd = NAN;
+    AVSampleBufferAudioRenderer *playing = nil; // the player this song surely is on
+    double ahead = NAN;
     BOOL arm = NO;
     MXChange change;
     @synchronized (self) {
@@ -483,6 +445,10 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
         AVSampleBufferRenderSynchronizer *sync = [self synchronizerFor:_keptFrom];
         if (sync && sync.rate > 0 && now > 0.2) { // its time stands still at 0 while a start is held
             double offset = Seconds(sync.currentTime) - now;
+            if (_change == MXChangeNone) {
+                playing = _keptFrom;
+                ahead = offset;
+            }
             if (isfinite(offset) && (!isfinite(_offset) || fabs(offset - _offset) > 0.25)) _offset = offset;
         }
         _songEnd = total > 0 && isfinite(total) ? total : NAN;
@@ -529,6 +495,8 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
             });
         });
     }
+    if (CACurrentMediaTime() - sLastVideoFrame < 1.5) [[MXBeatListener shared] forget]; // videos are left alone
+    else if (playing) [[MXBeatListener shared] song:videoId playsOn:playing clockAhead:ahead length:total at:now];
     if (arm || change != MXChangeNone) [self startTimer];
 }
 
@@ -631,6 +599,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
             }
         }
     }
+    if (CACurrentMediaTime() - sLastVideoFrame > 1.5) [[MXBeatListener shared] player:renderer loads:buffer from:start to:end];
     if (mute) [renderer setVolume:1]; // through the hook, which adds the gain
     if (opening) {
         CMSampleBufferRef copy = MXCopyBuffer(buffer);

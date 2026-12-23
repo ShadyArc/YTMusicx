@@ -23,3 +23,8 @@ typedef NS_ENUM(NSInteger, MXDecoded) {
 @property (nonatomic) BOOL keepsPriming;               // set before the first buffer: every frame comes out, also the decoder's run-up
 - (MXDecoded)decode:(CMSampleBufferRef)buffer into:(AVAudioPCMBuffer **)sound;
 @end
+
+// The buffers' sound as mono floats, from where the first one starts (`start`, their clock).
+// Compressed audio only; nil when it can't be decoded. With `keepsPriming` every frame comes
+// out, also the decoder's run-up, so the sound is exactly where the buffers have it.
+NSData *MXDecodeMono(NSArray *buffers, BOOL keepsPriming, double *rate, double *start);

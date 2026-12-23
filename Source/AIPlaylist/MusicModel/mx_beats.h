@@ -1,0 +1,47 @@
+// Finds a song's beats and bars in a minute of its sound, and draws a straight line through
+// them, so another song can be lined up with it (docs/superpowers/plans/musicx-backlog.md,
+// section 12). Plain C, checked against the scripts the owner's samples were made with.
+#pragma once
+
+#include "mx_beatnet.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MX_BEAT_RATE 22050   // samples per second, mono
+#define MX_BEAT_FPS 50       // frames per second
+#define MX_BEAT_SECONDS 59.5 // the clip to use: two runs of the network
+
+// The sound picture: frames for n samples (0 when too short), and the frames themselves,
+// at most max_frames of MX_BEAT_BANDS values. Returns how many.
+int mx_beat_frames(int n);
+int mx_beat_mel(const float *pcm, int n, float *out, int max_frames);
+
+// The network over any number of frames, 30 s at a time. 0, or negative on an error.
+int mx_beat_logits(const mx_beatnet *net, const float *mel, int frames, float *beat, float *downbeat);
+
+// The beats and the bars' first beats in seconds. 0, or negative on an error.
+int mx_beat_times(const float *beat, const float *downbeat, int frames, double *beats, int max_beats, int *beat_count,
+                  double *bars, int max_bars, int *bar_count);
+
+// Times are seconds from the clip's first sample. Bars are 4 beats.
+typedef struct {
+    double start, period;  // beat i is at start + i * period
+    float steady;          // share of the beats found within 35 ms of that line: 1 is a perfectly steady song
+    float tight;           // how well the drum hits agree on the line: 1 is all of them, 0 none (or no drums)
+    float sure;            // share of the bar starts found that agree on where the bar begins
+    double first_bar;      // the first bar line
+    double loud_bar;       // where a quiet opening ends: from here four bars in a row are near its usual level; -1: no quiet opening
+    double last_bar;       // the last bar line before the music ends (or up to 0.25 s after)
+    double loud_end;       // where the music ends: the last quarter second near its loud level
+    int beats;             // found in the clip
+} mx_song_beats;
+
+// pcm: n samples at MX_BEAT_RATE. 0 when *out is filled, 1 when there's no beat to find,
+// negative on an error.
+int mx_song_beats_find(const mx_beatnet *net, const float *pcm, int n, mx_song_beats *out);
+
+#ifdef __cplusplus
+}
+#endif

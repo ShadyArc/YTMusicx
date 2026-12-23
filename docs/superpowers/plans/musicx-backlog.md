@@ -458,11 +458,19 @@ Similar songs next to each other in a playlist would raise that a lot.
    says how exact.
    **Tried on a phone:** holding the start and holding back the bass both work, with our
    player 0.0 ms from YouTube's. The sound was 243 to 303 ms late and pausing during a change
-   put the songs out of place. Both fixed since (`docs/research/apple-music-transitions.md`,
-   section 7), so far only checked in a simulated player: there the next song lands on its
-   moment, and the quieter of the two basses is always at least 31 dB down (9 before). Still today's fades,
-   not the mix. A next song with over a second of silence at its start still comes in late:
-   step 3 has to start inside it, which it can once songs are analysed beforehand.
-2. The beat finder on the phone.
+   put the songs out of place. Both fixed, and **confirmed on the phone**: six of six next songs
+   landed 0.0 ms from their moment. Still today's fades, not the mix. A next song with over a
+   second of silence at its start still comes in late: step 3 has to start inside it, which it
+   can once songs are analysed beforehand.
+2. The beat finder on the phone. **Built, not yet tried on a phone.** It listens along while a
+   song plays and keeps the beats and bars of its first and last minute (`MXBeatListener`,
+   `MXBeatStore`; details in the research notes, section 7). It adds about 40 MB to the app.
+   - Checked on a computer: the same beats and bars as the original model on 16 clips from
+     eight songs, and bar lines within 3 ms of it through the whole chain, on both ends of
+     four of them. The phone's own decoder and its speed are only known from a test log.
+   - A song's start is known once a minute of it has loaded, its ending once it has played to
+     the end. So the first time a song plays, nothing is known about it yet.
+   - Step 3 may use a line only when it's steady and `tight` is 0.7 or more, and has to mind
+     that the same song starts 23 to 48 ms later in AAC than in opus.
 3. The mix and the short fade.
 4. Similar songs next to each other in playlists.
