@@ -7,6 +7,8 @@
 #import "AIPlaylist/YTMUScreenCheck.h"
 #import "AIPlaylist/YTMULibrary.h"
 #import "AIPlaylist/YTMUInnerTube.h"
+#import "AIPlaylist/YTMUAccount.h"
+#import "AIPlaylist/YTMUVibeInterpreter.h"
 
 // Musicx's two ways in, kept apart from YTMusicUltimate:
 //  - "Musicx Settings" in the account menu (tap your profile picture)
@@ -297,6 +299,11 @@ static void MXAppBecameActive(void) {
 
 %ctor {
     %init;
+    // Another account: its picture and colour, and the last one's artists are forgotten.
+    [[NSNotificationCenter defaultCenter] addObserverForName:YTMUAccountDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        [YTMUVibeInterpreter learnArtistsFrom:@[]];
+        [MXDream accountChanged];
+    }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) { MXAppBecameActive(); }];
     [[NSNotificationCenter defaultCenter] addObserverForName:MXPrefsChangedNotification object:nil queue:[NSOperationQueue mainQueue]

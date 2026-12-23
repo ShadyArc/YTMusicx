@@ -19,6 +19,8 @@ extern NSString *const MXThemeDidChangeNotification; // the account colour arriv
 // Fetches the profile picture and its colour in the background, at most twice a
 // day; posts MXThemeDidChangeNotification when it has it.
 + (void)refreshAccountColor;
+// Another account, or nobody, is signed in: its own picture and colour, or neutral until they're found.
++ (void)accountChanged;
 // YouTube Music's account menu opened: its picture is read from it, a moment later.
 + (void)noteAccountMenu:(UIView *)menu;
 // Whether the picture is still wanted (none yet, or half a day old).

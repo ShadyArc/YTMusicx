@@ -41,3 +41,15 @@ double YTMULibraryProgress(NSUInteger total, NSUInteger analyzed, NSUInteger hea
 // The library card on the Library tab: "523 of 523 songs", and the line under its bar.
 NSString *YTMULibraryHeadline(NSUInteger total, NSUInteger analyzed, BOOL analyzing);
 NSString *YTMULibraryNote(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen, BOOL analyzing);
+
+// More than one account on this phone: whose listens these are is said. accounts: how many were seen.
+NSString *YTMUListeningNote(BOOL listeningOn, NSUInteger accounts);
+NSString *YTMUClearTitle(BOOL recents, NSUInteger accounts);
+
+// What the studio says when the account changes under it; nil for nothing.
+NSString *YTMUSwitchedText(BOOL signedOut, BOOL wasSignedOut);
+
+// Whether the picture YouTube Music shows can be taken for the account's own. settled: it's known
+// who's signed in; sinceSwitch: seconds since another account signed in, below 0 for not in this
+// run; hasLink: the picture's own link is known, which is surer.
+BOOL YTMUPictureOnScreenIsTheirs(BOOL settled, NSTimeInterval sinceSwitch, BOOL hasLink);

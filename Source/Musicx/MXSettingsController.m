@@ -4,6 +4,7 @@
 #import "MXKeyFlow.h"
 #import "MXLibraryViewController.h"
 #import "MXPrefs.h"
+#import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMUListenLog.h"
 #import "../AIPlaylist/YTMUTasteMemory.h"
@@ -76,6 +77,8 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
                                                  name:YTMUAIModelDidChangeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keysChanged)
                                                  name:MXKeyFlowChangedNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountChanged)
+                                                 name:YTMUAccountDidChangeNotification object:nil];
 }
 
 - (void)dealloc {
@@ -289,6 +292,11 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
     [self reloadKind:YTMUAccountSectionAI];
 }
 
+- (void)accountChanged {
+    [self refresh];
+    [[YTMULibrary shared] refreshCounts];
+}
+
 - (void)keysChanged {
     if (self.tableView.window) [self refresh];
 }
@@ -481,9 +489,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
         case YTMUAccountSectionKeyHelp:
             return @"Sign in with a Google account, tap Get API key and copy it. No card needed. Then tap Gemini API key above and paste it. The key stays in this phone's Keychain.";
         case YTMUAccountSectionListening:
-            return [YTMUListenLog isEnabled]
-                ? @"Only real listens count as liking a song. Skips (under 30 seconds), quick previews and songs that kept playing while you were away or asleep are not counted."
-                : @"Off: no plays are recorded. History songs are still used, with less weight.";
+            return YTMUListeningNote([YTMUListenLog isEnabled], [YTMUAccount shared].known);
         case YTMUAccountSectionLibrary: {
             NSString *problem = [YTMULibrary shared].isAnalyzing ? nil : [YTMULibrary shared].problem;
             NSString *about = @"Needed for good results: looks up the tempo, genre, mood, year and language of every song you like or play, so playlists use real details instead of song titles. Runs while YouTube Music is open, and keeps going on the home screen or lock screen while music plays.";
@@ -902,14 +908,16 @@ static UIView *CountCard(NSString *number, NSString *what, NSString *note, BOOL 
 }
 
 - (void)confirmReset:(BOOL)recents {
+    YTMUAccountPlace *place = [YTMUAccount shared].place; // the one asked about, also after a switch
     UIAlertController *a = [UIAlertController
-        alertControllerWithTitle:recents ? @"Clear recent requests?" : @"Clear listening log?"
+        alertControllerWithTitle:YTMUClearTitle(recents, [YTMUAccount shared].known)
         message:recents ? @"The Recent list in Musicx AI is cleared. Playlists you saved stay in your library."
                         : @"Recorded listens, skips and previews are cleared, so playlists stop favouring them. Nothing in YouTube Music changes."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-        if (recents) [[YTMUTasteMemory shared] reset]; else [[YTMUListenLog shared] reset];
+        if (recents) [(YTMUTasteMemory *)[place personal:[YTMUTasteMemory class]] reset];
+        else [(YTMUListenLog *)[place personal:[YTMUListenLog class]] reset];
         [self refresh];
     }]];
     [self presentViewController:a animated:YES completion:nil];

@@ -1,6 +1,8 @@
 #import "MXDreamUI.h"
 #import "../AIPlaylist/YTMUThemeColor.h"
 #import "../AIPlaylist/YTMUInnerTube.h"
+#import "../AIPlaylist/YTMUAccount.h"
+#import "../AIPlaylist/YTMUAccountPage.h"
 #import "../AIPlaylist/YTMUScreenCheck.h"
 #import "MXProbe.h"
 
@@ -72,16 +74,37 @@ static CABasicAnimation *Loop(NSString *keyPath, id from, id to, CFTimeInterval 
 
 @implementation MXDream
 
-// The account colour (from the profile picture), saved between launches.
+// The account colour (from the profile picture), saved between launches, for each account.
 static NSString *const kAccountColorKey = @"MXAccountColor"; // r, g, b, colorful, at
 static YTMUTheme sTheme;
 static BOOL sThemeLoaded;
 static UIImage *sAccountPhoto;
+// Started over when another account signs in.
+static NSTimeInterval sSwitchedAt = -1;        // uptime of the last switch in this run
+static BOOL sLinkFailed;                       // the picture's link was tried and gave none
+static NSTimeInterval sLastTry;
+static BOOL sBarDescribed, sMenuTaken, sMenuNoted;
+static int sBarMisses;
+
+static YTMUAccountPlace *Place(void) { return [YTMUAccount shared].place; }
+
+// YouTube Music's own top bar and account menu can be read for this account.
+static BOOL ScreenIsTheirs(void) {
+    YTMUAccount *a = [YTMUAccount shared];
+    BOOL settled = a.confirmed || (a.cannotTell && !a.known);
+    NSTimeInterval since = sSwitchedAt < 0 ? -1 : [NSProcessInfo processInfo].systemUptime - sSwitchedAt;
+    return YTMUPictureOnScreenIsTheirs(settled, since, !sLinkFailed && [YTMUInnerTube knownAccountPhotoURL].length > 0);
+}
+
+static NSDictionary *SavedLook(YTMUAccountPlace *place) {
+    NSDictionary *d = [place settingFor:kAccountColorKey];
+    return [d isKindOfClass:[NSDictionary class]] ? d : nil;
+}
 
 static YTMUTheme CurrentTheme(void) {
     if (!sThemeLoaded) {
         sThemeLoaded = YES;
-        NSDictionary *d = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kAccountColorKey];
+        NSDictionary *d = SavedLook(Place());
         YTMURGB c = {[d[@"r"] floatValue], [d[@"g"] floatValue], [d[@"b"] floatValue]};
         sTheme = YTMUThemeFrom(c, d && [d[@"colorful"] boolValue]);
     }
@@ -90,7 +113,9 @@ static YTMUTheme CurrentTheme(void) {
 
 static UIColor *RGB(YTMURGB c) { return [UIColor colorWithRed:c.r green:c.g blue:c.b alpha:1]; }
 
-static NSString *AccountPhotoPath(void) {
+// The first account's picture is where it always was; the others' are with their own things.
+static NSString *AccountPhotoPath(YTMUAccountPlace *place) {
+    if (place.name.length || !place.name) return [place pathFor:@"photo.jpg"];
     NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
     return [caches stringByAppendingPathComponent:@"MusicxAccountPhoto.jpg"];
 }
@@ -135,7 +160,8 @@ static BOOL PictureColor(UIImage *image, YTMURGB *out) {
 }
 
 + (UIImage *)accountPhoto {
-    if (!sAccountPhoto) sAccountPhoto = [UIImage imageWithContentsOfFile:AccountPhotoPath()];
+    NSString *path = sAccountPhoto ? nil : AccountPhotoPath(Place());
+    if (path) sAccountPhoto = [UIImage imageWithContentsOfFile:path];
     return sAccountPhoto;
 }
 
@@ -263,44 +289,66 @@ static UIImage *AccountPictureOnScreen(void) {
     return nil;
 }
 
-static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeInterval now, NSString *from) {
+static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeInterval now, NSString *from, YTMUAccountPlace *place) {
+    NSString *path = AccountPhotoPath(place);
+    if (!path) return; // signed out
     NSData *png = UIImagePNGRepresentation(image);
-    if (png) [png writeToFile:AccountPhotoPath() atomically:YES];
+    if (png) [png writeToFile:path atomically:YES];
     MXProbeNote([NSString stringWithFormat:@"Account picture found (%@): %@ (%.2f %.2f %.2f)", from,
                  colorful ? @"colour" : @"mostly grey", c.r, c.g, c.b]);
-    [[NSUserDefaults standardUserDefaults] setObject:@{@"r": @(c.r), @"g": @(c.g), @"b": @(c.b), @"colorful": @(colorful), @"at": @(now),
-                                                       @"from": from ?: @""}
-                                              forKey:kAccountColorKey];
+    [place setSetting:@{@"r": @(c.r), @"g": @(c.g), @"b": @(c.b), @"colorful": @(colorful), @"at": @(now), @"from": from ?: @""}
+                  for:kAccountColorKey];
+    if (place != Place()) return; // another account is signed in by now: kept for when it's back
     sTheme = YTMUThemeFrom(c, colorful);
     sThemeLoaded = YES;
     sAccountPhoto = image;
     [[NSNotificationCenter defaultCenter] postNotificationName:MXThemeDidChangeNotification object:nil];
 }
 
++ (void)accountChanged {
+    sSwitchedAt = [NSProcessInfo processInfo].systemUptime;
+    sThemeLoaded = NO;
+    sAccountPhoto = nil;
+    sLinkFailed = sBarDescribed = sMenuTaken = sMenuNoted = NO;
+    sBarMisses = 0;
+    sLastTry = 0;
+    [[NSNotificationCenter defaultCenter] postNotificationName:MXThemeDidChangeNotification object:nil];
+    // Its link comes with the answer that told who it is.
+    for (NSNumber *delay in @[@1, @6])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (![self accountPhoto]) [self refreshAccountColor];
+        });
+}
+
 + (void)refreshAccountColor {
     if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self refreshAccountColor]; }); return; }
     static BOOL busy;
-    static NSTimeInterval lastTry;
+    YTMUAccountPlace *place = Place();
+    if (!place.name) return; // signed out
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kAccountColorKey];
+    NSDictionary *saved = SavedLook(place);
     // A colour is kept half a day; a grey picture (perhaps a placeholder) only an hour.
     NSTimeInterval keep = [saved[@"colorful"] boolValue] ? 12 * 3600 : 3600;
-    if (busy || now - lastTry < 60 || (saved && now - [saved[@"at"] doubleValue] < keep)) return;
+    if (busy || now - sLastTry < 60 || (saved && now - [saved[@"at"] doubleValue] < keep)) return;
 
     // First the picture YouTube Music shows in its top bar: no network needed.
-    UIImage *seen = AccountPictureOnScreen();
+    UIImage *seen = ScreenIsTheirs() ? AccountPictureOnScreen() : nil;
     YTMURGB seenColor = {0, 0, 0};
     BOOL seenColorful = seen && PictureColor(seen, &seenColor);
-    if (seenColorful) { lastTry = now; UseAccountPicture(seen, seenColor, YES, now, @"top bar"); return; }
+    if (seenColorful) { sLastTry = now; UseAccountPicture(seen, seenColor, YES, now, @"top bar", place); return; }
     if (![YTMUInnerTube hasAuthorization]) {
-        if (seen) { lastTry = now; UseAccountPicture(seen, seenColor, NO, now, @"top bar"); }
+        if (seen) { sLastTry = now; UseAccountPicture(seen, seenColor, NO, now, @"top bar", place); }
         return; // tried again when a screen opens: no waiting
     }
     busy = YES;
-    lastTry = now;
+    sLastTry = now;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSString *why = nil;
-        NSString *link = [YTMUInnerTube fetchAccountPhotoURL:&why];
+        // Asked as this account from start to end, or not used.
+        NSString *pass = [YTMUInnerTube accountPass];
+        BOOL theirs = pass && Place() == place;
+        NSString *link = theirs ? [YTMUInnerTube knownAccountPhotoURL] ?: [YTMUInnerTube fetchAccountPhotoURL:&why] : nil;
+        if (theirs && link && ![pass isEqualToString:[YTMUInnerTube accountPass]]) { theirs = NO; link = nil; }
         NSURL *url = link ? [NSURL URLWithString:link] : nil;
         NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
         UIImage *image = data ? [UIImage imageWithData:data] : nil;
@@ -308,16 +356,21 @@ static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeIn
         BOOL colorful = image && PictureColor(image, &c);
         dispatch_async(dispatch_get_main_queue(), ^{
             busy = NO;
-            if (image) UseAccountPicture(image, c, colorful, now, @"account menu");
-            else if (seen) UseAccountPicture(seen, seenColor, NO, now, @"top bar");
+            if (Place() == place && !image && theirs && !sLinkFailed) {
+                sLinkFailed = YES; // the top bar, then
+                sLastTry = 0;
+            }
+            if (image) UseAccountPicture(image, c, colorful, now, @"account menu", place);
+            else if (seen) UseAccountPicture(seen, seenColor, NO, now, @"top bar", place);
             else MXProbeNote([NSString stringWithFormat:@"Account picture not found: not in the top bar; online %@",
-                              link ? @"a link but no picture" : why ?: @"nothing"]);
+                              link ? @"a link but no picture" : why ?: theirs ? @"nothing" : @"not asked: which account it is isn't known yet"]);
         });
     });
 }
 
 + (BOOL)wantsAccountPicture {
-    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kAccountColorKey];
+    if (!Place().name) return NO; // signed out
+    NSDictionary *saved = SavedLook(Place());
     return ![self accountPhoto] || [[NSDate date] timeIntervalSince1970] - [saved[@"at"] doubleValue] > 12 * 3600;
 }
 
@@ -351,8 +404,7 @@ static void Describe(CALayer *layer, int depth, NSMutableArray<NSString *> *out)
 // YouTube Music's top bar ends with your picture: the rightmost button. Read from it the
 // picture it shows, or else what it draws; when neither works, how it's drawn goes to the test log.
 + (void)noteTopBarButton:(UIView *)button {
-    static BOOL described;
-    if (![self wantsAccountPicture]) return;
+    if (![self wantsAccountPicture] || !ScreenIsTheirs()) return;
     NSString *from = @"top bar button";
     UIImage *found = nil;
     CGFloat area = 0;
@@ -368,10 +420,10 @@ static void Describe(CALayer *layer, int depth, NSMutableArray<NSString *> *out)
         }];
         if (!IsOneColour(shot) && PictureColor(shot, &c)) { found = shot; colorful = YES; from = @"top bar button, as shown"; }
     }
-    if (found) { UseAccountPicture(found, c, colorful, [[NSDate date] timeIntervalSince1970], from); return; }
-    static int misses; // the bar is read twice: told only when the later read misses too
-    if (described || ++misses < 2) return;
-    described = YES;
+    if (found) { UseAccountPicture(found, c, colorful, [[NSDate date] timeIntervalSince1970], from, Place()); return; }
+    // The bar is read twice: told only when the later read misses too.
+    if (sBarDescribed || ++sBarMisses < 2) return;
+    sBarDescribed = YES;
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     if (button) Describe(button.layer, 0, lines);
     MXProbeNote([NSString stringWithFormat:@"Account picture not in the top bar's last button. It is:\n%@",
@@ -391,24 +443,23 @@ static void Describe(CALayer *layer, int depth, NSMutableArray<NSString *> *out)
 }
 
 + (void)readAccountMenu:(UIView *)menu last:(BOOL)last {
-    static BOOL taken, noted; // once a launch
-    if (taken) return;
+    if (sMenuTaken || !Place().name || !ScreenIsTheirs()) return; // once a launch for each account
     NSInteger seen = 0, seenToo = 0;
     UIImage *found = FindPictureIn(menu, MXPictureFromMenu, &seen);
     UIViewController *owner = [menu respondsToSelector:@selector(_viewControllerForAncestor)] ? [menu _viewControllerForAncestor] : nil;
     if (!found && [owner isKindOfClass:[UIViewController class]] && owner.isViewLoaded && owner.view != menu)
         found = FindPictureIn(owner.view, MXPictureFromMenu, &seenToo);
     if (!found) {
-        if (last && !noted) {
-            noted = YES;
+        if (last && !sMenuNoted) {
+            sMenuNoted = YES;
             MXProbeNote([NSString stringWithFormat:@"Account picture not found in the account menu (%ld pictures looked at)", (long)(seen + seenToo)]);
         }
         return;
     }
-    taken = YES;
+    sMenuTaken = YES;
     YTMURGB c = {0, 0, 0};
     BOOL colorful = PictureColor(found, &c);
-    UseAccountPicture(found, c, colorful, [[NSDate date] timeIntervalSince1970], @"account menu");
+    UseAccountPicture(found, c, colorful, [[NSDate date] timeIntervalSince1970], @"account menu", Place());
 }
 
 + (NSArray<UIColor *> *)moodColorsForEnergy:(double)energy valence:(double)valence {

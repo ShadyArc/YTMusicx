@@ -74,3 +74,23 @@ NSString *YTMULibraryNote(NSUInteger total, NSUInteger analyzed, NSUInteger hear
     if (analyzed >= total) return @"Every song is analyzed";
     return analyzing ? @"Analyzing while YouTube Music is open" : @"Paused. Tap Your library to carry on";
 }
+
+NSString *YTMUListeningNote(BOOL listeningOn, NSUInteger accounts) {
+    if (!listeningOn) return @"Off: no plays are recorded. History songs are still used, with less weight.";
+    NSString *note = @"Only real listens count as liking a song. Skips (under 30 seconds), quick previews and songs that kept playing while you were away or asleep are not counted.";
+    return accounts > 1 ? [note stringByAppendingString:@" Each account on this phone has its own."] : note;
+}
+
+NSString *YTMUClearTitle(BOOL recents, NSUInteger accounts) {
+    return [NSString stringWithFormat:@"Clear %@%@?", recents ? @"recent requests" : @"listening log", accounts > 1 ? @" for this account" : @""];
+}
+
+NSString *YTMUSwitchedText(BOOL signedOut, BOOL wasSignedOut) {
+    if (signedOut) return @"Sign in to YouTube Music to use your own music.";
+    return wasSignedOut ? nil : @"You switched accounts, so this now follows this account's music.";
+}
+
+BOOL YTMUPictureOnScreenIsTheirs(BOOL settled, NSTimeInterval sinceSwitch, BOOL hasLink) {
+    if (!settled) return NO;
+    return sinceSwitch < 0 || (sinceSwitch >= 5 && !hasLink); // just after a switch the old one can still show
+}

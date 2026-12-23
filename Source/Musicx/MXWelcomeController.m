@@ -2,6 +2,7 @@
 #import "MXDreamUI.h"
 #import "MXKeyFlow.h"
 #import "MXLibraryViewController.h"
+#import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMULibrary.h"
 
@@ -188,7 +189,7 @@ static MXGlassView *StepCard(NSString *step, NSString *title, NSString *why, NSA
 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     for (NSString *name in @[YTMULibraryProgressNotification, MXKeyFlowChangedNotification, YTMUAIModelDidChangeNotification,
-                             UIApplicationDidBecomeActiveNotification])
+                             UIApplicationDidBecomeActiveNotification, YTMUAccountDidChangeNotification])
         [nc addObserver:self selector:@selector(refresh) name:name object:nil];
     [self refresh];
 }

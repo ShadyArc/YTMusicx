@@ -6,6 +6,8 @@
 #import "MXPrefs.h"
 #import "MXPlayer.h"
 #import "../AIPlaylist/YTMUPlayLinks.h"
+#import "../AIPlaylist/YTMUAccount.h"
+#import "../AIPlaylist/YTMUAccountPage.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMUInnerTube.h"
 #import "../AIPlaylist/YTMUListenLog.h"
@@ -429,6 +431,8 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 @property (nonatomic, copy) NSString *playlistTitle, *playlistDescription, *understoodBy;
 @property (nonatomic, copy) NSString *savedPlaylistId; // once saved, Play uses it
 @property (nonatomic, strong) UIImage *cover;
+@property (nonatomic, strong) YTMUAccountPlace *place; // the account all this is for
+@property (nonatomic) BOOL findingAccount;             // a playlist is waiting to know who's signed in
 @end
 
 // The studio that closed to play its playlist: ✨ opens it again, playlist and all.
@@ -466,6 +470,8 @@ static MXStudioViewController *sKept;
     [nc addObserver:self selector:@selector(setupChanged) name:YTMUAIModelDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(setupChanged) name:MXKeyFlowChangedNotification object:nil];
     [nc addObserver:self selector:@selector(themeChanged) name:MXThemeDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(accountChanged) name:YTMUAccountDidChangeNotification object:nil];
+    self.place = [YTMUAccount shared].place;
 
     if (self.initialPrompt.length) self.promptView.text = self.initialPrompt;
     [self promptChanged];
@@ -869,6 +875,24 @@ static MXStudioViewController *sKept;
     NSString *ai = ![YTMUAIClient isConfigured] ? @"Everything runs on your phone."
         : [YTMUAIClient whyNotWorking] ?: [NSString stringWithFormat:@"%@ helps understand your words and songs.", [YTMUAIClient modelName]];
     self.footerLabel.text = [NSString stringWithFormat:@"Songs only ever come from your music and YouTube Music.\n%@", ai];
+}
+
+// Another account, or nobody, is signed in. A playlist made for the last one, or being made,
+// is closed; what was typed stays. One being saved is still noted for the account it's for.
+- (void)accountChanged {
+    MXStudioViewController *me = self; // sKept may be all that holds it
+    if (sKept == me) sKept = nil;
+    YTMUAccountPlace *now = [YTMUAccount shared].place;
+    if (me.findingAccount || now == me.place) return; // the one being made takes whoever it turns out to be
+    NSString *text = YTMUSwitchedText(!now.name, !me.place.name);
+    me.place = now;
+    if (me.state == MXStudioStateResult && [me.presentedViewController isKindOfClass:[UIAlertController class]]) [me dismissViewControllerAnimated:NO completion:nil]; // about that playlist
+    me.saveButton.loading = NO;
+    me.loadingLibrary = NO;
+    if (me.state != MXStudioStateCompose || me.busy) [me startOver];
+    else { [me reloadRecents]; [me setupChanged]; }
+    [[YTMULibrary shared] refreshCounts];
+    if (text && me.view.window) [MXToast show:text in:me.view];
 }
 
 // A key was added, checked or removed, the model changed, or settings closed.
@@ -1495,8 +1519,8 @@ static MXStudioViewController *sKept;
     NSUInteger sources = [self selectedSources];
     NSUInteger token = ++self.generation;
     self.busy = YES;
-    YTMULibrary *library = [YTMULibrary shared];
-    BOOL firstTime = ![library hasSavedCopy];
+    BOOL firstTime = ![[YTMULibrary shared] hasSavedCopy];
+    self.findingAccount = YES;
     self.dreamHint.hidden = !firstTime;
     self.dreamStatus.text = firstTime ? @"Reading your liked songs and history…" : @"Reading your request…";
     [self.progressBar reset];
@@ -1530,6 +1554,18 @@ static MXStudioViewController *sKept;
             else if (!ai) whyNot = [YTMUAIClient whyNotWorking];
         });
 
+        // Who's signed in may still be being checked, just after a switch: whose music it is comes first.
+        [[YTMUAccount shared] passWithin:5];
+        __block YTMULibrary *library = nil;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            MXStudioViewController *s = weakSelf;
+            if (!s || s.generation != token) return;
+            library = [YTMULibrary shared];
+            s.findingAccount = NO;
+            s.place = [YTMUAccount shared].place;
+            s.dreamHint.hidden = [library hasSavedCopy];
+        });
+        if (!library) return; // cancelled
         NSError *error = nil;
         __block NSUInteger pages = 0;
         NSArray *tracks = [library load:&error progress:^(NSString *text) {
@@ -1541,6 +1577,7 @@ static MXStudioViewController *sKept;
             dispatch_async(dispatch_get_main_queue(), ^{ if (weakSelf.generation == token) [weakSelf failWith:error]; });
             return;
         }
+        if (weakSelf.generation != token) return; // cancelled, or another account's now
         [YTMUVibeInterpreter learnArtistsFrom:tracks];
         if (dispatch_group_wait(reading, DISPATCH_TIME_NOW) != 0) {
             NSString *who = [YTMUAIClient isConfigured] && ![YTMUAIClient whyNotWorking]
@@ -1552,7 +1589,7 @@ static MXStudioViewController *sKept;
         if (weakSelf.generation != token) return;
 
         YTMUPlaylistEngine *engine = [[YTMUPlaylistEngine alloc] initWithLibrary:tracks];
-        engine.playlistLabels = [[YTMULibrary shared] playlistLabels]; // their own playlists, by name
+        engine.playlistLabels = [library playlistLabels]; // their own playlists, by name
         weakSelf.buildingEngine = engine;
         if (weakSelf.generation != token) return; // cancelled just now
         NSArray *items = [engine buildFor:query progress:^(NSString *text, double fraction) {
@@ -1604,12 +1641,16 @@ static MXStudioViewController *sKept;
     self.buildingEngine = nil;
     self.busy = NO;
     self.loadingLibrary = NO;
+    self.findingAccount = NO;
+    self.place = [YTMUAccount shared].place;
+    [self reloadRecents]; // perhaps another account's by now
     [self setState:MXStudioStateCompose animated:YES];
 }
 
 - (void)failWith:(NSError *)error {
     self.busy = NO;
     self.loadingLibrary = NO;
+    [self reloadRecents];
     [self setState:MXStudioStateCompose animated:YES];
     [self showError:error];
 }

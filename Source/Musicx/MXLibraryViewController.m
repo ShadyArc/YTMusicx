@@ -1,5 +1,6 @@
 #import "MXLibraryViewController.h"
 #import "MXDreamUI.h"
+#import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMULibrary.h"
 #import "../AIPlaylist/YTMULibraryInsights.h"
 
@@ -309,6 +310,8 @@ static UIView *SongRow(YTMUSongFeatures *f) {
 
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(scheduleRefresh)
                                                  name:YTMULibraryProgressNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountChanged)
+                                                 name:YTMUAccountDidChangeNotification object:nil];
     [self refresh];
 }
 
@@ -428,18 +431,26 @@ static UIView *SongRow(YTMUSongFeatures *f) {
     if ([NSDate timeIntervalSinceReferenceDate] - self.lastInsights > 2 || !running) [self computeInsights];
 }
 
+// Another account signed in: its library, from the start.
+- (void)accountChanged {
+    [[YTMULibrary shared] refreshCounts];
+    self.lastInsights = 0;
+    [self refresh];
+}
+
 - (void)computeInsights {
     if (self.computing) { self.computeAgain = YES; return; }
     self.computing = YES;
     self.lastInsights = [NSDate timeIntervalSinceReferenceDate];
     __weak typeof(self) weakSelf = self;
+    YTMULibrary *library = [YTMULibrary shared];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        YTMULibraryInsights *insights = [[YTMULibrary shared] insights];
+        YTMULibraryInsights *insights = [library insights];
         dispatch_async(dispatch_get_main_queue(), ^{
             MXLibraryViewController *s = weakSelf;
             if (!s) return;
             s.computing = NO;
-            [s showInsights:insights];
+            if (library == [YTMULibrary shared]) [s showInsights:insights]; // not another account's
             if (s.computeAgain) { s.computeAgain = NO; [s computeInsights]; }
         });
     });
