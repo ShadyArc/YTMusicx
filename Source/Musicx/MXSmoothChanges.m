@@ -922,6 +922,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
         Note(@"none: our player couldn't be started in step");
         return;
     }
+    NSString *leavingId;
     @synchronized (self) {
         _tail = tail;
         _ending = ending;
@@ -933,7 +934,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
         _silentAt = 0;
         _leaving = leaving;
         _leavingSync = leavingSync;
-        _leavingId = _videoId;
+        _leavingId = leavingId = _videoId;
         _leavingEnd = songEnd;
         _leavingOffset = offset;
         _endOfFade = endOfFade;
@@ -944,8 +945,9 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
         _incomingId = nil;
         [self forgetStart];
     }
-    Note([NSString stringWithFormat:@"handover at %.1f of %.1f s, next song due in %.2f s (lead %.2f s, held %.2f s): fade %.1f s, own fade-out %.1f s, silence cut %.1f s, loaded %.1f s ahead, all of it %.1f s before the end",
-          now, songEnd, mx_next_due(endOfFade, fade) - now, lead, hold, fade, soundEnd - endOfFade, silence, ahead, loadedLeft]);
+    NSString *name = MXProbeNameOf(leavingId);
+    Note([NSString stringWithFormat:@"handover %@at %.1f of %.1f s, next song due in %.2f s (lead %.2f s, held %.2f s): fade %.1f s, own fade-out %.1f s, silence cut %.1f s, loaded %.1f s ahead, all of it %.1f s before the end",
+          name ? [NSString stringWithFormat:@"from %@ ", name] : @"", now, songEnd, mx_next_due(endOfFade, fade) - now, lead, hold, fade, soundEnd - endOfFade, silence, ahead, loadedLeft]);
     [self startTimer];
 }
 
@@ -1230,8 +1232,9 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
     double early = mx_next_due(_endOfFade, _fadeLength) - arrive;
     if (_startNote) how = [how stringByAppendingFormat:@"; %@", _startNote];
     if (_heldAgain) how = [how stringByAppendingFormat:@", YouTube started it %d more times", _heldAgain];
-    return [NSString stringWithFormat:@"next song in %.0f ms after the handover (lead was %.0f ms; %@); %@ by %.2f s, rises over %.1f s, change %.1f s",
-            latency * 1000, lead * 1000, how, early >= 0 ? @"early" : @"late", fabs(early), _plan.inLength,
+    NSString *name = [videoId isEqualToString:_leavingId] ? nil : MXProbeNameOf(videoId);
+    return [NSString stringWithFormat:@"next song%@ in %.0f ms after the handover (lead was %.0f ms; %@); %@ by %.2f s, rises over %.1f s, change %.1f s",
+            name ? [NSString stringWithFormat:@", %@,", name] : @"", latency * 1000, lead * 1000, how, early >= 0 ? @"early" : @"late", fabs(early), _plan.inLength,
             MAX(_plan.outFrom + _plan.outLength, _plan.inFrom + _plan.inLength) - MIN(_plan.outFrom, _plan.inFrom)];
 }
 

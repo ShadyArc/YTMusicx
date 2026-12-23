@@ -5,13 +5,16 @@
 #import "Headers/YTPlayerViewController.h"
 #import "Musicx/MXProbe.h"
 #import "Musicx/MXSmoothChanges.h"
+#import "AIPlaylist/YTMUListenLog.h"
 #import "AIPlaylist/YTMUSongFeatures.h"
 
 // Temporary test build. While songs play, writes down how YouTube Music gets
 // their audio: whether its player has plain audio links, and which audio
 // player it uses. Also how long the music model takes per song, and whether
-// the library analysis carries on off screen. Holds no song names, song ids or full links: only kinds,
-// counts and the last part of a host name (e.g. googlevideo.com).
+// the library analysis carries on off screen. Says which songs played (title and artist), so its
+// lines can be matched to them, unless "Learn from how I listen" is off. Holds no account
+// details, song ids or full links: only kinds, counts and the last part of a host name
+// (e.g. googlevideo.com).
 
 static const NSUInteger kMaxSongs = 20;
 static const unsigned long long kMaxBytes = 300 * 1024;
@@ -131,6 +134,20 @@ static void ProbeFormat(id f, NSUInteger i) {
     ProbeLog(line);
 }
 
+// Which song plays now, a line each time it changes.
+static void ProbeName(YTPlayerViewController *player) {
+    static NSString *last = nil;
+    NSString *videoId = [player currentVideoID];
+    if (!videoId.length || [videoId isEqualToString:last] || ![YTMUListenLog isEnabled]) return;
+    id response = [player respondsToSelector:@selector(playerResponse)] ? player.playerResponse : nil;
+    id details = Value(Value(response, @"playerData"), @"videoDetails");
+    if (![videoId isEqual:Value(details, @"videoId")]) return; // still the previous song's
+    last = [videoId copy];
+    MXProbeKeepName(videoId, Value(details, @"title"), Value(details, @"author"));
+    double length = player.currentVideoTotalMediaTime;
+    ProbeLog([NSString stringWithFormat:@"Now playing: %@ (%.1f s long)", MXProbeNameOf(videoId) ?: @"a song without a name", isfinite(length) ? length : 0]);
+}
+
 static void ProbeSong(YTPlayerViewController *player) {
     static NSUInteger songs = 0;
     if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground && ProbeFirst(@"offscreen-tick"))
@@ -175,11 +192,11 @@ static void ProbeSong(YTPlayerViewController *player) {
 %hook YTPlayerViewController
 - (void)singleVideo:(id)video currentVideoTimeDidChange:(id)time {
     %orig;
-    @try { ProbeSong(self); } @catch (__unused NSException *e) {}
+    @try { ProbeName(self); ProbeSong(self); } @catch (__unused NSException *e) {}
 }
 - (void)potentiallyMutatedSingleVideo:(id)video currentVideoTimeDidChange:(id)time {
     %orig;
-    @try { ProbeSong(self); } @catch (__unused NSException *e) {}
+    @try { ProbeName(self); ProbeSong(self); } @catch (__unused NSException *e) {}
 }
 %end
 

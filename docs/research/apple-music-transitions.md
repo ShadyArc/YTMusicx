@@ -449,7 +449,8 @@ gets loud, and where its music ends. No audio is kept.
   heard later replaces it.
 - An AAC copy of a song can start 23 to 48 ms later than the opus one, so the format is kept too.
 
-Each change writes lines to the test log ("Smooth change: …"), with no song names or ids. Each
+Each change writes lines to the test log ("Smooth change: …"). The log names the songs (title and
+artist, from "Now playing: …" on) unless "Learn from how I listen" is off; it holds no ids. Each
 new build starts a new log; when one gets too long, its oldest lines go:
 
 - the handover: where in the song, when the next song is due, the lead, how long YouTube was

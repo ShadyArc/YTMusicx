@@ -496,7 +496,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
         case YTMUAccountSectionHome:
             return @"A ✨ button in the top bar, next to cast and search, opens Musicx AI.";
         case YTMUAccountSectionTest:
-            return @"Temporary. Notes how YouTube Music gets each song's audio, for the first 20 songs you play, and where Musicx looked for your picture. It holds no song names or links.";
+            return @"Temporary. Notes the songs you play (title and artist, unless \"Learn from how I listen\" is off), how YouTube Music gets their audio, how song changes went, the beats Musicx heard, and where it looked for your picture. It holds no links or account details, and stays on your phone until you share it.";
         default:
             return nil;
     }

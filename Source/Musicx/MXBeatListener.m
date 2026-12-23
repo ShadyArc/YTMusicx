@@ -227,7 +227,8 @@ static void Note(NSString *line) {
 }
 
 - (void)hear:(NSArray *)buffers from:(double)from to:(double)to edge:(MXSongEdge)edge of:(NSString *)song {
-    NSString *which = edge == MXSongStart ? @"a song's start" : @"a song's ending";
+    NSString *name = MXProbeNameOf(song), *which = edge == MXSongStart ? @"a song's start" : @"a song's ending";
+    if (name) which = [(edge == MXSongStart ? @"the start of " : @"the ending of ") stringByAppendingString:name];
     MXBeatNet *net = [self loadedNet];
     if (!net) return;
     CFTimeInterval began = CACurrentMediaTime();
