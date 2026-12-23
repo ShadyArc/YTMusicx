@@ -100,29 +100,6 @@ void MXProbeAccountClasses(void) {
     });
 }
 
-// The app's own announcements about accounts: their names, as they happen.
-static void ProbeAccountNews(void) {
-    [[NSNotificationCenter defaultCenter] addObserverForName:nil object:nil queue:nil usingBlock:^(NSNotification *n) {
-        static NSMutableSet<NSString *> *others; // names that aren't about accounts: looked at once
-        static NSUInteger told;
-        static NSObject *lock;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{ others = [NSMutableSet set]; lock = [NSObject new]; });
-        NSString *name = n.name;
-        if (!name) return;
-        @synchronized (lock) {
-            if (told >= 40 || [others containsObject:name]) return;
-            BOOL about = [name containsString:@"Identity"] || [name containsString:@"Account"] || [name containsString:@"SignIn"] || [name containsString:@"SignedIn"] || [name containsString:@"SignOut"];
-            if (!about || [name hasPrefix:@"YTMUAccount"]) { if (others.count < 2000) [others addObject:name]; return; }
-            told++;
-        }
-        // Never an account's number or address, should the app put one in a name.
-        NSRegularExpression *who = [NSRegularExpression regularExpressionWithPattern:@"\\S*@\\S*|[0-9A-Fa-f]*[0-9]{4,}[0-9A-Fa-f]*" options:0 error:nil];
-        name = [who stringByReplacingMatchesInString:name options:0 range:NSMakeRange(0, name.length) withTemplate:@"…"];
-        ProbeLog([NSString stringWithFormat:@"The app says: %@", name]);
-    }];
-}
-
 // How long each song took to listen to: the first 80 songs.
 static void ProbeTiming(NSString *line) {
     static NSInteger n = 0;
@@ -376,5 +353,4 @@ static void ProbeStartOver(void) {
     ProbeLog([NSString stringWithFormat:@"--- YouTube Music %@ (%@), iOS %@, Musicx built %s ---", info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"], [NSProcessInfo processInfo].operatingSystemVersionString, __DATE__ " " __TIME__]);
     [YTMUFeatureStore setTimingNote:ProbeTiming];
     %init;
-    ProbeAccountNews();
 }

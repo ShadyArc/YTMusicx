@@ -320,7 +320,7 @@ Batch 3: 8.6b, 8.7b.
   liked list read looks complete. A like counts 0.3 + 0.2 × how new it is; an unlike
   counts −0.3, halving every 90 days.
 
-## 9. Keep what Musicx learns per account (built 2026-12-23; the first phone test didn't notice a switch, second try not yet seen on a phone)
+## 9. Keep what Musicx learns per account (built 2026-12-23; a phone log showed a channel switch noticed, then undone by the app's second copy of each request, whose body can't be read; fixed, not yet seen on a phone)
 
 **Built by the plan in** `docs/superpowers/plans/2026-12-23-separate-accounts.md`. A phone test log
 still has to show that YouTube says who's signed in when asked with the app's token, that the app

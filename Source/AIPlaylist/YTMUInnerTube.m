@@ -123,13 +123,37 @@ static NSString *ChannelInFields(const uint8_t *p, const uint8_t *end, int depth
     return nil;
 }
 
-static NSString *ChannelInBody(NSData *body) {
+// Whether it's whole and has a context (field 1).
+static BOOL HasContext(const uint8_t *p, const uint8_t *end) {
+    BOOL context = NO;
+    while (p < end) {
+        uint64_t tag, n;
+        if (!Number(&p, end, &tag)) return NO;
+        int kind = tag & 7;
+        if (kind == 0) { if (!Number(&p, end, &n)) return NO; continue; }
+        if (kind == 1 || kind == 5) n = kind == 1 ? 8 : 4;
+        else if (kind != 2 || !Number(&p, end, &n)) return NO;
+        if (n > (uint64_t)(end - p)) return NO;
+        if (tag == (1 << 3 | 2)) context = YES;
+        p += n;
+    }
+    return context;
+}
+
+// The app sends a second copy of its requests with the body as a stream, which can't be read here.
+// That says nothing about the channel, unlike a body that names none (the main one): `readable`.
+static NSString *ChannelInBody(NSData *body, BOOL *readable) {
+    *readable = NO;
     body = Unpacked(body);
     if (!body.length) return nil;
     const uint8_t *b = body.bytes;
-    if (b[0] != '{') return ChannelInFields(b, b + body.length, 0);
+    if (b[0] != '{') {
+        *readable = HasContext(b, b + body.length);
+        return *readable ? ChannelInFields(b, b + body.length, 0) : nil;
+    }
     id json = [NSJSONSerialization JSONObjectWithData:body options:0 error:nil], context = [json isKindOfClass:[NSDictionary class]] ? json[@"context"] : nil;
-    id user = [context isKindOfClass:[NSDictionary class]] ? context[@"user"] : nil, page = [user isKindOfClass:[NSDictionary class]] ? user[@"onBehalfOfUser"] : nil;
+    *readable = [context isKindOfClass:[NSDictionary class]];
+    id user = *readable ? context[@"user"] : nil, page = [user isKindOfClass:[NSDictionary class]] ? user[@"onBehalfOfUser"] : nil;
     return [page isKindOfClass:[NSString class]] && [page length] ? page : nil;
 }
 
@@ -156,7 +180,7 @@ static NSString *ChannelInBody(NSData *body) {
 
 // For the test log, once for each kind of request and sign-in: enough to see a switch. Sign-ins are
 // numbered in the order they came; whose they are, and what was asked for, isn't said.
-+ (void)noteHow:(NSURLRequest *)request bearer:(NSString *)bearer inHeader:(BOOL)inHeader inBody:(BOOL)inBody {
++ (void)noteHow:(NSURLRequest *)request bearer:(NSString *)bearer inHeader:(BOOL)inHeader inBody:(BOOL)inBody told:(BOOL)told {
     NSRange v = [request.URL.path rangeOfString:@"/youtubei/v1/"];
     if (v.location == NSNotFound) return;
     NSData *body = request.HTTPBody;
@@ -169,23 +193,22 @@ static NSString *ChannelInBody(NSData *body) {
             if (![gTokens containsObject:bearer]) [gTokens addObject:bearer];
             who = [gTokens indexOfObject:bearer] + 1;
         }
-        NSString *kind = [NSString stringWithFormat:@"%@ %lu %d %d", [request.URL.path substringFromIndex:NSMaxRange(v)], (unsigned long)who, inHeader, inBody];
+        NSString *kind = [NSString stringWithFormat:@"%@ %lu %d %d %d", [request.URL.path substringFromIndex:NSMaxRange(v)], (unsigned long)who, inHeader, inBody, told];
         if (gAskedLike.count >= 80 || [gAskedLike containsObject:kind]) return;
         [gAskedLike addObject:kind];
     }
-    NSArray *names = [request.allHTTPHeaderFields.allKeys sortedArrayUsingSelector:@selector(compare:)];
-    MXProbeNote([NSString stringWithFormat:@"Request: %@, %@, channel %@; body: %@; headers: %@", [request.URL.path substringFromIndex:NSMaxRange(v)],
+    MXProbeNote([NSString stringWithFormat:@"Request: %@, %@, channel %@; body: %@", [request.URL.path substringFromIndex:NSMaxRange(v)],
                  who ? [NSString stringWithFormat:@"sign-in %lu", (unsigned long)who] : @"no sign-in",
-                 inHeader ? @"in a header" : inBody ? @"in the body" : @"not named", form, [names componentsJoinedByString:@", "]]);
+                 inHeader ? @"in a header" : inBody ? @"in the body" : told ? @"none (the main one)" : @"can't be read", form]);
 }
 
 + (void)noteRequest:(NSURLRequest *)request at:(NSTimeInterval)now {
     NSString *bearer = [request valueForHTTPHeaderField:@"Authorization"], *page = [request valueForHTTPHeaderField:@"X-Goog-PageId"];
     if ((bearer && ![bearer hasPrefix:@"Bearer "]) || [NSURLProtocol propertyForKey:kOurs inRequest:request]) return;
-    BOOL personal = [self isPersonal:request.URL], out = NO, inHeader = page.length > 0;
-    if (!inHeader) page = ChannelInBody(request.HTTPBody);
+    BOOL personal = [self isPersonal:request.URL], out = NO, inHeader = page.length > 0, told = inHeader;
+    if (!inHeader) page = ChannelInBody(request.HTTPBody, &told);
     BOOL inBody = !inHeader && page.length > 0;
-    [self noteHow:request bearer:bearer inHeader:inHeader inBody:inBody];
+    [self noteHow:request bearer:bearer inHeader:inHeader inBody:inBody told:told];
     @synchronized (gLock) {
         if (!bearer.length) {
             // Only pages: a song may be asked for without a sign-in while signed in. And a request
@@ -199,6 +222,7 @@ static NSString *ChannelInBody(NSData *body) {
         } else {
             if (personal) gUnsigned = 0;
             else if (gBearer) return;
+            if (!told) return; // its other copy says which channel it is
             gBearer = [bearer copy];
             gPage = page.length ? [page copy] : nil;
             gPageInBody = inBody;
@@ -285,7 +309,6 @@ static BOOL WorthAskingAgain(NSError *error) {
     BOOL first = !account.known;
     BOOL other = [account confirm:ids check:check];
     if (![account isLatest:check] || !account.confirmed) return; // another sign-in came meanwhile
-    MXProbeAccountClasses();
     NSString *photo = [self accountPhotoURLIn:web], *page;
     @synchronized (gLock) {
         gPhotoURL = [photo copy];
