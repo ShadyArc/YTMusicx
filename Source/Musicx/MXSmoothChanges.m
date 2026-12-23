@@ -1144,9 +1144,9 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
         }
         if (_change == MXChangeFading) {
             mx_overlap_gains(&_plan, tau, &out, &in);
-            BOOL other = videoId.length && ![videoId isEqualToString:_leavingId];
-            if (other && !_incomingId) _incomingId = videoId;
-            else if (other && ![videoId isEqualToString:_incomingId]) { done = YES; why = @"stopped: you skipped during the fade"; }
+            if (!videoId.length) {} // unknown for a moment
+            else if (!_incomingId) { if (![videoId isEqualToString:_leavingId]) _incomingId = videoId; }
+            else if (![videoId isEqualToString:_incomingId]) { done = YES; why = @"stopped: you skipped during the fade"; } // also back to the song before
         }
         if (host - _changeAt - _pausedFor > kLongestChange) { done = YES; why = @"ended: took too long"; }
         if (_pausedAt && host - _pausedAt > kLongestPause) { done = YES; why = @"ended: paused for long"; }
