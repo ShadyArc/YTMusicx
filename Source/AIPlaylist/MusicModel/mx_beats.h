@@ -34,6 +34,7 @@ typedef struct {
     float sure;            // share of the bar starts found that agree on where the bar begins
     double first_bar;      // the first bar line
     double loud_bar;       // where a quiet opening ends: from here four bars in a row are near its usual level; -1: no quiet opening
+    double early_bar;      // it's near that level from here already, but for a bar's break, so that opening isn't quiet as such; -1: it is, or there's none
     double last_bar;       // the last bar line before the music ends (or up to 0.25 s after)
     double loud_end;       // where the music ends: the last quarter second near its loud level
     int beats;             // found in the clip

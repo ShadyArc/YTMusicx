@@ -8,6 +8,11 @@
 #define MX_GONE_QUIET_DB 20.0      // a song that fades out by itself has gone quiet this far below its loud part
 #define MX_LONGEST_FADED_END 6.0   // ...but at most this much of its end is faded away early
 #define MX_FALLING_DB 6.0          // it is fading out if the end's second half is this much quieter than its first
+#define MX_ECHO_BELOW_DB 12.0      // an echo: from here on everything is this far below the song's loud part...
+#define MX_ECHO_STOP_DB 8.0        // ...which goes on up to there: the 2 s before are at most this far below it...
+#define MX_ECHO_RISE_DB 4.0        // ...it never comes up again by more than this...
+#define MX_ECHO_FALL_DB 6.0        // ...its last third is this much quieter than its first second...
+#define MX_ECHO_SHORTEST 4.0       // ...and it lasts this long
 #define MX_SILENCE_BELOW_LOUD_DB 45.0 // the end: this far below the song's loud part counts as dead air
 #define MX_SILENCE_CEIL_DB -50.0   // ...never louder than this (a soft outro you can hear is kept)
 #define MX_SILENCE_FLOOR_DB -62.0  // ...and never quieter than this
@@ -24,6 +29,11 @@ double mx_sound_end(const float *db, int count);
 // where it has gone quiet, since fading that again would leave a silence between the
 // songs. A soft outro that stays at one level isn't a fade-out and is kept.
 double mx_fade_end(const float *db, int count);
+
+// Seconds into the measured part where the music stops and only its echo is left, dying away up
+// to the end, or -1 when it doesn't end like that: a quiet ending with music in it stays at one
+// level or comes up again, and a song that fades out as a whole doesn't stop first.
+double mx_echo_start(const float *db, int count);
 
 // Seconds into the measured part where the sound starts, or -1 if there's none.
 double mx_sound_start(const float *db, int count);

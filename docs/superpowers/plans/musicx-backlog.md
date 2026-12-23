@@ -433,7 +433,17 @@ double speed count as the same):
 
 **A long quiet opening** (four bars in a row only come within 4 dB of the song's usual
 level later on, at most 45 s in): the next song starts partway in, so that point lands
-exactly where the old song ends.
+exactly where the old song ends. For the other two kinds of change, one bar's break doesn't make an
+opening quiet: 3 of 4 bars at that level are enough, so the next song starts from there. A mix
+goes by the four bars in a row, as picked.
+
+**Beat to beat, when the old song's beat stops and a long echo is all that's left** (over 15 s of
+quiet end; agreed 2026-12-23, picked by ear from four samples): the next song's first bar lands,
+at full volume, on the bar line where the beat stops, and the echo fades under it over 8 s,
+cos(t·π/2). The speeds don't have to match, since the old beat is over. Both songs need a sure beat.
+It counts as an echo when everything after some moment is 12 dB or more below the loud part, the 2 s
+before it are within 8 dB of the loud part, it lasts 4 s or more, never comes up again by more than
+4 dB, and gets at least 6 dB quieter. Any other quiet end over 15 s is played, as before.
 
 **Everything else gets a short fade:** the next song's first bar lands on the old song's
 last bar line, at full volume. The old one eases down 2 dB over the 4 beats before it, its bass
@@ -519,4 +529,17 @@ Similar songs next to each other in a playlist would raise that a lot.
      Data Mode (owner's choice, 2026-12-23). The music model's previews stay Wi-Fi only.
    - Owner to choose: repeating the old song's last bars under the mix would allow it until about
      6 to 7 s before the end, but the repeat may be heard. Samples made; built only if it's liked.
+   - **Beat to beat over an echo, and openings with a break in them. Built 2026-12-23, not
+     yet seen on a phone.** A phone log and a recording showed one change where a 16 s echo played
+     out nearly alone, then the next song came in 6.5 s into its opening, right before the words.
+     Two causes: a quiet end over 15 s was always played, and one bar's break made the whole opening
+     count as quiet. That pair, played through the app's own code, now matches the picked
+     sample: the same level each second, at most 0.2 ms apart. The three pairs checked before
+     come out exactly as they did.
+   - The echo check on a computer: on the ends of ten real songs it found the one long echo, and one
+     of 4 s, too short to change anything. It turned down all 25 made-up quiet ends that aren't
+     echoes. Of ten made-up 20 s fade-outs it takes one for an echo: that one
+     runs into a break, so its beat does stop there.
+   - Openings the older version saved as quiet are listened to once more.
+   - The test log stopped after 160 lines about song changes, about two hours of listening. Now 1,500.
 4. Similar songs next to each other in playlists.

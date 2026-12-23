@@ -9,7 +9,7 @@ static const double kSpare = 1.1;        // songs' beginnings can take more byte
 static const double kEnoughBits = 45000; // a second; copies with less leave out too much
 static const double kRetryAfter = 10;    // seconds, without a connection
 static const int kMostRefused = 3;       // in a row, until the app starts again
-static const int kMostNotes = 60;        // lines in the test log
+static const int kMostNotes = 500;       // lines in the test log
 
 // YouTube's player as it runs in visionOS's browser: its answers have plain links to the copies.
 static NSString *const kAsk = @"https://www.youtube.com/youtubei/v1/player?prettyPrint=false";

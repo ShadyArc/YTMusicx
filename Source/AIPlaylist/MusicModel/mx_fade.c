@@ -73,6 +73,31 @@ double mx_fade_end(const float *db, int count) {
     return end > sound - MX_LONGEST_FADED_END ? end : sound - MX_LONGEST_FADED_END;
 }
 
+// The level of the sound in all of them together.
+static double PowerLevel(const float *db, int from, int to) {
+    double sum = 0;
+    for (int i = from; i < to; i++) sum += pow(10, db[i] / 10.0);
+    return to > from ? 10 * log10(sum / (to - from) + 1e-12) : MX_LEVEL_FLOOR_DB;
+}
+
+double mx_echo_start(const float *db, int count) {
+    double sound = mx_sound_end(db, count);
+    if (sound < 0) return -1;
+    const int second = (int)lround(1 / MX_LEVEL_WINDOW);
+    int last = (int)lround(sound / MX_LEVEL_WINDOW), stop = last; // each one past its last reading
+    double loud = LoudPart(db, count), lowest = INFINITY;
+    while (stop > 0 && db[stop - 1] < loud - MX_ECHO_BELOW_DB) stop--;
+    if (stop < 2 * second || (last - stop) * MX_LEVEL_WINDOW < MX_ECHO_SHORTEST) return -1;
+    if (PowerLevel(db, stop - 2 * second, stop) < loud - MX_ECHO_STOP_DB) return -1;
+    for (int i = stop; i + second <= last; i += second) {
+        double level = PowerLevel(db, i, i + second);
+        if (level > lowest + MX_ECHO_RISE_DB) return -1;
+        if (level < lowest) lowest = level;
+    }
+    if (PowerLevel(db, stop, stop + second) - PowerLevel(db, last - (last - stop) / 3, last) < MX_ECHO_FALL_DB) return -1;
+    return stop * MX_LEVEL_WINDOW;
+}
+
 double mx_sound_start(const float *db, int count) {
     if (!db) return -1;
     for (int i = 0; i < count; i++)

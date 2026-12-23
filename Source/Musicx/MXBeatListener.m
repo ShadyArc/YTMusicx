@@ -17,7 +17,7 @@ static const double kNearlyAll = 0.35;    // the ending is loaded early up to 0.
 static const double kUnloadAfter = 60;     // seconds without listening
 static const double kOpusStart = -312.0 / 48000; // where opus songs start on the player's clock, until one was seen
 static const NSUInteger kMostWaiting = 4;  // stretches of audio (about 1.2 MB each)
-static const int kMostNotes = 80;          // lines in the test log
+static const int kMostNotes = 500;         // lines in the test log
 
 static void Note(NSString *line) {
     static int notes = 0;
@@ -305,10 +305,12 @@ static uint32_t KindOf(CMAudioFormatDescriptionRef format) {
         h.beats.last_bar += start;
         h.beats.loud_end += start;
         if (h.beats.loud_bar >= 0) h.beats.loud_bar += start;
+        if (h.beats.early_bar >= 0) h.beats.early_bar += start;
         mx_song_beats b = h.beats;
         NSString *where = edge == MXSongStart
             ? [NSString stringWithFormat:@"first bar at %.3f s, %@", b.first_bar,
-               b.loud_bar >= 0 ? [NSString stringWithFormat:@"quiet until %.2f s", b.loud_bar] : @"no quiet opening"]
+               b.early_bar >= 0 ? [NSString stringWithFormat:@"loud from %.2f s but for a break before %.2f s", b.early_bar, b.loud_bar]
+               : b.loud_bar >= 0 ? [NSString stringWithFormat:@"quiet until %.2f s", b.loud_bar] : @"no quiet opening"]
             : [NSString stringWithFormat:@"last bar at %.3f s, music until %.2f s", b.last_bar, b.loud_end];
         Note([NSString stringWithFormat:@"%@: %.3f beats a minute, %@ (steady %.0f%%, drums agree %.0f%%, sure of the bar %.0f%%); %@",
               which, 60 / b.period, where, b.steady * 100, b.tight * 100, b.sure * 100, took]);

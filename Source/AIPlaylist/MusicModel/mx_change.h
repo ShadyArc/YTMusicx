@@ -6,6 +6,8 @@
 //   apart (mx_sweep.h). It ends on the last bar line before the old song's music ends.
 // - The short fade, for everything else: the next song's first bar lands on that bar line. The
 //   old one eases down a little before it, loses its bass just before it, and trails off under it.
+// - Beat to beat, when the old song's beat stops and a long echo is all that's left: the next song's
+//   first bar lands on the bar line where the beat stops, and the echo fades away under it.
 // A next song with a long quiet opening starts partway in, so its full sound is there when the old
 // one is gone. When the next song isn't ready in time the change moves on by a bar or a beat.
 // Which song is next can change up to the moment YouTube is told to go on (mx_change_again).
@@ -31,9 +33,11 @@ extern "C" {
 #define MX_DOWN_BEATS 4          // ...over this many beats
 #define MX_TRAIL_SECONDS 2.5     // short: it trails off under the next song over this long...
 #define MX_TRAIL_DB 40.0         // ...to this far down
+#define MX_ECHO_SECONDS 8.0      // an echo fades away under the next song over this long
+#define MX_ECHO_PICKUP 0.1       // ...with only this much heard before its first bar: the old song's beat still plays there
 #define MX_PICKUP_SECONDS 1.5    // short: this much of the next song before its first bar is heard, rising
 #define MX_SKIP_FROM 3.0         // a point further into the next song than this is reached by a seek
-#define MX_MOST_CUT 15.0         // of the old song's quiet end; a longer quiet end is played
+#define MX_MOST_CUT 15.0         // of the old song's quiet end; a longer quiet end is played, unless it's an echo
 #define MX_TAKE_SECONDS 1.2      // our player needs this long to take the old song over, with tries to spare
 #define MX_TAKE_EARLY 20.0       // it does so this long before the old song's last bar line when a mix may come of it
 #define MX_SPARE_SECONDS 1.2     // the next song is started at least this long before it lands
@@ -55,6 +59,7 @@ typedef struct {
     double song_end;            // the song's length
     double sound_end;           // where dead air begins
     double loud_end;            // where its music ends, by its level only
+    double echo;                // where its music stops and only its echo is left, dying away
     const mx_song_beats *old;   // its last minute; NULL: not heard yet
     const mx_song_beats *next;  // the next song's first minute; NULL: not heard yet, or it isn't known which song it is
     double lead;                // from telling YouTube to go on until the next song starts
@@ -71,6 +76,7 @@ typedef struct {
     double ease, ease_length, speed; // its speed goes from 1 to `speed` from here on, over this long
     double beat;                // its beat's length during the change
     double down, due;           // short: it eases down from `down` to `due`
+    int echo;                   // short: only its echo is left when the next song lands
     // the change
     double land;                // `enter` is heard here: the mix begins, or the next song's first bar lands
     double length;              // mix: how long both play; short: how long the old one trails off

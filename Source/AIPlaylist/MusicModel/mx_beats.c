@@ -368,7 +368,7 @@ static double music_end(const float *pcm, int n) {
 static int find(const mx_beatnet *net, const float *pcm, int n, int heard, mx_song_beats *out) {
     if (!net || !pcm || !out || n < 0) return -1;
     memset(out, 0, sizeof *out);
-    out->loud_bar = -1;
+    out->loud_bar = out->early_bar = -1;
     int frames = mx_beat_frames(heard), max = mx_beat_frames(n) / 2 + 2, result = 1, nb = 0, nd = 0;
     if (frames < 4 * MX_BEAT_FPS) return 1; // a few beats at the very least
     float *mel = malloc(sizeof(float) * (size_t)frames * (MX_BEAT_BANDS + 2));
@@ -400,11 +400,13 @@ static int find(const mx_beatnet *net, const float *pcm, int n, int heard, mx_so
         if (count > 4) {
             memcpy(bars, levels, sizeof(double) * (size_t)count);
             double usual = level_at(bars, count, .5);
-            for (int k = 0; k + 4 < count && out->first_bar + k * 4 * p <= 45; k++) {
-                int near = 1;
-                for (int j = k; j < k + 4; j++) if (levels[j] < usual - 4) near = 0;
-                if (!near) continue;
+            for (int k = 0, early = -1; k + 4 < count && out->first_bar + k * 4 * p <= 45; k++) {
+                int near = 0;
+                for (int j = k; j < k + 4; j++) near += levels[j] >= usual - 4;
+                if (early < 0 && near == 3 && levels[k] >= usual - 4) early = k;
+                if (near < 4) continue;
                 if (k) out->loud_bar = out->first_bar + k * 4 * p;
+                if (early >= 0) out->early_bar = out->first_bar + early * 4 * p;
                 break;
             }
         }

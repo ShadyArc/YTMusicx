@@ -318,8 +318,9 @@ plan and its sound in `Source/AIPlaylist/MusicModel/mx_change.c`, `mx_ending.c` 
 1. While a song plays, copies of the audio YouTube loads for its last 55 s are kept. From 50 s
    before the end YouTube's renderer says it has room for more (`isReadyForMoreMediaData`), so
    the whole ending is loaded early enough to be heard and mixed.
-2. Once the end is loaded, the last 20 s are decoded and the end of the sound found: the
-   last moment no more than 45 dB below the song's loud part, never louder than -50 dBFS
+2. Once the end is loaded, its last 45 s are decoded. In the last 20 s the end of the sound is
+   found, and in all of it the moment the music stops, if only an echo is left after it. The end
+   of the sound is the last moment no more than 45 dB below the song's loud part, never louder than -50 dBFS
    (a soft outro stays) and never quieter than -62 dBFS. At most 12 s is cut.
 3. **The next song is looked up** (`MXNextSong.m`), once a second in the last 50 s. YouTube Music
    has no documented way to ask, so the app's queue objects are searched for a list of songs with
@@ -327,7 +328,7 @@ plan and its sound in `Source/AIPlaylist/MusicModel/mx_change.c`, `mx_ending.c` 
    trusted while it's right. When the song is in a list more than once, the entry nearest to the
    one that played before is the playing one; that entry is followed when the list changes.
 4. **The change is planned** from the beats of both songs, and worked out again until it begins:
-   a mix, a short fade, or only a cut when nothing but silence is left. What they sound like was
+   a mix, a short fade, beat to beat over an echo, or only a cut when nothing but silence is left. What they sound like was
    picked by ear (`docs/superpowers/plans/musicx-backlog.md`, section 12).
 5. **In step, then swapped.** Our player (`MXEnding.m`) starts on the old song's ending, silent,
    timed so that its first buffer plays the moment YouTube's clock reaches it
@@ -355,7 +356,8 @@ plan and its sound in `Source/AIPlaylist/MusicModel/mx_change.c`, `mx_ending.c` 
 
 **In a simulated phone** (YouTube's player, its slowness and its quirks as the logs showed them),
 two of the pairs picked by ear were played through all of this. What came out matches the samples:
-the same level in every second and 0.0 ms apart. The mix hasn't been tried on a phone yet.
+the same level in every second and 0.0 ms apart. The first ten mixes on a phone each landed within
+0.1 ms of their moment. Beat to beat over an echo has only been played in the simulated phone so far.
 
 What follows is how it got here; the fades in it are replaced by the mix and the short fade.
 
@@ -467,7 +469,7 @@ Each change writes lines to the test log ("Smooth change: …"). The log names t
 artist, from "Now playing: …" on, known from the library or the lock screen) unless "Learn from how I listen" is off; it holds no ids. Each
 new build starts a new log; when one gets too long, its oldest lines go:
 
-- the plan: a mix or a short fade, and why not a mix; where in the song, where it lands, how far
+- the plan: a mix, a short fade and why not a mix, or beat to beat and where the old beat stops; where in the song, where it lands, how far
   into the next song, when YouTube is told, the silence cut, how far ahead YouTube had loaded, and
   how long before the end all of it was;
 - how far apart the two players were when they were checked, and on which try;
