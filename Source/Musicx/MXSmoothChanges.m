@@ -46,6 +46,7 @@ static const double kSureMix = 0.7;        // this long before it begins, a mix 
 static const double kSureShort = 0.35;     // ...and a short fade
 static const double kSameAgain = 0.25;     // the same song from its start for this long: it's repeated
 static const double kOwnStop = 0.5;        // stopped while held and started again sooner than this: YouTube did it, not you
+static const double kStartShows = 0.05;    // a held start shows once YouTube's clock is this close to it
 static const double kAfterPause = 0.5;     // everything has to be back in place this long after a pause
 static const double kStepSeconds = 0.02;   // fade steps
 static const NSUInteger kMaxKept = 4000;   // buffers: about 80 s of opus
@@ -1257,7 +1258,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
     CFTimeInterval host = CACurrentMediaTime();
     NSString *videoId = nil, *why = nil;
     double mediaTime = NAN, in = 0, now;
-    BOOL done = NO, paused = NO;
+    BOOL done = NO, paused = NO, shows;
     MXChange step;
     @try {
         videoId = [player currentVideoID];
@@ -1267,7 +1268,8 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
     mx_change change;
     @synchronized (self) {
         ending = _ending;
-        BOOL playing = !(_change == MXChangeFading && _inSync && !(_inSync.rate > 0));
+        shows = [self startShows:host];
+        BOOL playing = _change != MXChangeFading || !_inSync || (shows ? _inSync.rate > 0 : !_pausedAt);
         [self notePause:!playing host:host];
         paused = !playing;
         // Its start has gone by, and it runs: nothing moves any more.
@@ -1287,13 +1289,22 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
         if (!done && !(step == MXChangeFading && _opening && _inSync)) _gain = (float)in;
     }
     if (!done && step == MXChangeFading) {
-        [self stepEnding:ending host:host paused:paused];
-        [self checkLanding:ending change:change host:host];
-        BOOL ours = [self stepOpening:change in:in host:host paused:paused];
+        if (paused || shows) [self stepEnding:ending host:host paused:paused];
+        if (shows) [self checkLanding:ending change:change host:host];
+        BOOL ours = [self stepOpening:change in:in host:host paused:paused || !shows];
         done = !ours && in >= 1 && mx_change_old_over(&change, now);
     }
     if (done) { [self finish:why]; return; }
     [self applyGain];
+}
+
+// YouTube starts the next song on a thread of its own, and a start takes a moment to show: the
+// player says it runs before its clock does. Until then it neither plays nor stands still, and
+// its clock says nothing. Called locked.
+- (BOOL)startShows:(CFTimeInterval)host {
+    if (!_fixed || !_inSync || _inSync != _heldSync || _heldLeft > 0) return YES;
+    double left = Seconds(_heldHost) - host;
+    return !(left > 0) || (_inSync.rate > 0 && fabs(MXClockNow(_inSync) - Seconds(_heldTime) + left) < kStartShows);
 }
 
 // Keeps count of pauses, so they don't count as part of the change. Called locked.

@@ -357,7 +357,8 @@ plan and its sound in `Source/AIPlaylist/MusicModel/mx_change.c`, `mx_ending.c` 
 **In a simulated phone** (YouTube's player, its slowness and its quirks as the logs showed them),
 two of the pairs picked by ear were played through all of this. What came out matches the samples:
 the same level in every second and 0.0 ms apart. The first ten mixes on a phone each landed within
-0.1 ms of their moment. Beat to beat over an echo has only been played in the simulated phone so far.
+0.1 ms of their moment. Beat to beat over an echo has been on a phone three times: two landed within
+0.1 ms, one came in a second late (a start that hadn't taken effect yet looked like a pause; fixed since).
 
 What follows is how it got here; the fades in it are replaced by the mix and the short fade.
 

@@ -529,8 +529,10 @@ Similar songs next to each other in a playlist would raise that a lot.
      Data Mode (owner's choice, 2026-12-23). The music model's previews stay Wi-Fi only.
    - Owner to choose: repeating the old song's last bars under the mix would allow it until about
      6 to 7 s before the end, but the repeat may be heard. Samples made; built only if it's liked.
-   - **Beat to beat over an echo, and openings with a break in them. Built 2026-12-23, not
-     yet seen on a phone.** A phone log and a recording showed one change where a 16 s echo played
+   - **Beat to beat over an echo, and openings with a break in them. Built and seen on a phone
+     2026-12-23:** chosen 3 of 3 times it should be, and two landed within 0.1 ms. The first came in a
+     second late, by the fault below. It's only for songs that end in a long echo of their own (owner's
+     wish: it would get repetitive otherwise); Musicx adds no echo to any song. A phone log and a recording showed one change where a 16 s echo played
      out nearly alone, then the next song came in 6.5 s into its opening, right before the words.
      Two causes: a quiet end over 15 s was always played, and one bar's break made the whole opening
      count as quiet. That pair, played through the app's own code, now matches the picked
@@ -541,5 +543,11 @@ Similar songs next to each other in a playlist would raise that a lot.
      echoes. Of ten made-up 20 s fade-outs it takes one for an echo: that one
      runs into a break, so its beat does stop there.
    - Openings the older version saved as quiet are listened to once more.
+   - Fixed: in any kind of change, now and then, the old song could jump about a second ahead, so the
+     next one came in that much late. YouTube starts the next song on a thread of its own, and a check
+     in the moment before that start took effect saw a paused song, then put the old one in step
+     with a clock that wasn't set yet. Found by a "pause of 0.0 s" in the log; the size of the error
+     (977 ms) fits that. Now nothing is concluded until the start shows. Tested in the simulated phone
+     with starts that take 10 to 600 ms to show; not yet seen on a phone.
    - The test log stopped after 160 lines about song changes, about two hours of listening. Now 1,500.
 4. Similar songs next to each other in playlists.
