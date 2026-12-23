@@ -829,8 +829,9 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
                     }
                 }
             } else start = [self setStartOf:sync from:CMTimeMakeWithSeconds(clock, 1000000000) time:&time at:&at];
-        } else if (!segment && _incomingId && mediaTime >= 0.2 && host - _seekAt > 0.3) {
-            // It plays, but its buffers weren't seen: by the time YouTube shows for it.
+        } else if (!segment && _incomingId && mediaTime >= 0.2 && host - _seekAt > 0.3 && (!_skipAt || _skipOff)) {
+            // It plays, but its buffers weren't seen: by the time YouTube shows for it. Not while
+            // a seek into it loads: that time is where it's going then, before anything plays.
             sync = [self synchronizerFor:_keptFrom];
             [_ending nextArrivedAt:mediaTime];
             _fixed = _sure = YES;

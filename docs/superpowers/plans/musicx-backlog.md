@@ -480,31 +480,42 @@ Similar songs next to each other in a playlist would raise that a lot.
      test log so far. The listening log reads song titles from it (`ListeningLog.x`), so songs
      missing from YouTube Music's history likely stay without a name there. Not fixed yet; the
      test log now takes names from the library and the lock screen.
-3. The mix and the short fade. **Built, not tried on a phone yet** (research notes, section 7).
+3. The mix and the short fade. **Built and tried on a phone, two bugs fixed since** (research
+   notes, section 7).
+   - On the phone (2026-12-23): 10 mixes, each landed within 0.1 ms of its moment, also with
+     starts held for up to 1.9 s and seeks to 7.6 s into the next song. The owner: most
+     changes were okay.
+   - Fixed: a song that's in the queue twice had an unknown next song, so always a short fade.
+     Now the copy nearest to the song that played before is taken for the playing one, and
+     followed when the queue changes. That it was in there twice fits the log, but the log
+     didn't say so; now it does, with the numbers the queue has.
+   - Fixed: after a seek of 13 s or more into the next song it came in 140 to 230 ms early (3 of
+     3). While a seek loads, YouTube gives the time it's going to, which was taken for playing.
+   - Both fixes are tested in the simulated phone only, until the next phone log.
    - Checked on a computer, in a simulated phone: two of the picked samples' pairs, played
      through the app's own code, come out like the samples: the same level each second, 0.0 ms
      apart. Next songs land 0.0 ms from their moment, also when YouTube is slow, when it goes on
      to another song than expected, and after pauses.
-   - A mix needs both songs heard before, and the next song known in time (below). The app has no documented way to ask for it, so Musicx looks through the queue and only trusts
-     the places that turned out right (`MXNextSong`).
-   - Unproven until a phone log shows it: finding the next song in the real queue, starting a song
-     partway in, and holding YouTube's start for up to about 2.6 s (0.7 s was seen to work).
-   - **Songs added at the last moment (owner's wish, 2026-12-23). Built, not tried on a phone
-     yet.** Our player now takes the old song over about 20 s before its last bar line, and the
+   - A mix needs both songs heard before, and the next song known in time (below). The app
+     has no documented way to ask for it, so Musicx looks through the queue and only trusts the
+     places that turned out right (`MXNextSong`): on the phone one place, right 18 of 18 times.
+   - **Songs added at the last moment (owner's wish, 2026-12-23). Built and seen
+     working on a phone.** Our player now takes the old song over about 20 s before its last bar line, and the
      change is planned again whenever the next song changes, until YouTube is told to go on.
      Before the old song's end, for a next song heard before: the full mix until 13 to 15.5 s, a
      shorter one (3 bars, then 2) until 9 to 13 s, then the short fade. It was 17 s. Most of what's
      left is the mix itself (8 s) and what comes after the last bar line (1.5 to 3.5 s).
    - A next song never heard: `MXFirstMinute` gets its first minute as the smallest good opus copy
      and the beat finder listens to 20 s of it (`mx_song_start_find`), instead of never mixing it
-     the first time. Expected to take about 4 s more, not measured on a phone.
+     the first time. On the phone that took 2 to 3.5 s, and about 5 s when the whole minute had to
+     be listened to.
    - Checked on a computer: on 39 stretches of eight songs, 20 s gave the same line as the whole
      minute within 2 ms, and on their starts within 4. The bar was wrong in 2, both unsure of
      it, so the whole minute is listened to when under 90% of the bar starts agree. A 48 kbit/s copy
      gives the same beats within 5 ms. Once the song plays, its whole minute replaces that, and
      the test log says how far off the quick listen was.
-   - Unproven: whether YouTube gives the copy (it turns away computers in data centres, so it
-     couldn't be tried here). If it says no, the first change is a short fade, as before.
+   - YouTube gave the copy 6 of 6 times on the phone, about 0.5 MB each. If it says no, the first
+     change is a short fade, as before.
    - Owner to choose: repeating the old song's last bars under the mix would allow it until about
      6 to 7 s before the end, but the repeat may be heard. Samples made; built only if it's liked.
 4. Similar songs next to each other in playlists.

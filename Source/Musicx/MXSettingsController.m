@@ -492,7 +492,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
             return problem ? [NSString stringWithFormat:@"%@\n\n%@", problem, about] : about;
         }
         case YTMUAccountSectionPlayback:
-            return @"Songs with a steady beat and about the same speed are mixed on the beat for about 8 seconds. The others get a short fade, and silence at the end of a song is cut. Albums played in order and videos play as they are.\n\nTo find the beat of a next song you haven't played here yet, about 0.4 MB of it is downloaded, on Wi-Fi or mobile data, but not in Low Data Mode.";
+            return @"Songs with a steady beat and about the same speed are mixed on the beat for about 8 seconds. The others get a short fade, and silence at the end of a song is cut. Albums played in order and videos play as they are.\n\nTo find the beat of a next song you haven't played here yet, about 0.5 MB of it is downloaded, on Wi-Fi or mobile data, but not in Low Data Mode.";
         case YTMUAccountSectionHome:
             return @"A ✨ button in the top bar, next to cast and search, opens Musicx AI.";
         case YTMUAccountSectionTest:

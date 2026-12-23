@@ -324,7 +324,8 @@ plan and its sound in `Source/AIPlaylist/MusicModel/mx_change.c`, `mx_ending.c` 
 3. **The next song is looked up** (`MXNextSong.m`), once a second in the last 50 s. YouTube Music
    has no documented way to ask, so the app's queue objects are searched for a list of songs with
    the playing one in it. Each place found is checked against what really came next, and only
-   trusted while it's right.
+   trusted while it's right. When the song is in a list more than once, the entry nearest to the
+   one that played before is the playing one; that entry is followed when the list changes.
 4. **The change is planned** from the beats of both songs, and worked out again until it begins:
    a mix, a short fade, or only a cut when nothing but silence is left. What they sound like was
    picked by ear (`docs/superpowers/plans/musicx-backlog.md`, section 12).
@@ -340,7 +341,9 @@ plan and its sound in `Source/AIPlaylist/MusicModel/mx_change.c`, `mx_ending.c` 
    That happens as early as YouTube needs: by the time it took lately (the middle of the last 7
    changes, plus 0.2 s, between 0.4 and 4 s; 1.5 s until there are any), and 1.2 s to spare.
 7. **The next song's start is held** until the exact moment that puts its beat where the plan says.
-   When its part begins further in than 3 s, it's sought there first. If it isn't ready in time, the
+   When its part begins further in than 3 s, it's sought there first. While that loads, YouTube
+   already gives the time it's going to, so its time says nothing until sound is there. If it
+   isn't ready in time, the
    change moves on by whole bars or beats while the old song plays on; that's decided before the old
    song's sound is made, 0.4 s ahead, so nothing ever has to be taken back.
 8. **When things aren't as planned:** another song than expected gets a short fade into that one; a
@@ -468,7 +471,9 @@ new build starts a new log; when one gets too long, its oldest lines go:
   into the next song, when YouTube is told, the silence cut, how far ahead YouTube had loaded, and
   how long before the end all of it was;
 - how far apart the two players were when they were checked, and on which try;
-- which place in the queue named the next song, and whether it was right;
+- which place in the queue named the next song, and whether it was right; when the playing song is
+  in there more than once, where, which one it was taken for, and the numbers the queue's objects
+  hold (one may be the app's own place in it);
 - how the next song came in: how YouTube started it and how long that took, whether it was sought
   into, how long its start was held, on the same player or a new one, and where its sound starts;
 - how many milliseconds from its moment it landed;

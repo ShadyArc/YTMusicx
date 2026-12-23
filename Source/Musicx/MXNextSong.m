@@ -97,21 +97,37 @@ static NSArray *Entries(id value) {
     return nil;
 }
 
-// The song after `videoId` in a list of songs; nil if it isn't one, or doesn't say.
-static NSString *NextIn(NSArray *list, NSString *videoId, BOOL *songs) {
-    *songs = NO;
-    if (list.count < 2 || !IdOf(list.firstObject, 3)) return nil;
-    *songs = YES;
-    NSString *next = nil, *before = nil;
-    for (id item in list) {
-        NSString *one = IdOf(item, 3);
-        if (one && [before isEqualToString:videoId]) {
-            if (next && ![next isEqualToString:one]) return nil; // it's in there twice
-            next = one;
+// The whole numbers an object holds that could be a place in a queue, by the names of its ivars.
+static NSString *NumbersIn(id object) {
+    NSMutableString *line = [NSMutableString string];
+    for (Class c = object_getClass(object); c && c != [NSObject class]; c = class_getSuperclass(c)) {
+        const char *name = class_getName(c);
+        if (!strncmp(name, "NS", 2) || !strncmp(name, "UI", 2) || strchr(name, '.') || !strncmp(name, "_Tt", 3)) break;
+        unsigned count = 0;
+        Ivar *ivars = class_copyIvarList(c, &count);
+        for (unsigned i = 0; i < count; i++) {
+            const char *type = ivar_getTypeEncoding(ivars[i]);
+            if (!type || !type[0] || type[1]) continue;
+            const char *at = (const char *)(__bridge const void *)object + ivar_getOffset(ivars[i]);
+            long long value;
+            if (strchr("qQ", type[0])) memcpy(&value, at, sizeof value);
+            else if (strchr("iIlL", type[0])) { int small; memcpy(&small, at, sizeof small); value = small; }
+            else continue;
+            if (value >= 0 && value <= (long long)kLongestList) [line appendFormat:@" %s: %lld;", ivar_getName(ivars[i]) ?: "?", value];
         }
-        before = one;
+        free(ivars);
     }
-    return next;
+    return line;
+}
+
+// Which of the places a list has a song at is the one playing: the one nearest to what played
+// before, at `last`. It stays that one while it plays, wherever it's moved. NSNotFound: can't tell.
+static NSUInteger PlayingOf(NSIndexSet *copies, NSUInteger last) {
+    if (copies.count < 2) return copies.firstIndex;
+    if (last == NSNotFound) return NSNotFound;
+    NSUInteger after = [copies indexGreaterThanOrEqualToIndex:last], before = [copies indexLessThanIndex:last];
+    if (after == NSNotFound || before == NSNotFound) return after == NSNotFound ? before : after;
+    return after - last <= last - before ? after : before;
 }
 
 #pragma mark -
@@ -119,7 +135,9 @@ static NSString *NextIn(NSArray *list, NSString *videoId, BOOL *songs) {
 @implementation MXNextSong {
     NSHashTable *_queues;            // weak
     NSMutableDictionary *_scores;    // place -> [right, wrong]
+    NSHashTable *_playing;           // weak: the entries of the queue's lists that were last taken for the playing one
     NSString *_askedFor;             // the song it was last asked about
+    NSString *_noted;                // the last note about a song that's in there more than once
     NSDictionary *_said;             // place -> the song it said comes after that
     int _misses;
 }
@@ -133,8 +151,12 @@ static NSString *NextIn(NSArray *list, NSString *videoId, BOOL *songs) {
 
 - (instancetype)init {
     // By address: they may not be set up yet.
-    if ((self = [super init])) _queues = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
+    if ((self = [super init])) _queues = [self weakTable];
     return self;
+}
+
+- (NSHashTable *)weakTable {
+    return [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
 }
 
 + (void)queueMade:(id)controller {
@@ -161,6 +183,8 @@ static NSString *NextIn(NSArray *list, NSString *videoId, BOOL *songs) {
 // Every list with the song in it: place -> the song after it. A place that isn't the same
 // in two queues says nothing.
 - (NSDictionary *)lookAfter:(NSString *)videoId {
+    NSHashTable *playing = [self weakTable];
+    NSMutableArray *copies = [NSMutableArray array]; // what to note about lists that have it more than once
     NSMutableDictionary *found = [NSMutableDictionary dictionary];
     NSMutableSet *unsure = [NSMutableSet set];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
@@ -182,7 +206,7 @@ static NSString *NextIn(NSArray *list, NSString *videoId, BOOL *songs) {
             continue;
         }
         BOOL songs = NO;
-        NSString *next = [object isKindOfClass:[NSDictionary class]] ? nil : NextIn(entries, videoId, &songs);
+        NSString *next = [object isKindOfClass:[NSDictionary class]] ? nil : [self after:videoId in:entries songs:&songs playing:playing copies:copies];
         if (next) {
             if (found[place] && ![found[place] isEqualToString:next]) [unsure addObject:place];
             found[place] = next;
@@ -195,7 +219,51 @@ static NSString *NextIn(NSArray *list, NSString *videoId, BOOL *songs) {
         }
     }
     [found removeObjectsForKeys:unsure.allObjects];
+    _playing = playing;
+    if (copies.count) [self noteCopies:copies of:videoId in:seen.allObjects];
     return found;
+}
+
+// The song after this one in a list; nil if the list has no songs, or doesn't say.
+- (NSString *)after:(NSString *)videoId in:(NSArray *)list songs:(BOOL *)songs playing:(NSHashTable *)playing copies:(NSMutableArray *)noted {
+    *songs = list.count > 1 && IdOf(list.firstObject, 3);
+    if (!*songs) return nil;
+    NSMutableArray *ids = [NSMutableArray arrayWithCapacity:list.count];
+    NSMutableIndexSet *copies = [NSMutableIndexSet indexSet];
+    NSUInteger last = NSNotFound;
+    for (id item in list) {
+        NSString *one = IdOf(item, 3) ?: @"";
+        if ([one isEqualToString:videoId]) [copies addIndex:ids.count];
+        if (last == NSNotFound && [_playing containsObject:item]) last = ids.count;
+        [ids addObject:one];
+    }
+    NSUInteger at = PlayingOf(copies, last), stays = at != NSNotFound ? at : last;
+    if (stays != NSNotFound) [playing addObject:list[stays]];
+    if (copies.count > 1) {
+        NSMutableArray *places = [NSMutableArray array];
+        [copies enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) { [places addObject:@(i)]; }];
+        [noted addObject:[NSString stringWithFormat:@"%lu times in a list of %lu (at %@), %@", (unsigned long)copies.count, (unsigned long)list.count, [places componentsJoinedByString:@", "],
+                          at != NSNotFound ? [NSString stringWithFormat:@"taken for the one at %lu", (unsigned long)at] : @"which one plays can't be told"]];
+    }
+    NSMutableSet *nexts = [NSMutableSet set];
+    [(at != NSNotFound ? [NSIndexSet indexSetWithIndex:at] : copies) enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
+        if (i + 1 < ids.count && [ids[i + 1] length]) [nexts addObject:ids[i + 1]];
+    }];
+    return nexts.count == 1 ? nexts.anyObject : nil;
+}
+
+// For the test log: which copy it was taken for, and the numbers the queue has, as one of them
+// may be the app's own word for it.
+- (void)noteCopies:(NSArray *)copies of:(NSString *)videoId in:(NSArray *)objects {
+    NSString *what = [copies componentsJoinedByString:@"; "], *key = [videoId stringByAppendingString:what];
+    if ([key isEqualToString:_noted]) return;
+    _noted = key;
+    NSMutableString *line = [NSMutableString stringWithFormat:@"Next song: the one playing is in the app's queue %@", what];
+    for (id object in objects) {
+        NSString *numbers = Entries(object) || !BelongsToTheQueue(object) ? @"" : NumbersIn(object);
+        if (numbers.length && line.length < 1500) [line appendFormat:@" | %@ {%@ }", NSStringFromClass(object_getClass(object)), numbers];
+    }
+    MXProbeNote(line);
 }
 
 - (NSString *)after:(NSString *)videoId {
@@ -244,6 +312,16 @@ static NSString *NextIn(NSArray *list, NSString *videoId, BOOL *songs) {
     MXProbeNote([@"Next song: " stringByAppendingString:[[lines sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"; "]]);
 }
 
+// Where a list of songs has the one it was last asked about.
+- (NSString *)placeIn:(NSArray *)list {
+    if (!IdOf(list.firstObject, 3)) return @"";
+    NSMutableArray *places = [NSMutableArray array];
+    [list enumerateObjectsUsingBlock:^(id item, NSUInteger i, BOOL *stop) {
+        if ([IdOf(item, 3) isEqualToString:self->_askedFor]) [places addObject:@(i)];
+    }];
+    return places.count ? [NSString stringWithFormat:@" (this song at %@)", [places componentsJoinedByString:@", "]] : @" (this song isn't in it)";
+}
+
 // What the queue holds, by names and classes only, so the place to look can be found.
 - (void)noteWhatTheQueueIs {
     NSArray *queues = [self queues];
@@ -262,7 +340,7 @@ static NSString *NextIn(NSArray *list, NSString *videoId, BOOL *songs) {
             EachHeld(object, ^(NSString *name, id value) {
                 NSArray *entries = Entries(value);
                 [line appendFormat:@" %@: %@%@;", name, NSStringFromClass(object_getClass(value)),
-                 entries ? [NSString stringWithFormat:@" of %lu %@", (unsigned long)entries.count, entries.count ? NSStringFromClass(object_getClass(entries.firstObject)) : @""] : @""];
+                 entries ? [NSString stringWithFormat:@" of %lu %@%@", (unsigned long)entries.count, entries.count ? NSStringFromClass(object_getClass(entries.firstObject)) : @"", [self placeIn:entries]] : @""];
                 id inside = BelongsToTheQueue(value) ? value : entries.count && BelongsToTheQueue(entries.firstObject) ? entries.firstObject : nil;
                 if (inside && [todo indexOfObjectIdenticalTo:inside] == NSNotFound) [todo addObject:inside];
             });
