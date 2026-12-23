@@ -11,29 +11,34 @@ static BOOL YTMUAIIsYouTubeHost(NSURL *url) {
     return [host hasSuffix:@"youtube.com"] || [host hasSuffix:@"youtubei.googleapis.com"];
 }
 
-// Read once, a moment after its first header: by then the token and the channel's page id are
-// both there, in whichever order the app sets them.
-static void YTMUAINoteHeader(NSMutableURLRequest *request) {
-    static char noted;
-    if (!YTMUAIIsYouTubeHost(request.URL) || objc_getAssociatedObject(request, &noted)) return;
-    objc_setAssociatedObject(request, &noted, @YES, OBJC_ASSOCIATION_RETAIN);
+// Read a moment after its first header, and after it's signed when that comes later: by then the
+// token and the channel's page id are both there, in whichever order the app sets them.
+static void YTMUAINoteHeader(NSMutableURLRequest *request, BOOL signing) {
+    static char noted, signedToo;
+    const void *key = signing ? &signedToo : &noted;
+    if (!YTMUAIIsYouTubeHost(request.URL) || objc_getAssociatedObject(request, key)) return;
+    objc_setAssociatedObject(request, key, @YES, OBJC_ASSOCIATION_RETAIN);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         [YTMUInnerTube noteRequest:request];
     });
 }
 
+static BOOL YTMUAIIsSigning(NSString *field) {
+    return [field isKindOfClass:[NSString class]] && [field caseInsensitiveCompare:@"Authorization"] == NSOrderedSame;
+}
+
 %hook NSMutableURLRequest
 - (void)setValue:(NSString *)value forHTTPHeaderField:(NSString *)field {
     %orig;
-    YTMUAINoteHeader(self);
+    YTMUAINoteHeader(self, YTMUAIIsSigning(field));
 }
 - (void)addValue:(NSString *)value forHTTPHeaderField:(NSString *)field {
     %orig;
-    YTMUAINoteHeader(self);
+    YTMUAINoteHeader(self, YTMUAIIsSigning(field));
 }
 - (void)setAllHTTPHeaderFields:(NSDictionary *)fields {
     %orig;
-    YTMUAINoteHeader(self);
+    YTMUAINoteHeader(self, [self valueForHTTPHeaderField:@"Authorization"] != nil);
 }
 %end
 

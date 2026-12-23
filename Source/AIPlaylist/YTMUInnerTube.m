@@ -38,7 +38,7 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
 
 static NSString *gBearer = nil, *gPage = nil; // the app's sign-in, and the channel's page id when it sends one
 static NSString *gSignIn = nil;               // the sign-in last asked about
-static NSUInteger gUnsigned = 0;              // requests about them without a sign-in, since the last with one
+static NSUInteger gUnsigned = 0;              // pages asked for without a sign-in, since the last request with one
 static NSTimeInterval gUnsignedSince = 0;
 static NSString *gPhotoURL = nil;
 static NSMutableDictionary<NSString *, NSDictionary *> *gChecked; // sign-ins checked in this run -> @{@"ids", @"photo"}; never saved
@@ -82,8 +82,9 @@ static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
     BOOL personal = [self isPersonal:request.URL], out = NO;
     @synchronized (gLock) {
         if (!bearer.length) {
-            if (!personal || !gBearer) return;
-            // A request can be seen before it's signed, so signed out is several over some seconds.
+            // Only pages: a song may be asked for without a sign-in while signed in. And a request
+            // can be seen before it's signed, so signed out is several over some seconds.
+            if (!gBearer || ![request.URL.path hasSuffix:@"/youtubei/v1/browse"]) return;
             if (!gUnsigned++) gUnsignedSince = now;
             out = gUnsigned >= 3 && now - gUnsignedSince >= 10;
             if (!out) return;

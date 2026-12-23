@@ -110,7 +110,7 @@ extern NSString *const YTMUAccountDidChangeNotification; // main thread, after a
 ```
 `accounts.plist` (written atomically): `salt`, `last`, `accounts: [{name, ids (hashed), seen}]`.
 
-- [ ] **Step 1: failing tests** (`itest/amain.m`)
+- [x] **Step 1: failing tests** (`itest/amain.m`)
   - `idsIn:` web reply `"P1||U1"` → `sync:P1||U1`; `"U1||"` → `sync:U1||`; an accounts list with one
     `isSelected` item → that item's `datasyncIdToken`; no id → empty.
   - No account confirmed yet: place `""`, and `pathFor:@"listens.json"` is today's path.
@@ -122,21 +122,21 @@ extern NSString *const YTMUAccountDidChangeNotification; // main thread, after a
   - `accounts.plist` holds neither id as text.
   - `passWithin:20` offline, or with no sign-in seen, returns nil within 0.1 s.
   - `personal:` gives the same object each time for a place, another one for another place.
-- [ ] **Step 2:** run, see them fail.
-- [ ] **Step 3: implement.** Which account a reply means: a `sync:` id decides by itself; a `user:`
+- [x] **Step 2:** run, see them fail.
+- [x] **Step 3: implement.** Which account a reply means: a `sync:` id decides by itself; a `user:`
   id counts only when the reply has no `sync:`, and is added to an account only if no other has it.
   `passWithin:` returns `name#switches` once confirmed; `cantTell` with no account ever confirmed on
   this phone returns `?#0` (works as today); `cantTell` with known accounts returns nil. It returns nil
   at once, without waiting, when no sign-in was seen or the last check got no answer (offline), so the
   studio is never slower than today. Never called on the main thread.
-- [ ] **Step 4:** run, all pass; `run_all.sh` gets the suite. Commit.
+- [x] **Step 4:** run, all pass; `run_all.sh` gets the suite. Commit.
 
 ### Task 2: Notice every sign-in and ask who it is
 
 **Consumes:** task 1. **Produces:** `+[YTMUInnerTube noteRequest:]`, `+[YTMUInnerTube checkAccount]`;
 every request Musicx sends carries the same `X-Goog-PageId` as the app's own (when it has one).
 
-- [ ] **Step 1: failing tests** (fake YouTube)
+- [x] **Step 1: failing tests** (fake YouTube)
   - A request to `/youtubei/v1/browse` with token A → asked once who it is; token A again → not asked.
   - Token A2, same account → asked, `confirm:` returns NO, no notification.
   - Token B → `confirmed` is NO until the answer, then B's place and one notification.
@@ -146,21 +146,21 @@ every request Musicx sends carries the same `X-Goog-PageId` as the app's own (wh
   - Web menu without an id, accounts list with one → confirmed by the list. Neither → `cantTell`.
   - No answer (offline) → asked again after 5, 20 and 60 s, and at the next new sign-in.
   - The answer for A arrives after B's token was seen → ignored.
-- [ ] **Step 2:** run, see them fail.
-- [ ] **Step 3: implement.** The hook in `AIPlaylist.x` reads a request 0.3 s after its first header is set
+- [x] **Step 2:** run, see them fail.
+- [x] **Step 3: implement.** The hook in `AIPlaylist.x` reads a request 0.3 s after its first header is set
   (then the token and page id are both there), once per request. Personal requests are `browse`,
   `next`, `player`, `search`, `music/get_queue` and `like/`. Asking: `account/account_menu` in the web form
   (its answer also has the picture's link), then `account/accounts_list` in the app's form.
   Web cookies, when there's no token, count as a sign-in of their own.
-- [ ] **Step 4: test log lines:** `Account: the same (told by: web menu; page id: no)`,
+- [x] **Step 4: test log lines:** `Account: the same (told by: web menu; page id: no)`,
   `Account: another one, 2 known on this phone`, `Account: can't tell. Web menu had: <keys>; list had:
   <keys>`, `Account: signed out`. When it can't tell, also the names of the app's classes with
   "Identity" or "AccountManager" in them, once: the next way to try.
-- [ ] **Step 5:** all pass; compile check for iOS. Commit.
+- [x] **Step 5:** all pass; compile check for iOS. Commit.
 
 ### Task 3: Listens and recent requests per account
 
-- [ ] **Step 1: failing tests** (listen log suite, two places)
+- [x] **Step 1: failing tests** (listen log suite, two places)
   - A's listens, artists and stats don't show in B, and are back unchanged after A → B → A.
   - A play that starts while the account isn't confirmed is kept for the last account, marked `w`. Confirmed
     as the same → the mark goes. Confirmed as another → the play and its title move to that account.
@@ -169,14 +169,14 @@ every request Musicx sends carries the same `X-Goog-PageId` as the app's own (wh
     count as a skip.
   - Recent requests: B's list is empty, A's is unchanged.
   - Older `listens.json` and `memory.json` load as before.
-- [ ] **Step 2:** run, see them fail.
-- [ ] **Step 3: implement.** `+shared` becomes `[[YTMUAccount shared].place personal:self]`; paths from
+- [x] **Step 2:** run, see them fail.
+- [x] **Step 3: implement.** `+shared` becomes `[[YTMUAccount shared].place personal:self]`; paths from
   the place; `accountLeft` finishes the song and saves. "Learn from how I listen" stays one switch for the phone.
-- [ ] **Step 4:** all pass. Commit.
+- [x] **Step 4:** all pass. Commit.
 
 ### Task 4: Library, likes and playlists per account
 
-- [ ] **Step 1: failing tests** (real `YTMULibrary` and `YTMUInnerTube`, fake YouTube, UIKit stand-ins)
+- [x] **Step 1: failing tests** (real `YTMULibrary` and `YTMUInnerTube`, fake YouTube, UIKit stand-ins)
   - A has 100 likes, B has 100 others: after A → B → A, A has no unliked songs and its like dates are unchanged.
   - Token changes A → B halfway through a read: nothing is saved to either, the error says so, and the
     next read is B's.
@@ -186,20 +186,20 @@ every request Musicx sends carries the same `X-Goog-PageId` as the app's own (wh
   - An analysis running for A stops at the switch and carries on when A is back.
   - Playlist names: a playlist made for A isn't skipped in B, and the reverse.
   - Can't tell, no account ever confirmed: reads work as today. Can't tell with known accounts: the old copy is kept.
-- [ ] **Step 2:** run, see them fail.
-- [ ] **Step 3: implement.** One library per place. Every read of likes, history and playlists takes a
+- [x] **Step 2:** run, see them fail.
+- [x] **Step 3: implement.** One library per place. Every read of likes, history and playlists takes a
   pass first (up to 20 s) and again after; different or nil → thrown away. Inside an account's
   objects, others are found through `self.place`, never `+shared`. Keys through `keyFor:`: `MXLikeDates`,
   `MXUnlikedSongs`, `MXMadePlaylistIds`, `MXPreviewPlaylistId`, `YTMUAIPlaylistAnalysisStarted`. Off-screen
   handling only acts for the account signed in. A new account's analysis starts the way the first one
   did (its button, or after a first playlist), not by itself.
-- [ ] **Step 4:** all pass. Commit.
+- [x] **Step 4:** all pass. Commit.
 
 ### Task 5: The screens follow the account
 
-- [ ] **Step 1: failing tests** for what isn't UIKit: `picksForYou` asked again after a switch;
+- [x] **Step 1: failing tests** for what isn't UIKit: `picksForYou` asked again after a switch;
   `learnArtistsFrom:` is empty after a switch; the settings text for one and for several accounts.
-- [ ] **Step 2: implement**, on `YTMUAccountDidChangeNotification`:
+- [x] **Step 2: implement**, on `YTMUAccountDidChangeNotification`:
   - Studio: stops a playlist being made, closes the open or kept one (`sKept`), goes back to the request box,
     and says "You switched accounts, so this now follows this account's music." A request being typed stays.
     A playlist being saved during the switch is noted for the account it was made with.
@@ -209,23 +209,23 @@ every request Musicx sends carries the same `X-Goog-PageId` as the app's own (wh
     today's). A known account's show at once. A new one starts neutral, then uses the link from the
     answer that told who it is; the top bar is read only when there's no link, 5 s or more after the
     switch, since it can still show the old picture. The "once a launch" menu read starts over.
-- [ ] **Step 3:** compile check; tests pass. Commit.
+- [x] **Step 3:** compile check; tests pass. Commit.
 
 ### Task 6: Signed out
 
-- [ ] **Step 1: failing tests:** 3 personal requests in a row without a sign-in → signed out; fewer, or one
+- [x] **Step 1: failing tests:** 3 personal requests in a row without a sign-in → signed out; fewer, or one
   with a sign-in between → not. Signed out: no listens or library shown, nothing recorded or
   saved, song changes still work. Signed in again as A → A's data, nothing lost.
-- [ ] **Step 2: implement** with a place whose `pathFor:` is nil. The studio says "Sign in to YouTube
+- [x] **Step 2: implement** with a place whose `pathFor:` is nil. The studio says "Sign in to YouTube
   Music to use your own music."
-- [ ] **Step 3:** all pass. Commit.
+- [x] **Step 3:** all pass. Commit.
 
 ### Task 7: All checks, docs, push
 
-- [ ] Every Linux suite, the C tests, the simulated phone (song changes must not differ), iOS compile
+- [x] Every Linux suite, the C tests, the simulated phone (song changes must not differ), iOS compile
   check, full build with no warnings, scan for private details.
-- [ ] README: accounts under "Your Musicx". Backlog §9: built, and what's still to be seen on a phone.
-- [ ] Push to `main` and the work branch.
+- [x] README: accounts under "Your Musicx". Backlog §9: built, and what's still to be seen on a phone.
+- [x] Push to `main` and the work branch.
 
 ## On the phone (about 5 minutes, two accounts)
 
@@ -237,6 +237,17 @@ every request Musicx sends carries the same `X-Goog-PageId` as the app's own (wh
 6. Share the test log.
 
 If you use a second channel on the same Google account, do steps 3 to 5 with it too.
+
+## Built differently from the plan
+
+- A place reads and saves its settings itself (`settingFor:`, `setSetting:for:`) instead of giving out keys.
+- Sign-ins checked in this run are remembered in memory (never saved), so an app that uses two tokens for
+  one account in turn isn't asked about each time.
+- The colour is a setting of the account's place, not a `look.plist`; only `photo.jpg` is a file.
+- Signed out is told by page requests only (`browse`): songs may be asked for without a sign-in.
+- A request is read again when it's signed later than its first header.
+- A playlist asked for while the sign-in is still being checked waits up to 5 s, then is made for whoever it is.
+- The screens themselves are only compiled; their wording and decisions are tested.
 
 ## Limits
 
