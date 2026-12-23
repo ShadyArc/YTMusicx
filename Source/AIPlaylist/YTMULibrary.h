@@ -2,6 +2,7 @@
 #import "YTMUInnerTube.h"
 #import "YTMUSongFeatures.h"
 #import "YTMULibraryInsights.h"
+#import "YTMUAccount.h"
 
 // Posted on the main thread while the library is being read or analyzed.
 extern NSString *const YTMULibraryProgressNotification;
@@ -10,9 +11,9 @@ extern NSString *const YTMULibraryProgressNotification;
 // listen to. Kept for the session and saved on the phone, so only the very
 // first load waits for YouTube Music. Also runs the slow background lookup of
 // song details (BPM, genre, lyrics…) for all of it, so later playlists use real
-// data for every song.
-@interface YTMULibrary : NSObject
-+ (instancetype)shared;
+// data for every song. One per account; what's known about songs is shared by all.
+@interface YTMULibrary : NSObject <YTMUPersonal>
++ (instancetype)shared; // of the account signed in
 
 - (NSArray<YTMUTrack *> *)tracks; // nil until loaded
 

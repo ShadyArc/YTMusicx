@@ -20,6 +20,7 @@ static NSString *const kAutoAnalyzeKey = @"YTMUAIPlaylistAutoAnalyze";
 static const NSUInteger kRecentCount = 5;
 
 @interface YTMULibrary ()
+@property (nonatomic, strong) YTMUAccountPlace *place;
 @property (atomic, strong) NSArray<YTMUTrack *> *cached; // from YouTube Music, or the saved copy
 @property (atomic, strong) NSDate *loadedAt;
 @property (atomic, copy) NSString *fetchText;
@@ -35,53 +36,73 @@ static const NSUInteger kRecentCount = 5;
 @property (atomic) NSTimeInterval listenStart;           // when this run started listening
 @property (nonatomic, strong) NSMutableArray<YTMUSongFeatures *> *recent; // guarded by @synchronized (self)
 // Off screen the analysis carries on while music plays (YouTube Music is awake for it).
-@property (atomic) BOOL offScreen, stoppedOffScreen;      // stopped off screen for want of music
+@property (atomic) BOOL stoppedOffScreen;      // stopped off screen for want of music
 @property (atomic) NSTimeInterval lastMusicAt, lastResumeTry;
 @property (nonatomic) UIBackgroundTaskIdentifier backgroundTask; // main thread only
 @end
 
 @implementation YTMULibrary
 
+static BOOL sOffScreen; // the app is
+
 + (instancetype)shared {
-    static YTMULibrary *s; static dispatch_once_t once;
+    [self followTheApp];
+    return [[YTMUAccount shared].place personal:self];
+}
+
+- (instancetype)initWithPlace:(YTMUAccountPlace *)place {
+    if ((self = [super init])) {
+        _place = place;
+        _loadLock = [NSObject new];
+        _recent = [NSMutableArray array];
+    }
+    return self;
+}
+
+// Its account is the one signed in: only then does it read or analyze.
+- (BOOL)isCurrent { return [YTMUAccount shared].place == self.place; }
+
+#pragma mark - Off screen
+
++ (void)followTheApp {
+    static dispatch_once_t once;
     dispatch_once(&once, ^{
-        s = [YTMULibrary new];
-        s.loadLock = [NSObject new];
-        s.recent = [NSMutableArray array];
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         // Off screen: it carries on while music plays, listening to one song at a time, and
         // stops once the music does (-shouldStopNow). The extra time iOS gives an app leaving
         // the screen (about 30 s) lets the songs under way finish.
-        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
-            queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
-                s.offScreen = YES;
-                [YTMUListenGate shared].quiet = YES;
-                if (s.analyzing) {
-                    [s beginBackgroundTime];
-                    MXProbeNote([NSString stringWithFormat:@"Library: off screen while analyzing, music %@",
-                                 YTMUAnalysisMayGoOn(NO, [NSDate timeIntervalSinceReferenceDate] - s.lastMusicAt) ? @"playing: carries on" : @"not playing: stops"]);
-                }
-            }];
+        [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+            sOffScreen = YES;
+            [YTMUListenGate shared].quiet = YES;
+            YTMULibrary *s = [YTMULibrary shared];
+            if (s.analyzing) {
+                [s beginBackgroundTime];
+                MXProbeNote([NSString stringWithFormat:@"Library: off screen while analyzing, music %@",
+                             YTMUAnalysisMayGoOn(NO, [NSDate timeIntervalSinceReferenceDate] - s.lastMusicAt) ? @"playing: carries on" : @"not playing: stops"]);
+            }
+        }];
         // Back before the run noticed (it was still reading the library, say while
         // they fetched a key in Safari): it carries on instead of stopping later.
-        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification object:nil
-            queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
-                s.offScreen = NO;
-                s.stoppedOffScreen = NO;
-                s.stopRequested = NO;
-                [YTMUListenGate shared].quiet = NO;
-                [s endBackgroundTime];
-            }];
+        [nc addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+            sOffScreen = NO;
+            [YTMUListenGate shared].quiet = NO;
+            YTMULibrary *s = [YTMULibrary shared];
+            s.stoppedOffScreen = NO;
+            s.stopRequested = NO;
+            [s endBackgroundTime];
+        }];
+        // An analysis stopped by a switch carries on when its account is back.
+        [nc addObserverForName:YTMUAccountDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+            [[YTMULibrary shared] resumeIfWanted];
+        }];
     });
-    return s;
 }
-
-#pragma mark - Off screen
 
 - (void)notePlaying {
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     self.lastMusicAt = now;
     // Stopped off screen when the music did; music again, so it carries on.
-    if (!self.offScreen || !self.stoppedOffScreen || self.analyzing || now - self.lastResumeTry < 30) return;
+    if (!sOffScreen || !self.stoppedOffScreen || self.analyzing || now - self.lastResumeTry < 30) return;
     self.lastResumeTry = now;
     if (![self wasStarted] || ![YTMULibrary autoAnalyze]) return;
     self.stoppedOffScreen = NO;
@@ -93,8 +114,9 @@ static const NSUInteger kRecentCount = 5;
 // Whether the run should stop before its next song.
 - (BOOL)shouldStopNow {
     if (self.foreground) { self.interrupted = YES; return YES; } // starts again after the playlist being made
+    if (![self isCurrent]) { self.interrupted = YES; return YES; } // carries on when its account is back
     if (self.stopRequested) return YES;
-    if (self.offScreen && !YTMUAnalysisMayGoOn(NO, [NSDate timeIntervalSinceReferenceDate] - self.lastMusicAt)) {
+    if (sOffScreen && !YTMUAnalysisMayGoOn(NO, [NSDate timeIntervalSinceReferenceDate] - self.lastMusicAt)) {
         self.stopRequested = YES;
         self.stoppedOffScreen = YES;
         MXProbeNote(@"Library: off screen and the music stopped, so it stops");
@@ -137,7 +159,7 @@ static const NSUInteger kRecentCount = 5;
 - (NSString *)loadingText { return self.fetchText; }
 - (NSString *)problem { return self.lastProblem; }
 - (BOOL)isComplete { return [self stage] == YTMULibraryStageDone; }
-- (BOOL)wasStarted { return [[NSUserDefaults standardUserDefaults] boolForKey:kStartedKey]; }
+- (BOOL)wasStarted { return [[self.place settingFor:kStartedKey] boolValue]; }
 
 + (BOOL)autoAnalyze {
     id on = [[NSUserDefaults standardUserDefaults] objectForKey:kAutoAnalyzeKey];
@@ -217,15 +239,14 @@ static const NSUInteger kRecentCount = 5;
 
 #pragma mark - Saved copy
 
-- (NSString *)savePath {
-    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
-                     stringByAppendingPathComponent:@"YTMUAIPlaylist"];
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-    return [dir stringByAppendingPathComponent:@"library.plist"];
-}
+- (NSString *)savePath { return [self.place pathFor:@"library.plist"]; }
+- (NSString *)playlistsPath { return [self.place pathFor:@"playlists.plist"]; }
 
-- (NSString *)playlistsPath {
-    return [[[self savePath] stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"playlists.plist"];
+// Taken before and after reading what's this account's (see YTMUAccount): nil when it isn't
+// known that this library's account is the one YouTube Music answers for.
+- (NSString *)pass {
+    NSString *pass = [YTMUInnerTube accountPass];
+    return [self isCurrent] ? pass : nil;
 }
 
 - (NSDictionary<NSString *, NSArray<NSString *> *> *)playlistLabels {
@@ -236,7 +257,7 @@ static const NSUInteger kRecentCount = 5;
         }
         // Playlists Musicx saved before it kept their ids: known by the names in its Recent list.
         NSMutableDictionary *theirs = [self.labels mutableCopy];
-        for (NSDictionary *session in [YTMUTasteMemory shared].sessions)
+        for (NSDictionary *session in [(YTMUTasteMemory *)[self.place personal:[YTMUTasteMemory class]] sessions])
             if ([session[@"name"] isKindOfClass:[NSString class]]) [theirs removeObjectForKey:session[@"name"]];
         return theirs.count ? theirs : nil;
     }
@@ -246,7 +267,9 @@ static const NSUInteger kRecentCount = 5;
 - (void)refreshPlaylistLabels {
     @synchronized (self) { if (self.readingLabels) return; self.readingLabels = YES; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSDictionary *labels = [YTMUInnerTube fetchPlaylistLabels];
+        NSString *pass = [self pass];
+        NSDictionary *labels = pass ? [YTMUInnerTube fetchPlaylistLabels] : nil;
+        if (labels && ![[self pass] isEqualToString:pass]) labels = nil; // another account came in meanwhile
         @synchronized (self) {
             self.readingLabels = NO;
             if (labels) self.labels = labels;
@@ -256,11 +279,12 @@ static const NSUInteger kRecentCount = 5;
 }
 
 - (BOOL)hasSavedCopy {
-    return self.cached != nil || [[NSFileManager defaultManager] fileExistsAtPath:[self savePath]];
+    return self.cached != nil || (self.place.name && [[NSFileManager defaultManager] fileExistsAtPath:[self savePath]]);
 }
 
 - (void)readSavedCopy {
     self.triedSavedCopy = YES;
+    if (!self.place.name) return; // signed out
     NSDictionary *root = [NSDictionary dictionaryWithContentsOfFile:[self savePath]];
     NSArray *list = root[@"tracks"];
     NSNumber *at = root[@"at"];
@@ -284,9 +308,15 @@ static const NSUInteger kRecentCount = 5;
 
 #pragma mark - Loading
 
+static NSString *const kSwitchedText = @"You switched accounts while your music was being read. Try again.";
+
 static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
     if (!liked && !history) return @"Reading your liked songs and history…";
     return [NSString stringWithFormat:@"Reading your music… %lu liked, %lu played", (unsigned long)liked, (unsigned long)history];
+}
+
+static NSError *AccountError(NSString *text) {
+    return [NSError errorWithDomain:@"YTMULibrary" code:1 userInfo:@{NSLocalizedDescriptionKey: text}];
 }
 
 // quiet: a refresh nobody waits for, so it doesn't report progress.
@@ -295,6 +325,13 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
         self.fetchText = ReadingText(0, 0);
         if (progress) progress(self.fetchText);
         [self postProgress];
+    }
+    NSString *pass = [self pass];
+    if (!pass && (self.place.name == nil || [YTMUInnerTube hasAuthorization])) {
+        if (error) *error = AccountError(self.place.name == nil ? @"Sign in to YouTube Music to use your own music."
+            : ![self isCurrent] ? kSwitchedText : @"Couldn't check which account is signed in. Check your connection, then try again.");
+        if (!quiet) { self.fetchText = nil; [self postProgress]; }
+        return nil;
     }
     NSArray *fresh = [YTMUInnerTube fetchLibrary:YTMULibrarySourceBoth maxTracks:kMaxLibraryTracks
                                         progress:^(NSUInteger liked, NSUInteger history) {
@@ -306,15 +343,18 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
         if (now - self.lastPost > 0.5) { self.lastPost = now; [self postProgress]; }
     } error:error];
     if (!quiet) { self.fetchText = nil; [self postProgress]; }
+    if (fresh.count && ![[self pass] isEqualToString:pass]) { // some of it can be another account's
+        if (error) *error = AccountError(kSwitchedText);
+        return nil;
+    }
     if (fresh.count) {
         NSDate *now = [NSDate date];
         // When each like was first seen, and songs no longer liked.
-        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-        NSMutableDictionary *dates = [([d dictionaryForKey:kLikeDatesKey] ?: @{}) mutableCopy];
-        NSMutableDictionary *unliked = [([d dictionaryForKey:kUnlikedKey] ?: @{}) mutableCopy];
+        NSMutableDictionary *dates = [([self.place settingFor:kLikeDatesKey] ?: @{}) mutableCopy];
+        NSMutableDictionary *unliked = [([self.place settingFor:kUnlikedKey] ?: @{}) mutableCopy];
         [YTMUInnerTube carryLikesInto:fresh dates:dates unliked:unliked now:now.timeIntervalSince1970 cap:kMaxLibraryTracks];
-        [d setObject:dates forKey:kLikeDatesKey];
-        [d setObject:unliked forKey:kUnlikedKey];
+        [self.place setSetting:dates for:kLikeDatesKey];
+        [self.place setSetting:unliked for:kUnlikedKey];
         [self refreshPlaylistLabels];
         self.cached = fresh;
         self.loadedAt = now;
@@ -334,9 +374,11 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
     });
 }
 
+- (YTMUListenLog *)listens { return [self.place personal:[YTMUListenLog class]]; }
+
 // Adds songs this tweak saw them really listen to that YouTube Music's lists left out.
 - (NSArray<YTMUTrack *> *)withListens:(NSArray<YTMUTrack *> *)base {
-    NSArray<YTMUTrack *> *listened = [[YTMUListenLog shared] listenedTracks];
+    NSArray<YTMUTrack *> *listened = [[self listens] listenedTracks];
     if (!listened.count) return base;
     NSMutableSet *have = [NSMutableSet setWithCapacity:base.count];
     for (YTMUTrack *t in base) if (t.videoId) [have addObject:t.videoId];
@@ -369,7 +411,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
 // How often this tweak saw each song really listened to (video id -> count).
 - (NSDictionary<NSString *, NSNumber *> *)listenCounts:(NSArray<YTMUTrack *> *)tracks {
     NSMutableDictionary *counts = [NSMutableDictionary dictionary];
-    YTMUListenLog *log = [YTMUListenLog shared];
+    YTMUListenLog *log = [self listens];
     for (YTMUTrack *t in tracks) {
         NSUInteger n = t.videoId ? [log statsFor:t.videoId].attended : 0;
         if (n) counts[t.videoId] = @(n);
@@ -379,12 +421,13 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
 
 - (void)analyzeInBackground {
     @synchronized (self) {
-        if (self.analyzing) return;
+        if (self.analyzing || ![self isCurrent]) return;
         if (self.foreground) { self.interrupted = YES; return; } // starts after the playlist being made
         self.analyzing = YES;
         self.stopRequested = NO;
+        self.interrupted = NO;
     }
-    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kStartedKey];
+    [self.place setSetting:@YES for:kStartedKey];
     self.runStart = 0;
     self.listenStart = 0;
     self.doneThisRun = 0;
@@ -401,7 +444,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
             for (YTMUTrack *t in library) if (t.videoId) [inLibrary addObject:t.videoId];
             // Every song they play is listened to, newest first, skipped ones too: what they
             // skip is worth knowing. The counts shown are of the library only.
-            tracks = YTMUPlayedFirst(library, [[YTMUListenLog shared] playedTracks]);
+            tracks = YTMUPlayedFirst(library, [[self listens] playedTracks]);
             self.total = library.count;
             self.analyzed = [store enrichedCountFor:library];
             self.listened = [store listenedCountFor:library];
@@ -448,7 +491,7 @@ static NSString *ReadingText(NSUInteger liked, NSUInteger history) {
         BOOL again;
         @synchronized (self) {
             self.analyzing = NO;
-            again = self.interrupted && !self.foreground && !self.stopRequested;
+            again = self.interrupted && !self.foreground && !self.stopRequested && [self isCurrent];
             if (again) self.interrupted = NO;
         }
         [self postProgress];

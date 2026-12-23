@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+@class YTMUAccountPlace;
 
 // A song from the user's library, as sent to the AI.
 @interface YTMUTrack : NSObject
@@ -73,7 +74,7 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 // playlist ids, Discover Mix first. Empty when it shows neither.
 + (NSArray<NSString *> *)picksPlaylistIdsIn:(id)home;
 // Their songs, each with its pickRank (its place in the mix it's highest in), as new finds.
-// Empty when there are none; kept for half an hour.
+// Empty when there are none; kept for half an hour, for the account they were asked for.
 + (NSArray<YTMUTrack *> *)picksForYou;
 + (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error;
 
@@ -95,8 +96,8 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 // Their playlists and the songs in each (name -> video ids), at most 30 playlists of
 // 300 songs; Musicx's own playlists are left out. Blocking.
 + (NSDictionary<NSString *, NSArray<NSString *> *> *)fetchPlaylistLabels;
-// Remembers a playlist the studio saved, so it's never read back as theirs.
-+ (void)noteMadePlaylist:(NSString *)playlistId;
+// Remembers a playlist the studio saved for this account, so it's never read back as theirs.
++ (void)noteMadePlaylist:(NSString *)playlistId in:(YTMUAccountPlace *)place;
 
 // Removes the private "Musicx preview" playlist older versions played the studio through
 // (network; background thread). Playing no longer saves anything.

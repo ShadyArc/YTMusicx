@@ -38,10 +38,10 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
 
 static NSString *gBearer = nil, *gPage = nil; // the app's sign-in, and the channel's page id when it sends one
 static NSString *gSignIn = nil;               // the sign-in last asked about
-static BOOL gFromPersonal = NO;               // seen on a request that's about them
 static NSUInteger gUnsigned = 0;              // requests about them without a sign-in, since the last with one
 static NSTimeInterval gUnsignedSince = 0;
 static NSString *gPhotoURL = nil;
+static NSMutableDictionary<NSString *, NSDictionary *> *gChecked; // sign-ins checked in this run -> @{@"ids", @"photo"}; never saved
 static NSObject *gLock = nil;
 
 static NSError *ITErrorCode(NSString *message, NSInteger code) {
@@ -88,13 +88,10 @@ static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
             out = gUnsigned >= 3 && now - gUnsignedSince >= 10;
             if (!out) return;
             gBearer = gPage = gSignIn = gPhotoURL = nil;
-            gFromPersonal = NO;
             gUnsigned = 0;
         } else {
             if (personal) gUnsigned = 0;
-            else if (gBearer && gFromPersonal) return;
-            else if (gBearer && ![gBearer isEqualToString:bearer] && !personal) return;
-            gFromPersonal = gFromPersonal || personal;
+            else if (gBearer) return;
             gBearer = [bearer copy];
             gPage = page.length ? [page copy] : nil;
         }
@@ -106,13 +103,19 @@ static NSString *ReplyNote(NSDictionary *reply, NSError *error) {
     }
     NSString *signIn = [self signIn];
     NSUInteger check;
+    NSDictionary *checked;
     @synchronized (gLock) {
         if (!signIn || [signIn isEqualToString:gSignIn]) return;
         gSignIn = signIn;
-        gPhotoURL = nil;
+        checked = gChecked[signIn];
+        gPhotoURL = checked[@"photo"];
         check = [[YTMUAccount shared] signInChanged];
     }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self askWhoItIs:check attempt:0]; });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        // The app may use more than one token for an account, in turn: each is asked about once.
+        if (!checked) [self askWhoItIs:check attempt:0];
+        else if ([[YTMUAccount shared] confirm:checked[@"ids"] check:check]) MXProbeNote(@"Account: another one, seen before");
+    });
 }
 
 // The sign-in Musicx's requests go out with, as one text to compare.
@@ -166,7 +169,15 @@ static BOOL WorthAskingAgain(NSError *error) {
     BOOL other = [account confirm:ids check:check];
     if (![account isLatest:check] || !account.confirmed) return; // another sign-in came meanwhile
     NSString *photo = [self accountPhotoURLIn:web], *page;
-    @synchronized (gLock) { gPhotoURL = [photo copy]; page = gPage; }
+    @synchronized (gLock) {
+        gPhotoURL = [photo copy];
+        page = gPage;
+        if (!gChecked) gChecked = [NSMutableDictionary dictionary];
+        if (gChecked.count >= 20) [gChecked removeAllObjects];
+        NSMutableDictionary *kept = [@{@"ids": ids} mutableCopy];
+        if (photo) kept[@"photo"] = photo;
+        if (gSignIn) gChecked[gSignIn] = kept;
+    }
     MXProbeNote([NSString stringWithFormat:@"Account: %@ (told by: %@; page id: %@)",
                  first ? @"the first one on this phone" : other ? [NSString stringWithFormat:@"another one, %lu known on this phone", (unsigned long)account.known] : @"the same",
                  by, page ? @"yes" : @"no"]);
@@ -174,13 +185,16 @@ static BOOL WorthAskingAgain(NSError *error) {
 
 + (NSString *)accountPass {
     YTMUAccount *account = [YTMUAccount shared];
-    if (account.wantsCheck) {
-        NSString *signIn = [self signIn];
-        if (!signIn) return nil;
-        NSUInteger check;
-        @synchronized (gLock) { gSignIn = signIn; check = [account signInChanged]; }
-        [self askWhoItIs:check attempt:3]; // now, and no more by itself: whoever needs it asks again
+    if (account.isSignedOut) return nil;
+    NSString *signIn = [self signIn];
+    if (!signIn) return nil;
+    NSUInteger check = 0;
+    @synchronized (gLock) {
+        // Also when it isn't the one that was checked: a token that was refused leaves the web
+        // sign-in, and that can be another account's.
+        if (account.wantsCheck || ![signIn isEqualToString:gSignIn]) { gSignIn = signIn; check = [account signInChanged]; }
     }
+    if (check) [self askWhoItIs:check attempt:3]; // now, and no more by itself: whoever needs it asks again
     return [account passWithin:20];
 }
 
@@ -272,7 +286,7 @@ static BOOL WorthAskingAgain(NSError *error) {
         [req setValue:@"67" forHTTPHeaderField:@"X-YouTube-Client-Name"];
         [req setValue:@"1.20260707.12.00" forHTTPHeaderField:@"X-YouTube-Client-Version"];
     }
-    if (page.length) [req setValue:page forHTTPHeaderField:@"X-Goog-PageId"]; // the channel in use, as the app says it
+    if (bearer.length && page.length) [req setValue:page forHTTPHeaderField:@"X-Goog-PageId"]; // the channel in use, as the app says it
     req.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
 
     __block NSData *data = nil;
@@ -664,11 +678,12 @@ static NSString *YTMUCardIn(id node, NSString *phrase, int depth) {
 }
 
 + (NSArray<YTMUTrack *> *)picksForYou {
-    static NSArray<YTMUTrack *> *kept; static NSDate *keptAt; static NSObject *lock;
+    static NSArray<YTMUTrack *> *kept; static NSDate *keptAt; static NSString *keptFor; static NSObject *lock;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ lock = [NSObject new]; });
+    NSString *pass = [self accountPass];
     @synchronized (lock) {
-        if (kept && keptAt && -[keptAt timeIntervalSinceNow] < 30 * 60) return kept;
+        if (kept && [keptFor isEqualToString:pass] && -[keptAt timeIntervalSinceNow] < 30 * 60) return kept;
     }
     NSDictionary *home = [self post:@"browse" body:@{@"browseId": @"FEmusic_home"} error:nil];
     if (!home) return @[];
@@ -689,7 +704,7 @@ static NSString *YTMUCardIn(id node, NSString *phrase, int depth) {
             [all addObject:t];
         }
     }
-    @synchronized (lock) { kept = [all copy]; keptAt = [NSDate date]; }
+    if ([[self accountPass] isEqualToString:pass]) @synchronized (lock) { kept = [all copy]; keptAt = [NSDate date]; keptFor = pass; }
     return all;
 }
 
@@ -786,21 +801,20 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
     return out;
 }
 
-+ (void)noteMadePlaylist:(NSString *)playlistId {
++ (void)noteMadePlaylist:(NSString *)playlistId in:(YTMUAccountPlace *)place {
     if (!playlistId.length) return;
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    NSMutableArray *made = [([d arrayForKey:kMadePlaylistsKey] ?: @[]) mutableCopy];
+    NSMutableArray *made = [([place settingFor:kMadePlaylistsKey] ?: @[]) mutableCopy];
     if (![made containsObject:playlistId]) [made addObject:playlistId];
     if (made.count > 500) [made removeObjectsInRange:NSMakeRange(0, made.count - 500)];
-    [d setObject:made forKey:kMadePlaylistsKey];
+    [place setSetting:made for:kMadePlaylistsKey];
 }
 
 + (NSDictionary<NSString *, NSArray<NSString *> *> *)fetchPlaylistLabels {
+    YTMUAccountPlace *place = [YTMUAccount shared].place;
     NSDictionary *page = [self post:@"browse" body:@{@"browseId": @"FEmusic_liked_playlists"} error:nil];
     if (!page) return nil;
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    NSMutableSet *skip = [NSMutableSet setWithArray:[d arrayForKey:kMadePlaylistsKey] ?: @[]];
-    if ([d stringForKey:kPreviewPlaylistKey]) [skip addObject:[d stringForKey:kPreviewPlaylistKey]];
+    NSMutableSet *skip = [NSMutableSet setWithArray:[place settingFor:kMadePlaylistsKey] ?: @[]];
+    if ([place settingFor:kPreviewPlaylistKey]) [skip addObject:[place settingFor:kPreviewPlaylistKey]];
     NSArray *lists = [self playlistsIn:page skipping:skip];
     NSMutableDictionary *labels = [NSMutableDictionary dictionary];
     for (NSDictionary *pl in [lists subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)30, lists.count))]) {
@@ -818,11 +832,12 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
 // Older versions played the studio through a private "Musicx preview" playlist in the
 // library. Playing no longer saves anything, so the last one is removed.
 + (void)removeOldPreviewPlaylist {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    NSString *old = [d stringForKey:kPreviewPlaylistKey];
-    if (!old.length) return;
+    NSString *pass = [self accountPass]; // its own account's: another one would only hear "not found"
+    YTMUAccountPlace *place = [YTMUAccount shared].place;
+    NSString *old = [place settingFor:kPreviewPlaylistKey];
+    if (!pass || !old.length) return;
     NSError *error = nil;
-    if ([self deletePlaylist:old error:&error] || error.code == 404 || error.code == 400) [d removeObjectForKey:kPreviewPlaylistKey];
+    if ([self deletePlaylist:old error:&error] || error.code == 404 || error.code == 400) [place setSetting:nil for:kPreviewPlaylistKey];
 }
 
 + (NSString *)accountPhotoURLIn:(id)reply {

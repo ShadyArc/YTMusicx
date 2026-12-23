@@ -1888,6 +1888,7 @@ static MXStudioViewController *sKept;
     for (YTMUPlaylistItem *it in items) [ids addObject:it.track.videoId];
     NSString *title = self.playlistTitle, *description = self.playlistDescription, *prompt = self.engine.query.prompt;
     NSUInteger token = self.generation;
+    YTMUAccountPlace *place = [YTMUAccount shared].place; // whose playlist it is, also after a switch
     MXGradientButton *button = self.saveButton;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -1901,12 +1902,12 @@ static MXStudioViewController *sKept;
             // Kept for the Recent list only: what you listen to is what shapes later playlists.
             NSMutableArray *kept = [NSMutableArray array];
             for (YTMUPlaylistItem *it in items) [kept addObject:[it label]];
-            [[YTMUTasteMemory shared] recordSessionWithPrompt:prompt playlistName:title songs:kept];
+            [(YTMUTasteMemory *)[place personal:[YTMUTasteMemory class]] recordSessionWithPrompt:prompt playlistName:title songs:kept];
+            [YTMUInnerTube noteMadePlaylist:playlistId in:place]; // never read back as one of theirs
             [self reloadRecents];
             if (!current || !self.view.window) return;
             self.saved = YES;
             self.savedPlaylistId = playlistId;
-            [YTMUInnerTube noteMadePlaylist:playlistId]; // never read back as one of theirs
             [MXDream success];
             [self rebuildHero];
             [MXToast show:@"Saved to your library ✨" in:self.view];
