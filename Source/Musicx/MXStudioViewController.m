@@ -247,7 +247,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     _why.hidden = !item.why.length;
 
     NSMutableArray *meta = [NSMutableArray array];
-    if (f.bpm > 0) [meta addObject:[NSString stringWithFormat:@"%d BPM", (int)llround(f.bpm)]];
+    if (f.tempo > 0) [meta addObject:[NSString stringWithFormat:@"%d BPM", (int)llround(f.tempo)]];
     if (f.year > 0) [meta addObject:[NSString stringWithFormat:@"%ld", (long)f.year]];
     _meta.text = [meta componentsJoinedByString:@" · "];
     _meta.hidden = meta.count == 0;

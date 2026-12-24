@@ -3,7 +3,10 @@
 #import "YTMULibrary.h"
 #import "YTMUListenLog.h"
 #import "YTMUSongCopies.h"
+#import "YTMUMixing.h"
+#import "MusicModel/mx_order.h"
 #import "MusicModel/mx_pair.h"
+#import "../Musicx/MXProbe.h"
 #import "../Musicx/MXDreamUI.h"
 
 static const double kRejected = -1000;
@@ -487,7 +490,7 @@ static NSString *Singer(YTMUSongFeatures *f) {
     if (!q.allowExplicit && f.explicitFlag < 0) fit = YTMUFitUnchecked;
     if ([q.vocals isEqualToString:@"instrumental"] && Instrumental(f) < 0) fit = YTMUFitUnchecked;
     BOOL outside = (q.minValence >= 0 && ValenceOf(f) < q.minValence - 0.15) || (q.maxEnergy >= 0 && EnergyOf(f) > q.maxEnergy + 0.15) ||
-                   (f.bpm > 0 && ((q.minTempo > 0 && f.bpm < q.minTempo - 10) || (q.maxTempo > 0 && f.bpm > q.maxTempo + 10)));
+                   (f.tempo > 0 && ((q.minTempo > 0 && f.tempo < q.minTempo - 10) || (q.maxTempo > 0 && f.tempo > q.maxTempo + 10)));
     if (outside) fit = YTMUFitLoosened;
     return fit;
 }
@@ -644,7 +647,7 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         double fitScore = fw > 0 ? fit / fw : 0.5;
 
         double extra = 0;
-        if ((q.minTempo > 0 || q.maxTempo > 0) && f.bpm > 0) extra += 0.1;
+        if ((q.minTempo > 0 || q.maxTempo > 0) && f.tempo > 0) extra += 0.1;
         if (q.genres.count) {
             BOOL hit = NO;
             for (NSString *g in q.genres) if (GenreMatches(f.genres, g) || GenreMatches(styles, g)) { hit = YES; break; }
@@ -1048,7 +1051,7 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         } shouldStop:stop];
     });
     BOOL ai = [YTMUAIClient isConfigured];
-    if (ai) {
+    if (ai && lookups != YTMULookupSpeed) { // a speed is measured, the AI has no say in it
         NSUInteger unlabelled = 0;
         for (YTMUSongFeatures *f in [store baseFeaturesFor:tracks]) if (!f.aiDone) unlabelled++;
         if (unlabelled) {
@@ -1304,12 +1307,19 @@ static BOOL SoundsClassic(NSString *prompt) {
         [self score];
         chosen = [self select:query.count startingWith:@[] level:&level];
     }
-    if (progress) progress(@"Putting them in order…", 0.96);
-    NSArray *out = [self sequence:chosen];
+    [self measureSpeeds:chosen seconds:8 progress:progress from:0.945 to:0.97];
+    if (self.cancelled) { [library endForegroundWork]; return @[]; }
+    if (progress) progress(@"Putting them in order…", 0.97);
+    NSArray *out = [self ordered:chosen keeping:@[]];
     self.lastLevel = level;
     self.shortfallNote = [self noteFor:out.count asked:query.count level:level];
     [library endForegroundWork];
     return out;
+}
+
+// Songs by one artist in a playlist of `count`, unless more are needed to fill it.
+- (NSUInteger)mostPerArtist:(NSUInteger)count {
+    return self.wanted.count ? count : MAX((NSUInteger)2, count / 8);
 }
 
 // Best songs for the request: what surely fits first, then songs that can't be
@@ -1318,7 +1328,7 @@ static BOOL SoundsClassic(NSString *prompt) {
 - (NSArray<YTMUPlaylistItem *> *)select:(NSUInteger)count startingWith:(NSArray<YTMUPlaylistItem *> *)start level:(YTMUFit *)usedLevel {
     YTMUVibeQuery *q = self.query;
     BOOL everywhere = Everywhere(q), artistsAsked = self.wanted.count > 0;
-    NSUInteger perArtist = artistsAsked ? count : MAX((NSUInteger)2, count / 8);
+    NSUInteger perArtist = [self mostPerArtist:count];
     BOOL hear = [self mustHearNewSongs];
     NSMutableArray<YTMUPlaylistItem *> *chosen = [NSMutableArray array];
     NSMutableSet<NSString *> *ids = [NSMutableSet set];
@@ -1420,20 +1430,11 @@ static BOOL SoundsClassic(NSString *prompt) {
     return base;
 }
 
-// How well one song follows another, by Apple Music's own pairing rules (docs/research/
-// apple-music-song-analysis.md). Tempo: compared as a ratio with half and double speed
-// allowed, fitting within Apple's 0.16; 0 to 0.3 inside it, 0.6 outside, 0 when unknown.
-static double TempoCost(YTMUSongFeatures *a, YTMUSongFeatures *b) {
-    double d = mx_tempo_distance(a.bpm, b.bpm, NULL);
-    if (d < 0) return 0;
-    return d <= MX_TEMPO_TOLERANCE ? 0.3 * d / MX_TEMPO_TOLERANCE : 0.6;
-}
-
 // Our own cut-off on mx_key's clarity (plain noise about 0.2, clear chords 0.85 and up);
 // Apple's 0.25 is on its own melodicness, which only its servers have.
 static const double kKeyClarityCutoff = 0.5;
 
-// Keys on Apple's Camelot wheel: the same key 0; relative or one step round 0.1; a clash 0.5,
+// Keys by Apple Music's own pairing rules (docs/research/apple-music-song-analysis.md), on its Camelot wheel: the same key 0; relative or one step round 0.1; a clash 0.5,
 // but only when both keys are clear (else the key doesn't matter, as in Apple's planner, 0.1);
 // 0.1 when either key isn't known.
 static double KeyCost(YTMUSongFeatures *a, YTMUSongFeatures *b) {
@@ -1444,44 +1445,148 @@ static double KeyCost(YTMUSongFeatures *a, YTMUSongFeatures *b) {
     return mx_key_relation((int)x.keyTonic, (int)x.keyMode, (int)y.keyTonic, (int)y.keyMode) == MX_KEYS_IDENTICAL ? 0 : 0.1;
 }
 
-// Orders songs so energy moves smoothly along the chosen arc, tempo and key fit from one
-// song to the next, and the same artist never plays twice in a row.
+// What a change that can be a mix, beat to beat, is worth: the most of all that makes one song
+// follow another well.
+static const double kMixWeight = 1.5;
+static const double kSoundWeight = 0.5;
+static const double kBlend = 0.5; // the chance from which a change counts as a mix
+
+// Orders songs so that as many changes as possible can be mixes, songs that sound alike sit
+// together, keys fit, energy moves smoothly along the chosen arc, the opening is strong, and
+// the same artist never plays twice in a row.
 - (NSArray<YTMUPlaylistItem *> *)sequence:(NSArray<YTMUPlaylistItem *> *)items {
-    if (items.count < 3) return items;
-    double base = 0;
-    for (YTMUPlaylistItem *it in items) base += EnergyOf(it.features);
-    base /= items.count;
+    NSUInteger n = items.count;
+    if (n < 3) return items;
+    double base = 0, lo = DBL_MAX, hi = -DBL_MAX;
+    for (YTMUPlaylistItem *it in items) {
+        base += EnergyOf(it.features) / n;
+        lo = MIN(lo, it.score); hi = MAX(hi, it.score);
+    }
     if (self.query.energy >= 0) base = (base + self.query.energy) / 2;
 
-    double lo = DBL_MAX, hi = -DBL_MAX;
-    for (YTMUPlaylistItem *it in items) { lo = MIN(lo, it.score); hi = MAX(hi, it.score); }
-
-    NSMutableArray *left = [items mutableCopy];
-    NSMutableArray *out = [NSMutableArray array];
-    NSUInteger n = items.count;
-    while (left.count) {
-        NSUInteger i = out.count;
-        YTMUPlaylistItem *prev = out.lastObject, *prev2 = out.count >= 2 ? out[out.count - 2] : nil;
-        double target = [self targetEnergyAt:i of:n base:base];
-        YTMUPlaylistItem *best = nil; double bestCost = DBL_MAX;
-        for (YTMUPlaylistItem *c in left) {
-            double cost = 2.0 * fabs(EnergyOf(c.features) - target);
-            if (prev) {
-                cost += 1.0 * fabs(EnergyOf(c.features) - EnergyOf(prev.features));
-                cost += TempoCost(prev.features, c.features) + KeyCost(prev.features, c.features);
-                if (fabs(ValenceOf(c.features) - ValenceOf(prev.features)) > 0.4) cost += 0.3;
-            }
-            if (SameArtist(prev, c)) cost += 5;
-            if (SameArtist(prev2, c)) cost += 1;
-            // Open with a strong match.
-            double norm = hi > lo ? (c.score - lo) / (hi - lo) : 0.5;
-            cost -= (i < 2 ? 0.8 : 0.3) * norm;
-            if (cost < bestCost) { bestCost = cost; best = c; }
+    double *follow = calloc(n * n, sizeof(double)), *place = calloc(n * n, sizeof(double)), *alike = calloc(n * n, sizeof(double));
+    int *artist = calloc(n, sizeof(int)), *order = calloc(n, sizeof(int));
+    BOOL ready = follow && place && alike && artist && order;
+    if (ready) {
+        // How alike two songs sound, from the least alike pair in the list to the most.
+        double least = DBL_MAX, most = -DBL_MAX;
+        for (NSUInteger a = 0; a < n; a++) for (NSUInteger b = 0; b < a; b++) {
+            YTMUSoundLabels *x = items[a].features.sound, *y = items[b].features.sound;
+            double v = x.fingerprint && y.fingerprint ? [x similarityTo:y] : NAN;
+            alike[a * n + b] = alike[b * n + a] = v;
+            if (!isnan(v)) { least = MIN(least, v); most = MAX(most, v); }
         }
-        [out addObject:best];
-        [left removeObject:best];
+        NSMutableDictionary<NSString *, NSNumber *> *artists = [NSMutableDictionary dictionary];
+        for (NSUInteger a = 0; a < n; a++) {
+            YTMUSongFeatures *f = items[a].features;
+            NSString *name = f.artist.lowercaseString;
+            if (name.length && !artists[name]) artists[name] = @(artists.count);
+            artist[a] = name.length ? artists[name].intValue : -1;
+            for (NSUInteger b = 0; b < n; b++) {
+                if (a == b) continue;
+                YTMUSongFeatures *g = items[b].features;
+                double v = alike[a * n + b];
+                double cost = kMixWeight * (1 - YTMUMixChance(f, g)) + KeyCost(f, g) + fabs(EnergyOf(g) - EnergyOf(f));
+                cost += kSoundWeight * (isnan(v) || most <= least ? 0.5 : 1 - (v - least) / (most - least));
+                if (fabs(ValenceOf(g) - ValenceOf(f)) > 0.4) cost += 0.3;
+                follow[a * n + b] = cost;
+            }
+            // Along the arc, opening with the strongest matches.
+            double strong = hi > lo ? (items[a].score - lo) / (hi - lo) : 0;
+            for (NSUInteger p = 0; p < n; p++)
+                place[a * n + p] = 2.0 * fabs(EnergyOf(f) - [self targetEnergyAt:p of:n base:base]) - (p < 3 ? 0.6 - 0.2 * p : 0) * strong;
+        }
+        ready = mx_order((int)n, follow, place, artist, order) == 0;
     }
+    NSMutableArray<YTMUPlaylistItem *> *out = [NSMutableArray arrayWithCapacity:n];
+    if (ready) for (NSUInteger i = 0; i < n; i++) [out addObject:items[order[i]]];
+    free(follow); free(place); free(alike); free(artist); free(order);
+    return ready ? out : items;
+}
+
+// What a change that can be a mix is worth in a song's score: less than any one thing asked for.
+static const double kMixWorth = 0.15;
+
+static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPlaylistItem *next) {
+    return (prev ? YTMUMixChance(prev.features, it.features) : 0) + (next ? YTMUMixChance(it.features, next.features) : 0);
+}
+
+// Where two neighbours can't be mixed, one makes way for a song that can and was nearly chosen
+// itself. Never one in `kept`, nor in a list of their favourites: that's what those are.
+- (NSArray<YTMUPlaylistItem *> *)mended:(NSArray<YTMUPlaylistItem *> *)items keeping:(NSArray<YTMUPlaylistItem *> *)kept {
+    if (items.count < 3 || self.query.favorites) return items;
+    BOOL hear = [self mustHearNewSongs];
+    NSMutableArray<YTMUPlaylistItem *> *list = [items mutableCopy];
+    NSMutableSet<NSString *> *used = [NSMutableSet set];
+    NSCountedSet<NSString *> *byArtist = [NSCountedSet set];
+    double lowest = DBL_MAX;
+    for (YTMUPlaylistItem *it in list) {
+        [used addObject:it.track.videoId ?: @""];
+        [byArtist addObject:[self artistKeyOf:it] ?: @""];
+        lowest = MIN(lowest, it.score);
+    }
+    NSUInteger most = [self mostPerArtist:items.count];
+    NSMutableArray<YTMUPlaylistItem *> *spare = [NSMutableArray array];
+    for (YTMUPlaylistItem *c in [self ranked])
+        if (c.score > lowest - 2 * kMixWorth && ![used containsObject:c.track.videoId] && ![self.dropped containsObject:c.track.videoId] && [self canJoin:c hear:hear])
+            [spare addObject:c];
+    NSUInteger changed = 0;
+    for (; changed < MAX((NSUInteger)1, items.count / 5) && spare.count; changed++) {
+        double best = 0;
+        NSUInteger at = NSNotFound;
+        YTMUPlaylistItem *instead = nil;
+        for (NSUInteger i = 0; i < list.count; i++) {
+            YTMUPlaylistItem *old = list[i], *prev = i ? list[i - 1] : nil, *next = i + 1 < list.count ? list[i + 1] : nil;
+            if ([kept containsObject:old]) continue;
+            double now = ChancesAround(old, prev, next);
+            if ((prev ? 1 : 0) + (next ? 1 : 0) - now < kBlend) continue; // it mixes as it is
+            for (YTMUPlaylistItem *c in spare) {
+                if (c.fit > old.fit || c.discovery != old.discovery || SameArtist(c, prev) || SameArtist(c, next)) continue;
+                NSString *a = [self artistKeyOf:c] ?: @"";
+                if (a.length && ![a isEqualToString:[self artistKeyOf:old]] &&
+                    [byArtist countForObject:a] >= (!self.wanted.count && [self.seedArtists containsObject:a] ? 2 : most)) continue;
+                double more = ChancesAround(c, prev, next) - now;
+                if (more < kBlend) continue;
+                double gain = kMixWorth * more - (old.score - c.score) - 0.1 * fabs(EnergyOf(c.features) - EnergyOf(old.features));
+                if (gain > best) { best = gain; at = i; instead = c; }
+            }
+        }
+        if (!instead) break;
+        [byArtist removeObject:[self artistKeyOf:list[at]] ?: @""];
+        [byArtist addObject:[self artistKeyOf:instead] ?: @""];
+        [spare removeObject:instead];
+        list[at] = instead;
+    }
+    return changed ? [self sequence:list] : items;
+}
+
+// Measures the real speed of songs it isn't known of, for the order: heard in their previews, so
+// on Wi-Fi only, and for `seconds` at most (the library's analysis does the rest in time).
+- (void)measureSpeeds:(NSArray<YTMUPlaylistItem *> *)items seconds:(NSTimeInterval)seconds progress:(YTMUProgress)progress from:(double)a to:(double)b {
+    if (![YTMUFeatureStore canListen]) return;
+    NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
+    for (YTMUPlaylistItem *it in items) if (!it.features.speedDone) [tracks addObject:it.track];
+    [self lookUp:tracks lookups:YTMULookupSpeed seconds:seconds text:@"Checking which songs mix well" progress:progress from:a to:b];
+}
+
+// In the order they'll play.
+- (NSArray<YTMUPlaylistItem *> *)ordered:(NSArray<YTMUPlaylistItem *> *)chosen keeping:(NSArray<YTMUPlaylistItem *> *)kept {
+    NSArray<YTMUPlaylistItem *> *out = [self mended:[self sequence:chosen] keeping:kept];
+    NSUInteger measured = 0, lookedUp = 0;
+    for (YTMUPlaylistItem *it in out) {
+        if (it.features.speedDone) measured++;
+        else if (it.features.bpm > 0) lookedUp++;
+    }
+    MXProbeNote([NSString stringWithFormat:@"Playlist: %lu songs, %lu of the %lu changes can likely be mixes; speeds: %lu measured, %lu looked up, %lu not known",
+                 (unsigned long)out.count, (unsigned long)[YTMUPlaylistEngine mixesIn:out], (unsigned long)(out.count ? out.count - 1 : 0),
+                 (unsigned long)measured, (unsigned long)lookedUp, (unsigned long)(out.count - measured - lookedUp)]);
     return out;
+}
+
++ (NSUInteger)mixesIn:(NSArray<YTMUPlaylistItem *> *)items {
+    NSUInteger mixes = 0;
+    for (NSUInteger i = 1; i < items.count; i++) if (YTMUMixChance(items[i - 1].features, items[i].features) >= kBlend) mixes++;
+    return mixes;
 }
 
 #pragma mark - Refining
@@ -1497,7 +1602,7 @@ static double KeyCost(YTMUSongFeatures *a, YTMUSongFeatures *b) {
     for (YTMUPlaylistItem *c in [self ranked]) {
         if ([used containsObject:c.track.videoId] || [self.dropped containsObject:c.track.videoId] || ![self canJoin:c hear:hear]) continue;
         if (SameArtist(c, prev) || SameArtist(c, next) || (!self.wanted.count && SameArtist(c, old))) continue;
-        double cost = -c.score + 0.8 * fabs(EnergyOf(c.features) - EnergyOf(old.features)) + 0.3 * c.fit;
+        double cost = -c.score + 0.8 * fabs(EnergyOf(c.features) - EnergyOf(old.features)) + 0.3 * c.fit - kMixWorth * ChancesAround(c, prev, next);
         if (cost < bestCost) { bestCost = cost; best = c; }
         if (++looked >= 40) break; // only the strong matches
     }
@@ -1593,7 +1698,8 @@ static double KeyCost(YTMUSongFeatures *a, YTMUSongFeatures *b) {
         }
         NSArray<YTMUPlaylistItem *> *chosen = [self select:count startingWith:keep level:&level];
         filled = chosen.count - keep.count;
-        list = [[self sequence:chosen] mutableCopy];
+        [self measureSpeeds:chosen seconds:5 progress:progress from:0.92 to:0.97];
+        list = [[self ordered:chosen keeping:keep] mutableCopy];
         self.lastLevel = level;
         self.shortfallNote = [self noteFor:list.count asked:count level:level];
         if (!list.count) {

@@ -4,6 +4,7 @@
 #import <NaturalLanguage/NaturalLanguage.h>
 #import "YTMUAIClient.h"
 #import "YTMUSoundModel.h"
+#import "MusicModel/mx_change.h"
 #import "../Musicx/MXPrefs.h"
 
 static NSString *const kUserAgent = @"MaxMusic-AIPlaylist/1.0 (https://github.com/Mark02-2012/MaxMusic)";
@@ -148,6 +149,13 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
 
 @implementation YTMUSongFeatures
 
+- (double)tempo {
+    if (!(self.speed > 0) || (self.bpm > 0 && self.speedSteady < MX_MIX_STEADY)) return self.bpm;
+    for (double times = 0.5; self.bpm > 0 && times <= 2; times *= 2)
+        if (fabs(self.speed * times / self.bpm - 1) < 0.06) return self.speed * times;
+    return self.speed;
+}
+
 - (instancetype)init {
     if ((self = [super init])) {
         _explicitFlag = -1; _instrumental = -1; _energy = 0.5; _valence = 0.5; _genres = @[];
@@ -178,6 +186,7 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
     if (self.language) d[@"lang"] = self.language;
     if (self.embedding) d[@"emb"] = self.embedding;
     if (self.sound) d[@"snd"] = [self.sound dictionaryValue];
+    if (self.speedDone) d[@"sp"] = @[@(self.speed), @(self.speedSteady)];
     if (self.aiDone) {
         d[@"ai"] = @{@"known": @(self.aiKnown), @"e": @(self.aiEnergy), @"va": @(self.aiValence), @"g": self.aiGenres ?: @[],
                      @"y": @(self.aiYear), @"l": self.aiLanguage ?: @""};
@@ -208,6 +217,11 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
     BOOL otherModel = d[@"snd"] && !f.sound;
     f.soundDone = [d[@"sd"] boolValue] && !otherModel;
     f.soundTries = !otherModel && [d[@"st"] isKindOfClass:[NSNumber class]] ? MAX(0, [d[@"st"] integerValue]) : 0;
+    NSArray *speed = d[@"sp"];
+    if ([speed isKindOfClass:[NSArray class]] && speed.count == 2 && [speed[0] isKindOfClass:[NSNumber class]] && [speed[1] isKindOfClass:[NSNumber class]] &&
+        [speed[0] doubleValue] >= 0) {
+        f.speed = [speed[0] doubleValue]; f.speedSteady = [speed[1] doubleValue]; f.speedDone = YES;
+    }
     f.lookupTries = [d[@"lt"] isKindOfClass:[NSNumber class]] ? MAX(0, [d[@"lt"] integerValue]) : 0;
     NSDictionary *ai = d[@"ai"];
     if ([ai isKindOfClass:[NSDictionary class]]) {
@@ -234,10 +248,20 @@ static BOOL NeedsSound(YTMUSongFeatures *f) {
     return !f.soundDone || NeedsKey(f);
 }
 
+// Not for a song that isn't on Deezer, or that was given up on.
+static BOOL NeedsSpeed(YTMUSongFeatures *f) {
+    return !f.speedDone && f.soundTries < kMaxSoundTries && !(f.soundDone && !f.sound) && [[YTMUSoundModel shared] hearsBeats];
+}
+
+// Whether the song's preview is needed.
+static BOOL NeedsPreview(YTMUSongFeatures *f, YTMULookup lookups) {
+    return ((lookups & YTMULookupSound) && NeedsSound(f)) || ((lookups & YTMULookupSpeed) && NeedsSpeed(f));
+}
+
 static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
     return ((lookups & YTMULookupMetadata) && !f.metadataDone) || ((lookups & YTMULookupDetails) && !f.detailsDone) ||
            ((lookups & YTMULookupLyrics) && !f.lyricsDone) || ((lookups & YTMULookupGender) && !f.genderDone) ||
-           ((lookups & YTMULookupSound) && NeedsSound(f));
+           NeedsPreview(f, lookups);
 }
 
 #pragma mark - YTMUFeatureStore
@@ -866,9 +890,10 @@ static void NoteTiming(NSString *line) {
     return YTMUListenedDone;
 }
 
-// The music model listens to the song's 30-second Deezer preview. The preview is
-// downloaded on Wi-Fi only and deleted once it's been listened to.
-- (YTMUListened)lookUpSound:(YTMUSongFeatures *)f shouldStop:(BOOL (^)(void))shouldStop {
+// The music model listens to the song's 30-second Deezer preview, and the beat finder
+// measures its speed there, whichever is asked for. The preview is downloaded on Wi-Fi
+// only and deleted once it's been listened to.
+- (YTMUListened)lookUpSound:(YTMUSongFeatures *)f lookups:(YTMULookup)lookups shouldStop:(BOOL (^)(void))shouldStop {
     // No model, or "Listen to songs" turned off (also while a run is listening): nothing is downloaded.
     if (![YTMUFeatureStore canListen]) return YTMUListenedLater;
     YTMUSoundModel *model = [YTMUSoundModel shared];
@@ -916,8 +941,11 @@ static void NoteTiming(NSString *line) {
     NSTimeInterval t1 = Clock();
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
                       [NSString stringWithFormat:@"musicx-preview-%@.mp3", [NSUUID UUID].UUIDString]];
+    BOOL listen = (lookups & YTMULookupSound) && NeedsSound(f), measure = (lookups & YTMULookupSpeed) && NeedsSpeed(f);
     YTMUSoundLabels *labels = nil;
-    NSTimeInterval t2 = t1, t3 = t1;
+    double speed = 0, steady = 0;
+    BOOL measured = NO;
+    NSTimeInterval t2 = t1, t3 = t1, t4 = t1;
     BOOL quiet = NO;
     if ([audio writeToFile:path atomically:NO]) {
         // Downloaded without a place: the gate only holds back the model's work.
@@ -925,14 +953,20 @@ static void NoteTiming(NSString *line) {
         [gate enter];
         quiet = gate.quiet;
         t2 = Clock();
-        labels = [model labelsForAudioFile:[NSURL fileURLWithPath:path]];
+        NSURL *file = [NSURL fileURLWithPath:path];
+        if (listen) labels = [model labelsForAudioFile:file];
         t3 = Clock();
+        if (measure && (labels || !listen)) measured = [model speedOfAudioFile:file bpm:&speed steady:&steady];
+        t4 = Clock();
         [gate leave];
     }
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-    NoteTiming([NSString stringWithFormat:@"listened: download %.1f s (%lu KB), waited %.1f s, model %.1f s%@%@",
-                t1 - t0, (unsigned long)(audio.length / 1024), t2 - t1, t3 - t2, quiet ? @", in the background" : @"", labels ? @"" : @", no labels"]);
-    if (labels) { f.sound = labels; f.soundDone = YES; return YTMUListenedDone; }
+    NoteTiming([NSString stringWithFormat:@"listened: download %.1f s (%lu KB), waited %.1f s, model %.1f s, speed %.1f s%@%@%@",
+                t1 - t0, (unsigned long)(audio.length / 1024), t2 - t1, t3 - t2, t4 - t3, quiet ? @", in the background" : @"",
+                labels || !listen ? @"" : @", no labels", measured || !measure ? @"" : @", no speed"]);
+    if (labels) { f.sound = labels; f.soundDone = YES; }
+    if (measured) { f.speed = speed; f.speedSteady = steady; f.speedDone = YES; }
+    if (listen ? labels != nil && (measured || !measure) : measured) return YTMUListenedDone;
     return [self failedTry:f]; // not audio, or under 2 seconds
 }
 
@@ -1088,8 +1122,8 @@ static void NoteTiming(NSString *line) {
                 if (worst == YTMUOffline) @synchronized (lock) { noNetwork = YES; }
                 else if (worst == YTMUNoAnswer && ++f.lookupTries >= kMaxLookupTries) [self giveUpLookups:lookups for:f];
                 else if (worst == YTMUAnswered && looked) f.lookupTries = 0;
-                counted = !NeedsLookup(f, lookups & ~(YTMULookupSound | YTMULookupSoundAlongside)); // left for later: not counted
-                hear = worst != YTMUOffline && (lookups & YTMULookupSound) && NeedsSound(f);
+                counted = !NeedsLookup(f, lookups & ~(YTMULookupSound | YTMULookupSpeed | YTMULookupSoundAlongside)); // left for later: not counted
+                hear = worst != YTMUOffline && NeedsPreview(f, lookups);
                 if (looked || !hear) [self recompute:f]; // in use from now on, while the song waits to be heard
                 @synchronized (self) { [self.inFlight removeObject:vid]; self.dirty = YES; }
                 if (hear) {
@@ -1100,11 +1134,11 @@ static void NoteTiming(NSString *line) {
                         @synchronized (lock) { go = !offline && !noNetwork && (waitToListen || !returned); }
                         if (go && shouldStop && shouldStop()) go = NO;
                         if (go) @synchronized (self) {
-                            again = NeedsSound(f) && ![self.inFlight containsObject:vid];
+                            again = NeedsPreview(f, lookups) && ![self.inFlight containsObject:vid];
                             if (again) [self.inFlight addObject:vid];
                         }
                         if (again) {
-                            if ([self lookUpSound:f shouldStop:shouldStop] == YTMUListenedNoNetwork)
+                            if ([self lookUpSound:f lookups:lookups shouldStop:shouldStop] == YTMUListenedNoNetwork)
                                 @synchronized (lock) { offline = YES; }
                             [self recompute:f];
                             @synchronized (self) { [self.inFlight removeObject:vid]; self.dirty = YES; }

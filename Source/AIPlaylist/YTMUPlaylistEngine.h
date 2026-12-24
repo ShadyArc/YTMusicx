@@ -26,8 +26,9 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 //   3. ranking: how close each song is to the request (on-device vectors and
 //      mood), and what this person really listens to (liked songs, full
 //      listens, skips, the artists they play). Never earlier playlists.
-//   4. sequencing for flow (energy steps along the arc; tempo and key by Apple Music's pairing
-//      rules; no back-to-back artist)
+//   4. an order made for mixing (YTMUMixing: neighbours whose speeds can mix, sound and key that
+//      fit, energy along the arc, no back-to-back artist); a song that breaks the mix makes way
+//      for one that was nearly chosen
 // When too few songs fit, it first takes songs it can't check (year or
 // language unknown), then loosens mood limits, and says so in shortfallNote.
 // Keeps its scored candidates so refinements tweak instead of starting over.
@@ -58,6 +59,9 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 - (NSArray<YTMUPlaylistItem *> *)swapItemAt:(NSUInteger)index in:(NSArray<YTMUPlaylistItem *> *)items;
 // A song the user took out: it won't come back in this playlist.
 - (void)dropItem:(YTMUPlaylistItem *)item;
+
+// How many of the changes from song to song in the list can likely be mixes, beat to beat.
++ (NSUInteger)mixesIn:(NSArray<YTMUPlaylistItem *> *)items;
 
 // Stops a build or change under way at its next step (from any thread). A
 // stopped build returns no songs; a stopped change returns the songs it was given.

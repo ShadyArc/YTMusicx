@@ -3,6 +3,7 @@
 #import "../Utils/NSBundle+YTMU.h"
 #import "MusicModel/mx_listen.h"
 #import "MusicModel/mx_key.h"
+#import "MusicModel/mx_beats.h"
 
 // The loaded networks. Each listen holds its own reference, so -unload never frees
 // them under a listen that is still running.
@@ -20,16 +21,34 @@
 }
 @end
 
+// The beat finder. The file stays mapped into memory, as the network reads its weights from it.
+@interface YTMUSpeedNet : NSObject {
+  @public
+    NSData *file;
+    mx_beatnet *net;
+}
+@end
+
+@implementation YTMUSpeedNet
+- (void)dealloc { mx_beatnet_free(net); }
+@end
+
 @interface YTMUSoundModel ()
 @property (atomic, strong) YTMUSoundNets *nets;
+@property (atomic, strong) YTMUSpeedNet *speedNet;
+@property (atomic) BOOL speedFailed;
+@property (nonatomic, strong) NSObject *speedLock; // one at a time: each takes about 45 MB while it runs
 @property (atomic) BOOL failed; // the files are broken: don't try again for every song
 @property (atomic) NSTimeInterval lastUse;
 @end
 
 static const double kMaxSeconds = 60;
+// Of a 30-second preview: enough to be within 0.3 beats a minute of the whole song (checked on 12
+// songs), at two thirds of the work.
+static const double kSpeedSeconds = 20;
 
-// The audio as 16 kHz mono floats, or nil.
-static NSData *DecodeMono16k(NSURL *url) {
+// The audio as mono floats at `wanted` samples a second, or nil.
+static NSData *DecodeMono(NSURL *url, double wanted) {
     AVAudioFile *file = [[AVAudioFile alloc] initForReading:url error:nil];
     AVAudioFormat *format = file.processingFormat; // non-interleaved 32-bit floats
     double rate = format.sampleRate;
@@ -59,12 +78,12 @@ static NSData *DecodeMono16k(NSURL *url) {
     if (!have) return nil;
     mono.frameLength = have;
 
-    AVAudioFormat *outFormat = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:MX_SAMPLE_RATE
+    AVAudioFormat *outFormat = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:wanted
                                                                   channels:1 interleaved:NO];
     AVAudioConverter *converter = [[AVAudioConverter alloc] initFromFormat:monoFormat toFormat:outFormat];
     if (!converter) return nil;
     converter.sampleRateConverterQuality = AVAudioQualityMax;
-    AVAudioFrameCount capacity = (AVAudioFrameCount)ceil(have * (double)MX_SAMPLE_RATE / rate) + 4096;
+    AVAudioFrameCount capacity = (AVAudioFrameCount)ceil(have * wanted / rate) + 4096;
     AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:outFormat frameCapacity:capacity];
     if (!out) return nil;
     __block BOOL given = NO;
@@ -87,7 +106,10 @@ static NSData *DecodeMono16k(NSURL *url) {
 + (instancetype)shared {
     static YTMUSoundModel *s;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ s = [YTMUSoundModel new]; });
+    dispatch_once(&once, ^{
+        s = [YTMUSoundModel new];
+        s.speedLock = [NSObject new];
+    });
     return s;
 }
 
@@ -135,7 +157,7 @@ static NSData *DecodeMono16k(NSURL *url) {
     if (!nets || !url) return nil;
     NSData *pcm;
     @autoreleasepool {
-        pcm = DecodeMono16k(url);
+        pcm = DecodeMono(url, MX_SAMPLE_RATE);
     }
     if (!pcm || pcm.length / sizeof(float) > INT_MAX) return nil;
     mx_result result;
@@ -158,6 +180,42 @@ static NSData *DecodeMono16k(NSURL *url) {
     return labels;
 }
 
+- (BOOL)hearsBeats {
+    return !self.speedFailed && [[NSFileManager defaultManager] fileExistsAtPath:[self pathFor:@"beat.mxb"]];
+}
+
+- (BOOL)speedOfAudioFile:(NSURL *)url bpm:(double *)bpm steady:(double *)steady {
+    if (!url || ![self hearsBeats]) return NO;
+    self.lastUse = [NSDate timeIntervalSinceReferenceDate];
+    NSData *pcm;
+    @autoreleasepool {
+        pcm = DecodeMono(url, MX_BEAT_RATE);
+    }
+    NSUInteger samples = pcm.length / sizeof(float), wanted = (NSUInteger)(kSpeedSeconds * MX_BEAT_RATE);
+    int result = -1;
+    mx_song_beats beats;
+    if (samples > 2 * MX_BEAT_RATE) @synchronized (self.speedLock) {
+        if (!self.speedNet) {
+            YTMUSpeedNet *loaded = [YTMUSpeedNet new];
+            loaded->file = [NSData dataWithContentsOfFile:[self pathFor:@"beat.mxb"] options:NSDataReadingMappedAlways error:nil];
+            loaded->net = loaded->file ? mx_beatnet_load(loaded->file.bytes, loaded->file.length) : NULL;
+            if (!loaded->net) {
+                self.speedFailed = YES;
+                return NO;
+            }
+            self.speedNet = loaded;
+        }
+        NSUInteger length = MIN(samples, wanted);
+        result = mx_song_beats_find(self.speedNet->net, (const float *)pcm.bytes + (samples - length) / 2, (int)length, &beats);
+    }
+    [self unloadWhenIdle];
+    if (result < 0) return NO;
+    BOOL found = result == 0 && beats.beats > 0 && beats.period > 0;
+    if (bpm) *bpm = found ? 60 / beats.period : 0;
+    if (steady) *steady = found ? beats.steady : 0;
+    return YES;
+}
+
 // Freed after a minute without listening, whoever was listening: the app needn't
 // keep about 30 MB it isn't using.
 - (void)unloadWhenIdle {
@@ -170,6 +228,7 @@ static NSData *DecodeMono16k(NSURL *url) {
 
 - (void)unload {
     self.nets = nil;
+    @synchronized (self.speedLock) { self.speedNet = nil; }
 }
 
 @end

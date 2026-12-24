@@ -12,6 +12,9 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
     // With YTMULookupSound, for a playlist being made: listen only while the other lookups go
     // on; once they're done the run doesn't wait for it (songs not heard by then are left for later).
     YTMULookupSoundAlongside = 1 << 5,
+    // Its speed, measured on the same preview (Wi-Fi only). About as much work as the listening,
+    // so only when it's asked for.
+    YTMULookupSpeed    = 1 << 6,
     YTMULookupAll      = YTMULookupMetadata | YTMULookupDetails | YTMULookupLyrics,
 };
 
@@ -44,6 +47,13 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 @property (nonatomic) NSInteger soundTries;          // failed tries so far: a preview that couldn't be had or used
 @property (nonatomic) NSInteger lookupTries;         // lookups that got no answer (a service down or too busy); given up on at 3
 @property (atomic, copy) NSString *deezerId;      // Deezer track, once found
+// Its speed in beats a minute as the beat finder (MusicModel/mx_beats) hears it in the preview, and
+// how steady that is, 0-1. 0 with speedDone: no beat to go by. `bpm` above is only Deezer's word.
+@property (nonatomic) double speed, speedSteady;
+@property (nonatomic) BOOL speedDone;
+// The beats a minute to go by and to show: the measured speed, counted at double or half when
+// that's how Deezer counts it; Deezer's own where none was measured. 0 = unknown.
+- (double)tempo;
 @property (nonatomic) NSUInteger duration;           // length on YouTube Music in seconds, 0 = unknown
 @property (atomic, copy) NSString *version;       // which recording: "live", "remix", "sped up"…; "" = the usual one
 @property (nonatomic) NSInteger rank;                // Deezer's popularity rank, 0 = unknown
@@ -112,6 +122,8 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 - (NSUInteger)enrichedCountFor:(NSArray<YTMUTrack *> *)tracks;
 // Songs the music model has listened to (they have sound labels).
 - (NSUInteger)listenedCountFor:(NSArray<YTMUTrack *> *)tracks;
+// Songs any of these lookups is still to be done for (not those it was given up on).
+- (NSUInteger)countNeeding:(YTMULookup)lookups in:(NSArray<YTMUTrack *> *)tracks;
 - (NSUInteger)heardOrSettledCountFor:(NSArray<YTMUTrack *> *)tracks; // listening done: heard, nothing to hear, or given up on
 // Whether songs can be listened to: the model is in the bundle and the "Listen to
 // songs" switch is on. Listening itself also needs Wi-Fi.

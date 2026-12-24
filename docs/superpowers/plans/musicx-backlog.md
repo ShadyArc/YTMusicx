@@ -561,3 +561,33 @@ Similar songs next to each other in a playlist would raise that a lot.
      with starts that take 10 to 600 ms to show; not yet seen on a phone.
    - The test log stopped after 160 lines about song changes, about two hours of listening. Now 1,500.
 4. Similar songs next to each other in playlists.
+
+## 13. The playlist maker, as far as it can go (agreed 2026-12-23, being built)
+
+The owner picked all of this, in this order. Each part is pushed when it's done.
+
+1. **New look, pictures first.** A tappable mockup of the new screens was made and shown. Not to be
+   built until the owner says yes to the screens.
+2. **An order made for mixing (built 2026-12-24, not yet seen on a phone).**
+   - A song's speed is measured by the beat finder on 20 seconds of its 30-second preview. On 12 real
+     songs that was within 0.3 beats a minute of the full song's start and ending, but for songs that
+     change speed or start without a beat; those are known once they've been played (`MXBeatStore`).
+     How well the drums agree (`tight`) can't be relied on in so short a clip, so it isn't used.
+   - New songs are heard and measured from one download. Songs heard by an earlier build get only
+     their speed, in a round of its own after the listening, with its own count on the screen. A
+     playlist being made measures its own songs first, for 8 seconds at most.
+   - `mx_order` finds the order (greedy starts, small changes until none helps, then shaken a few
+     times): as good as trying every order for 8 songs, about 0.3 s for 100 on the build machine.
+     `YTMUMixing` says how likely a change can be a mix. On the real speeds in the owner's logs,
+     the changes that can be mixes went from 52% to 74%.
+   - A song that breaks the mix makes way for one nearly chosen, worth at most 0.15 of score a change.
+   - The test log says how many changes of each playlist can likely be mixes.
+   - **Shuffle:** the app shuffles its queue itself, on the phone (`YTQueueShuffleController`). What
+     that class can do isn't known, so Musicx leaves it alone. The test log now lists the methods of
+     the queue's classes, once; the next log decides whether a shuffled queue can be ordered safely.
+3. **Understanding normal talk** (section 3 above, its chips and its test set), with a model on the
+   phone if that's better; the owner allows models.
+4. **Full control of the list:** drag, add by search, lock, undo and redo, several at once.
+5. **More ways to start:** the playing song, a playlist, blends of artists, mixes in parts.
+6. **Keep going after saving:** reopen, change and update a playlist Musicx made. One it didn't make
+   is never changed without asking first.

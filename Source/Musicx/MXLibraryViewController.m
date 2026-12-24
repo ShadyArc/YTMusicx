@@ -385,6 +385,8 @@ static UIView *SongRow(YTMUSongFeatures *f) {
                                                        : @"It carries on while music plays, even from the home screen. Otherwise it stops when you leave.";
         if (library.isListening)
             return [NSString stringWithFormat:@"The music model is listening on Wi-Fi · %@ heard, most played first · %@. %@", heard, left ?: @"working out how long it takes", keepOpen];
+        if (library.isMeasuring)
+            return [NSString stringWithFormat:@"Every song is analyzed. Now measuring how fast each one is, so songs that mix well play next to each other · %@. %@", left ?: @"working out how long it takes", keepOpen];
         return [NSString stringWithFormat:@"Analyzing · %@. %@", left ?: @"working out how long it takes", keepOpen];
     }
     if (library.problem) return library.problem;
@@ -412,10 +414,11 @@ static UIView *SongRow(YTMUSongFeatures *f) {
     BOOL listeningStage = stage == YTMULibraryStageListening;
     NSUInteger total = library.totalCount;
     // Once the details are in, the bar and count follow the listening.
-    NSUInteger done = MIN(listeningStage ? library.heardCount : library.analyzedCount, total);
+    BOOL measuring = library.isMeasuring;
+    NSUInteger done = MIN(measuring ? library.measuredCount : listeningStage ? library.heardCount : library.analyzedCount, total);
     BOOL running = library.isAnalyzing, complete = stage == YTMULibraryStageDone;
 
-    if (total) self.countLabel.text = [NSString stringWithFormat:listeningStage ? @"%@ of %@ songs heard" : @"%@ of %@ songs", Number(done), Number(total)];
+    if (total) self.countLabel.text = [NSString stringWithFormat:measuring ? @"%@ of %@ songs measured" : listeningStage ? @"%@ of %@ songs heard" : @"%@ of %@ songs", Number(done), Number(total)];
     else self.countLabel.text = running ? (library.loadingText ?: @"Reading your liked songs and history…") : @"Your liked songs and history";
     self.bar.hidden = total == 0;
     [self.bar setProgress:total ? (double)done / total : 0];
@@ -489,9 +492,9 @@ static UIView *SongRow(YTMUSongFeatures *f) {
     NSMutableArray *tempo = [NSMutableArray array];
     if (in.averageBPM > 0) {
         [tempo addObject:FactRow(@"speedometer", [NSString stringWithFormat:@"Average tempo: %ld BPM", lround(in.averageBPM)])];
-        if (in.fastest) [tempo addObject:FactRow(@"hare", [NSString stringWithFormat:@"Fastest: %@ · %ld BPM", SongName(in.fastest), lround(in.fastest.bpm)])];
+        if (in.fastest) [tempo addObject:FactRow(@"hare", [NSString stringWithFormat:@"Fastest: %@ · %ld BPM", SongName(in.fastest), lround(in.fastest.tempo)])];
         if (in.slowest && in.slowest != in.fastest)
-            [tempo addObject:FactRow(@"tortoise", [NSString stringWithFormat:@"Slowest: %@ · %ld BPM", SongName(in.slowest), lround(in.slowest.bpm)])];
+            [tempo addObject:FactRow(@"tortoise", [NSString stringWithFormat:@"Slowest: %@ · %ld BPM", SongName(in.slowest), lround(in.slowest.tempo)])];
     }
     [self.tempoCard setRows:tempo];
 

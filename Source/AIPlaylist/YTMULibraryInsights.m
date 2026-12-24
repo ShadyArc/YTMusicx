@@ -128,7 +128,7 @@ static NSArray<YTMUInsightRow *> *Rows(NSDictionary<NSString *, NSNumber *> *cou
 
 + (NSArray<NSString *> *)factsFor:(YTMUSongFeatures *)f {
     NSMutableArray<NSString *> *facts = [NSMutableArray array];
-    if (f.bpm > 0) [facts addObject:[NSString stringWithFormat:@"%ld BPM", lround(f.bpm)]];
+    if (f.tempo > 0) [facts addObject:[NSString stringWithFormat:@"%ld BPM", lround(f.tempo)]];
     NSString *genre = f.genres.count ? [self genreName:f.genres.firstObject] : nil;
     if (genre) [facts addObject:genre];
     NSInteger year = [self yearOf:f];
@@ -167,11 +167,11 @@ static NSArray<YTMUInsightRow *> *Rows(NSDictionary<NSString *, NSNumber *> *cou
         }
         NSString *language = LanguageName(f.language);
         if (language) { withLanguage++; Count(languages, language); }
-        if (f.bpm > 0) {
+        if (f.tempo > 0) {
             withBPM++;
-            bpmSum += f.bpm;
-            if (!in->_fastest || f.bpm > in->_fastest.bpm) in->_fastest = f;
-            if (!in->_slowest || f.bpm < in->_slowest.bpm) in->_slowest = f;
+            bpmSum += f.tempo;
+            if (!in->_fastest || f.tempo > in->_fastest.tempo) in->_fastest = f;
+            if (!in->_slowest || f.tempo < in->_slowest.tempo) in->_slowest = f;
         }
         if (f.explicitFlag >= 0) { explicitKnown++; if (f.explicitFlag == 1) explicitYes++; }
         if (f.instrumental == 1) in->_instrumentalCount++;

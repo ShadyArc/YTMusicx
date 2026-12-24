@@ -1,7 +1,7 @@
-// Whether two songs fit next to each other, by Apple Music's own rules (read from its
+// Whether two songs' keys fit next to each other, by Apple Music's own rules (read from its
 // AutoMix planner, docs/research/apple-music-song-analysis.md section 3): keys on a Camelot
-// wheel, key ignored when either song has little melody, tempos compared as a ratio with
-// double and half speed allowed. Plain C, no state.
+// wheel, key ignored when either song has little melody. Their speeds: mx_order.h. Plain C, no
+// state.
 #pragma once
 
 #ifdef __cplusplus
@@ -30,15 +30,6 @@ int mx_keys_matter(double melodyA, double melodyB, double cutoff);
 // Apple's "compatible" test: keys fit when they're anything but incompatible, or when the key
 // doesn't matter (mx_keys_matter), or when a key isn't known.
 int mx_keys_fit(int tonicA, int modeA, double melodyA, int tonicB, int modeB, double melodyB, double cutoff);
-
-// Tempos: the smallest |ln(a * r) - ln(b)| for r = 1/2, 1, 2, or -1 when either isn't a
-// positive number. *ratio (may be NULL) gets -1 for half speed, 0 for the same, 1 for double.
-double mx_tempo_distance(double bpmA, double bpmB, int *ratio);
-
-#define MX_TEMPO_TOLERANCE 0.16 // Apple's, from the planner's constants
-
-// Within the tolerance; an unknown tempo fits (nothing to compare).
-int mx_tempos_fit(double bpmA, double bpmB);
 
 #ifdef __cplusplus
 }

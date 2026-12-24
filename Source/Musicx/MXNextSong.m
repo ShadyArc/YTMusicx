@@ -140,6 +140,7 @@ static NSUInteger PlayingOf(NSIndexSet *copies, NSUInteger last) {
     NSString *_noted;                // the last note about a song that's in there more than once
     NSDictionary *_said;             // place -> the song it said comes after that
     int _misses;
+    BOOL _notedShuffle;
 }
 
 + (instancetype)shared {
@@ -221,6 +222,7 @@ static NSUInteger PlayingOf(NSIndexSet *copies, NSUInteger last) {
     [found removeObjectsForKeys:unsure.allObjects];
     _playing = playing;
     if (copies.count) [self noteCopies:copies of:videoId in:seen.allObjects];
+    if (!_notedShuffle) [self noteWhatShuffleCan:seen.allObjects];
     return found;
 }
 
@@ -264,6 +266,40 @@ static NSUInteger PlayingOf(NSIndexSet *copies, NSUInteger last) {
         if (numbers.length && line.length < 1500) [line appendFormat:@" | %@ {%@ }", NSStringFromClass(object_getClass(object)), numbers];
     }
     MXProbeNote(line);
+}
+
+// For the test log, once: what the app's own queue and shuffle can do and hold, by names only.
+// It shows whether a shuffled queue can be put in an order made for mixing the way the app moves
+// songs itself.
+- (void)noteWhatShuffleCan:(NSArray *)objects {
+    NSMutableSet<NSString *> *told = [NSMutableSet set];
+    NSMutableString *all = [NSMutableString string];
+    BOOL shuffle = NO;
+    for (id object in objects) {
+        Class c = object_getClass(object);
+        NSString *name = NSStringFromClass(c);
+        if (![name containsString:@"Queue"] || [name hasSuffix:@"Item"] || [told containsObject:name] || told.count >= 8) continue;
+        [told addObject:name];
+        if ([name containsString:@"Shuffle"]) shuffle = YES;
+        NSMutableArray<NSString *> *can = [NSMutableArray array], *holds = [NSMutableArray array];
+        unsigned count = 0;
+        Method *methods = class_copyMethodList(c, &count);
+        for (unsigned i = 0; i < count && can.count < 120; i++) {
+            NSString *method = NSStringFromSelector(method_getName(methods[i]));
+            if (![method hasPrefix:@"."] && ![method isEqualToString:@"dealloc"]) [can addObject:method];
+        }
+        free(methods);
+        count = 0;
+        Ivar *ivars = class_copyIvarList(c, &count);
+        for (unsigned i = 0; i < count && holds.count < 40; i++)
+            [holds addObject:[NSString stringWithFormat:@"%s (%s)", ivar_getName(ivars[i]) ?: "?", ivar_getTypeEncoding(ivars[i]) ?: "?"]];
+        free(ivars);
+        [all appendFormat:@"\n   %@ holds %@; can %@", name, [holds componentsJoinedByString:@", "],
+         [[can sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]];
+    }
+    if (!shuffle) return; // no shuffle seen yet: looked for again with the next song
+    _notedShuffle = YES;
+    MXProbeNote([@"The app's queue and shuffle:" stringByAppendingString:all]);
 }
 
 - (NSString *)after:(NSString *)videoId {

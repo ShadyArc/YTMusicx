@@ -1,5 +1,4 @@
 #include "mx_pair.h"
-#include <math.h>
 
 // The circle of fifths as Apple's planner lays it out: the same index is a major key and its
 // relative minor (C and Am at 0). Pitch classes, 0 = C.
@@ -36,20 +35,4 @@ int mx_keys_fit(int tonicA, int modeA, double melodyA, int tonicB, int modeB, do
     mx_key_relation_t r = mx_key_relation(tonicA, modeA, tonicB, modeB);
     if (r != MX_KEYS_INCOMPATIBLE) return 1; // fits, or a key not known
     return !mx_keys_matter(melodyA, melodyB, cutoff);
-}
-
-double mx_tempo_distance(double bpmA, double bpmB, int *ratio) {
-    if (!(bpmA > 0) || !(bpmB > 0) || !isfinite(bpmA) || !isfinite(bpmB)) return -1;
-    double best = -1; int which = 0;
-    for (int r = -1; r <= 1; r++) {
-        double d = fabs(log(bpmA * pow(2.0, r)) - log(bpmB));
-        if (best < 0 || d < best) { best = d; which = r; }
-    }
-    if (ratio) *ratio = which;
-    return best;
-}
-
-int mx_tempos_fit(double bpmA, double bpmB) {
-    double d = mx_tempo_distance(bpmA, bpmB, 0);
-    return d < 0 || d <= MX_TEMPO_TOLERANCE;
 }

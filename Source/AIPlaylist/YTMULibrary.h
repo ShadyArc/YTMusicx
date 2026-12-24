@@ -37,6 +37,8 @@ extern NSString *const YTMULibraryProgressNotification;
 - (BOOL)isListening;         // the listening part of a run is going on
 - (NSUInteger)listenedCount; // songs the music model has listened to
 - (NSUInteger)heardCount;    // songs whose listening is done: heard, nothing to hear, or given up on
+- (BOOL)isMeasuring;         // the last part of a run: the speeds of songs heard by an earlier build
+- (NSUInteger)measuredCount; // songs whose speed is measured, or can't be
 - (YTMULibraryStage)stage;   // details to look up, still listening, or done
 // Works out the counts from the copy on the phone, without going online, so
 // they can be shown before any run (in the background; posts progress).
