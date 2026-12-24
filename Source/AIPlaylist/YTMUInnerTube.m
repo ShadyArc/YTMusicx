@@ -220,8 +220,8 @@ static NSString *ChannelInBody(NSData *body, BOOL *readable) {
             gBearer = gPage = gSignIn = gPhotoURL = nil;
             gUnsigned = 0;
         } else {
-            if (personal) gUnsigned = 0;
-            else if (gBearer) return;
+            gUnsigned = 0; // whatever it asks for, somebody is signed in
+            if (!personal && gBearer) return;
             if (!told) return; // its other copy says which channel it is
             gBearer = [bearer copy];
             gPage = page.length ? [page copy] : nil;
