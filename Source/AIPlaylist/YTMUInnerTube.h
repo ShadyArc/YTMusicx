@@ -12,6 +12,7 @@
 @property (nonatomic) NSUInteger replayRank;     // place in YouTube Music's Replay Mix (its most played lately), 0 = not in it
 @property (nonatomic) NSUInteger duration;       // length in seconds, 0 = unknown
 @property (nonatomic, copy) NSString *kind;      // "song" (the audio), "video" (a music video or upload), nil unknown
+@property (nonatomic) BOOL markedExplicit;           // YouTube Music shows an E next to it
 @property (nonatomic, copy) NSArray<NSString *> *otherCopies; // ids of copies merged into this one (YTMUSongCopies), not saved
 @property (nonatomic) NSUInteger likedRank;      // place in the liked songs, newest first (1 = liked last), 0 = not liked or order unknown
 @property (nonatomic) NSTimeInterval likedSince; // when the like was first seen; 0 = from before it started watching

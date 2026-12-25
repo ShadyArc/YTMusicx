@@ -17,6 +17,7 @@
 @property (nonatomic) double minTempo, maxTempo;     // BPM, 0 = any
 
 @property (nonatomic, copy) NSArray<NSString *> *genres;          // wanted (soft boost)
+@property (nonatomic, copy) NSArray<NSString *> *styles;          // narrower than a genre: "soft rock", "deep house" (names of YTMUVocabulary's styles)
 @property (nonatomic, copy) NSArray<NSString *> *excludeGenres;   // hard filter
 @property (nonatomic, copy) NSArray<NSString *> *excludeTerms;    // words that must not appear in title/artist/tags
 @property (nonatomic, copy) NSArray<NSString *> *excludeArtists;
@@ -26,6 +27,7 @@
 @property (nonatomic, copy) NSString *vocals;        // "any", "female", "male", "instrumental"
 @property (nonatomic) NSInteger yearFrom, yearTo;    // 0 = any
 @property (nonatomic) BOOL allowExplicit;
+@property (nonatomic) BOOL onlyThat;                 // "only the slow ones": fewer songs rather than any that feel different
 
 // "songs like X": the songs or artists the user named as references, and
 // (when an AI is set up) artists that sound similar to them.
@@ -37,9 +39,28 @@
 @property (nonatomic) BOOL favorites;
 
 @property (nonatomic) NSUInteger count;              // songs wanted, 1...100
+@property (nonatomic) NSInteger minutes;             // length asked for ("45 min"), 0 = by count
 @property (nonatomic, copy) NSString *arc;           // "steady", "build", "peak", "winddown"
 @property (nonatomic) double discovery;              // share of songs from outside the library, 0...1 (only with YTMULibrarySourceEverywhere)
+@property (nonatomic) BOOL newAsked;                 // new songs were asked for in words: `discovery` is what's wanted, not just allowed
 @property (nonatomic) NSUInteger sources;            // YTMULibrarySource bits
+
+// Parts asked for. `shares` run side by side ("half tamil half english"), `stages` one after the
+// other ("start slow, go crazy in the middle"). Each is the settings it changes, under the names
+// of dictionaryValue (partKeys), with "share" (0...1, adding up to 1), "text" (the words), and
+// "new"/"known" for songs new to them or theirs. Empty, or two or more.
+@property (nonatomic, copy) NSArray<NSDictionary *> *shares;
+@property (nonatomic, copy) NSArray<NSDictionary *> *stages;
+@property (nonatomic) NSInteger perArtist;           // most songs by one artist, 0 = not said
+@property (nonatomic, copy) NSString *popularity;    // "hits", "hidden" or ""
+@property (nonatomic, copy) NSArray<NSString *> *themes; // what the songs are about: "summer"
+@property (nonatomic) BOOL forgotten;                // songs they haven't played for long
+@property (nonatomic, copy) NSArray<NSString *> *versions; // only these recordings: "remix", "live", "sped up"… (as YTMUSongFeatures.version)
+
+// The settings a part can change.
+@property (class, nonatomic, readonly) NSArray<NSString *> *partKeys;
+// The whole request as it is for one part.
+- (YTMUVibeQuery *)queryForPart:(NSDictionary *)part;
 
 - (NSDictionary *)dictionaryValue;
 + (instancetype)queryWithDictionary:(NSDictionary *)dict;

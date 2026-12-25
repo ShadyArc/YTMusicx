@@ -2,6 +2,10 @@
 #import "YTMUAIClient.h"
 #import "YTMULibrary.h"
 #import "YTMUListenLog.h"
+#import "YTMUSongChecks.h"
+#import "YTMUSongLanguage.h"
+#import "YTMUGenreEvidence.h"
+#import "YTMUVocabulary.h"
 #import "YTMUSongCopies.h"
 #import "YTMUMixing.h"
 #import "MusicModel/mx_order.h"
@@ -11,16 +15,6 @@
 
 static const double kRejected = -1000;
 
-// How well a song fits the rules of the request. select takes the levels in
-// order, so it only goes further when it runs out of songs.
-typedef NS_ENUM(NSInteger, YTMUFit) {
-    YTMUFitYes = 0,         // fits
-    YTMUFitUnchecked = 1,   // can't be checked yet (language in English letters, explicit flag or vocals unknown)
-    YTMUFitLoosened = 2,    // only with the mood or tempo limits loosened
-    YTMUFitIfChecked = 3,   // only once its year or language is known to be right: not picked as it is, but worth looking up
-    YTMUFitNo = 99,         // ruled out
-};
-
 // Kinds of YouTube Music search, as bits.
 typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
     YTMUSearchRadio    = 0,      // not a search: what plays after a song
@@ -29,6 +23,7 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
     YTMUSearchArtist   = 1 << 2, // for an artist asked for
     YTMUSearchVibe     = 1 << 3, // the request itself
     YTMUSearchPicks    = 1 << 4, // not a search: YouTube Music's own picks for them (Discover Mix, My Supermix)
+    YTMUSearchFound    = 1 << 5, // for a genre or what songs are about: finding a song says it's that
 };
 
 @interface YTMUPlaylistItem ()
@@ -41,12 +36,18 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
 @property (nonatomic) BOOL offTaste;                  // a new song that sounds like nothing they play lately: left out
 @property (nonatomic) double match;                   // how well it fits the request: the score without what they play
 @property (nonatomic) NSUInteger pickRank;            // place in YouTube Music's picks for them, 0 = not in them
+@property (nonatomic) BOOL theirs;                      // one of their songs, also when a search found it
 @property (nonatomic) NSUInteger radioVotes;          // how many of the radios made from their songs play it
 @property (nonatomic, copy) NSString *recordingKey;        // the recording (YTMUSongCopies): copies of it are this song
 @property (nonatomic) double heardNear;                // how close it sounds to the songs named or their favourites, 0-1 in this pool; -1 not known
 @property (nonatomic) double heardMood;                // how well its sound fits the moods asked for; -1 not compared
 @property (nonatomic, copy) NSString *playlistName;    // in their playlist of this name, which the request used
 @property (nonatomic) double dayLift;                  // how much more than usual they play it at the part of day asked for, -1...1
+@property (nonatomic) NSUInteger place;                // where it is in the candidates
+@property (nonatomic) NSUInteger part;                 // the part of the list it was picked for
+@property (nonatomic) BOOL moodHeard;                  // heardMood was compared
+@property (nonatomic, copy) NSString *off;             // how it differs from what was asked ("calmer than you asked"), nil when it doesn't
+@property (nonatomic, strong) NSMutableSet<NSString *> *foundFor; // the genres and themes whose searches found it
 @end
 
 @implementation YTMUPlaylistItem
@@ -58,12 +59,6 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
 
 static double Clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
-// Energy and how happy a song is: what the music model heard decides; the estimates (text,
-// tempo, genre, the AI's guess) are only for songs it hasn't heard.
-static double EnergyOf(YTMUSongFeatures *f) {
-    double heard = f.sound ? f.sound.energy : -1;
-    return heard >= 0 ? heard : f.energy;
-}
 // What they did with a song, with every copy of it (its video, a lyrics upload…) counted.
 static YTMUListenStats *StatsOf(YTMUTrack *t) {
     YTMUListenLog *log = [YTMUListenLog shared];
@@ -91,11 +86,6 @@ static YTMUListenStats *StatsOf(YTMUTrack *t) {
         sum.lastSkip = MAX(sum.lastSkip, s.lastSkip);
     }
     return sum;
-}
-
-static double ValenceOf(YTMUSongFeatures *f) {
-    double heard = f.sound ? f.sound.valence : -1;
-    return heard >= 0 ? heard : f.valence;
 }
 
 static BOOL SameArtist(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
@@ -188,6 +178,59 @@ static NSString *WhereText(NSUInteger sources) {
     return @"your liked songs and history";
 }
 
+// One part of the list, with its own rules: a stage ("start slow"), a share ("half tamil"), or a share
+// within a stage. A request without parts has one, the whole list.
+@interface YTMUListPart : NSObject
+@property (nonatomic, strong) YTMUVibeQuery *query;
+@property (nonatomic) NSUInteger stage;      // which stage it's in, from 0
+@property (nonatomic) NSUInteger share;      // which share it is, from 0
+@property (nonatomic, copy) NSString *name;  // "Tamil", for a share
+@property (nonatomic) NSUInteger number;     // where it is in the parts
+@property (nonatomic) NSInteger kind;        // 1: only songs new to them, -1: only theirs, 0: either
+@property (nonatomic) NSUInteger songs;      // how many songs it gets (about, when a length was asked for)
+@property (nonatomic) double seconds;        // or how long it is, 0: by songs
+@property (nonatomic, copy) NSArray<NSString *> *wanted, *excludedArtists, *excludedTerms, *similar;
+@property (nonatomic, strong) NSData *vector;
+@property (nonatomic) NSInteger lowRank, highRank; // Deezer ranks a third of its songs are under, and over
+@property (nonatomic, strong) NSData *results; // YTMUResult for each candidate
+@property (nonatomic) NSUInteger got;          // how many songs it has
+@end
+@implementation YTMUListPart
+@end
+
+// How a candidate did in one part.
+typedef struct {
+    YTMUFit fit;
+    double score, match, heardNear, heardMood, dayLift;
+    BOOL offTaste, secondChance, moodHeard;
+    int off; // in `offs`, -1: none
+} YTMUResult;
+
+// How a song did in a part, NULL when it was found after the last scoring.
+static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
+    return it.place < part.results.length / sizeof(YTMUResult) ? (const YTMUResult *)part.results.bytes + it.place : NULL;
+}
+
+// A list being picked.
+@interface YTMUPick : NSObject
+@property (nonatomic, strong) NSArray<NSMutableArray<YTMUPlaylistItem *> *> *songs; // for each part
+@property (nonatomic, strong) NSMutableSet<NSString *> *ids;
+@property (nonatomic, strong) NSCountedSet<NSString *> *byArtist;
+@property (nonatomic) NSUInteger asked; // songs the whole list is to have
+@end
+@implementation YTMUPick
+- (NSUInteger)count {
+    NSUInteger n = 0;
+    for (NSArray *part in self.songs) n += part.count;
+    return n;
+}
+- (NSArray<YTMUPlaylistItem *> *)all {
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSArray *part in self.songs) [all addObjectsFromArray:part];
+    return all;
+}
+@end
+
 @interface YTMUPlaylistEngine ()
 @property (nonatomic, strong) NSArray<YTMUTrack *> *library;
 @property (nonatomic, strong, readwrite) YTMUVibeQuery *query;
@@ -197,12 +240,22 @@ static NSString *WhereText(NSUInteger sources) {
 @property (nonatomic, strong) NSMutableDictionary<NSString *, YTMUPlaylistItem *> *byId;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, YTMUPlaylistItem *> *byRecording; // one song per recording
 @property (nonatomic, strong) NSMutableSet<NSString *> *dropped;  // taken out by the user: never back
+// The parts of the list, and the one at hand: `asked` is the request as it is for it. Rules, scores and
+// searches are always of the part at hand (enter:).
+@property (nonatomic, copy) NSArray<YTMUListPart *> *parts;
+@property (nonatomic, strong) YTMUListPart *part;
+@property (nonatomic, strong) YTMUVibeQuery *asked;
+@property (nonatomic, strong) NSMutableArray<NSString *> *offs; // the ways songs differ from what was asked
+@property (nonatomic) double typicalSeconds; // the middle length of the songs at hand
+@property (nonatomic, strong) YTMUVibeQuery *blended;       // the request as the songs it names filled it in
+@property (nonatomic) BOOL saidFeeling, saidGenres; // the request says how it should feel, or a genre; not only the songs it names
 // The rules of the request, normalized once.
 @property (nonatomic, copy) NSArray<NSString *> *wanted, *excludedArtists, *excludedTerms, *similar;
 // "Songs like X": the resolved seed songs, their artists and what YouTube Music plays after them.
 @property (nonatomic, strong) NSArray<YTMUPlaylistItem *> *seedItems;
 @property (nonatomic, strong) NSSet<NSString *> *seedIds, *seedArtists, *seedRecordings;
 @property (nonatomic, strong) NSMutableSet<NSString *> *radioArtists;
+@property (nonatomic, copy) NSSet<NSString *> *theirIds, *theirRecordings; // every song of theirs, whatever the sources picked
 @property (nonatomic, copy) NSArray<YTMUTrack *> *seedRadio;
 @property (nonatomic, copy) NSArray<NSString *> *preparedSeeds;
 // Searches and radio already done, so refinements only add what's new. Searches
@@ -211,10 +264,10 @@ static NSString *WhereText(NSUInteger sources) {
 @property (nonatomic) BOOL picksFetched;
 // Language: artists seen in searches per language, and what each artist sings in.
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSCountedSet *> *searchArtistVotes;
+@property (nonatomic, copy) NSDictionary<NSString *, NSArray<NSNumber *> *> *artistStyle; // artist -> their songs' clues for the styles asked for, summed
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *artistLanguages;
 // How much they really listen to each artist (normalized name -> listens).
 @property (nonatomic, strong) NSDictionary<NSString *, NSNumber *> *artistListens;
-@property (nonatomic) YTMUFit lastLevel;
 // The AI's name for the playlist, asked for while the songs are looked up.
 @property (atomic, strong) dispatch_group_t naming;
 @property (atomic, strong) YTMUVibeQuery *namingQuery;
@@ -231,6 +284,13 @@ static NSString *WhereText(NSUInteger sources) {
         _library = [YTMUSongCopies mergeCopies:library ?: @[] plays:^NSUInteger(YTMUTrack *t) {
             return t.playCount + [[YTMUListenLog shared] statsFor:t.videoId].full;
         }];
+        NSMutableSet *ids = [NSMutableSet set], *recordings = [NSMutableSet set];
+        for (YTMUTrack *t in library) {
+            if (t.videoId.length) [ids addObject:t.videoId];
+            NSString *k = [YTMUSongCopies keyForTitle:t.title artist:t.artist];
+            if (k.length) [recordings addObject:k];
+        }
+        _theirIds = ids; _theirRecordings = recordings;
         _candidates = [NSMutableArray array];
         _byId = [NSMutableDictionary dictionary];
         _byRecording = [NSMutableDictionary dictionary];
@@ -240,6 +300,8 @@ static NSString *WhereText(NSUInteger sources) {
         _searchedEverywhere = [NSMutableSet set];
         _radioFetched = [NSMutableSet set];
         _searchArtistVotes = [NSMutableDictionary dictionary];
+        _offs = [NSMutableArray array];
+        _typicalSeconds = 210;
         _seedItems = @[]; _seedIds = [NSSet set]; _seedArtists = [NSSet set]; _seedRecordings = [NSSet set]; _seedRadio = @[];
         NSMutableDictionary *listens = [NSMutableDictionary dictionary];
         for (NSArray *pair in [[YTMUListenLog shared] topArtists:300]) {
@@ -254,106 +316,41 @@ static NSString *WhereText(NSUInteger sources) {
 
 #pragma mark - Language
 
-// The language a title is written in, from its script (Sinhala, Tamil, Hangul…).
-// Latin-script titles say nothing, since many languages are written in English letters.
-static NSString *ScriptLanguage(NSString *text) {
-    static const struct { unichar lo, hi; const char *code; } ranges[] = {
-        {0x0D80, 0x0DFF, "si"}, {0x0B80, 0x0BFF, "ta"}, {0x0D00, 0x0D7F, "ml"}, {0x0C00, 0x0C7F, "te"},
-        {0x0C80, 0x0CFF, "kn"}, {0x0980, 0x09FF, "bn"}, {0x0A00, 0x0A7F, "pa"}, {0x0A80, 0x0AFF, "gu"},
-        {0x0900, 0x097F, "hi"}, {0x0E00, 0x0E7F, "th"}, {0x0E80, 0x0EFF, "lo"}, {0x1000, 0x109F, "my"},
-        {0x1780, 0x17FF, "km"}, {0xAC00, 0xD7AF, "ko"}, {0x1100, 0x11FF, "ko"}, {0x3040, 0x30FF, "ja"},
-        {0x4E00, 0x9FFF, "zh"}, {0x0600, 0x06FF, "ar"}, {0x0590, 0x05FF, "he"}, {0x0370, 0x03FF, "el"},
-        {0x0400, 0x04FF, "ru"},
-    };
-    const NSUInteger n = sizeof(ranges) / sizeof(ranges[0]);
-    NSUInteger counts[sizeof(ranges) / sizeof(ranges[0])] = {0};
-    NSUInteger len = MIN(text.length, (NSUInteger)200);
-    for (NSUInteger i = 0; i < len; i++) {
-        unichar c = [text characterAtIndex:i];
-        if (c < 0x0370) continue;
-        for (NSUInteger r = 0; r < n; r++) if (c >= ranges[r].lo && c <= ranges[r].hi) { counts[r]++; break; }
-    }
-    NSUInteger best = NSNotFound, most = 1;
-    for (NSUInteger r = 0; r < n; r++) if (counts[r] > most) { most = counts[r]; best = r; }
-    if (best == NSNotFound) return nil;
-    // Japanese titles mix kana with kanji: any kana means Japanese.
-    NSString *code = @(ranges[best].code);
-    if ([code isEqualToString:@"zh"]) for (NSUInteger r = 0; r < n; r++) if (counts[r] && !strcmp(ranges[r].code, "ja")) return @"ja";
-    return code;
-}
-
-// Same language, allowing for shared scripts (Devanagari, Arabic script).
-static BOOL SameLanguage(NSString *a, NSString *b) {
-    if (!a || !b) return NO;
-    if ([a isEqualToString:b]) return YES;
-    NSSet *devanagari = [NSSet setWithObjects:@"hi", @"mr", @"ne", nil], *arabic = [NSSet setWithObjects:@"ar", @"ur", @"fa", nil];
-    return ([devanagari containsObject:a] && [devanagari containsObject:b]) || ([arabic containsObject:a] && [arabic containsObject:b]);
-}
-
-static BOOL LanguageIn(NSString *lang, NSArray<NSString *> *list) {
-    for (NSString *l in list) if (SameLanguage(lang, l)) return YES;
-    return NO;
-}
-
-// Languages normally written in English letters. A song whose language can't
-// be told may be in one of these; for the others (Sinhala, Hindi, Korean…) a
-// song is only taken once something shows it's in that language.
-static BOOL WrittenInLatin(NSString *code) {
-    static NSSet *s; static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        s = [NSSet setWithArray:@[@"en", @"es", @"fr", @"de", @"it", @"pt", @"nl", @"sv", @"no", @"nb", @"da", @"fi", @"is",
-                                  @"pl", @"cs", @"sk", @"sl", @"hr", @"bs", @"ro", @"hu", @"tr", @"id", @"ms", @"tl", @"sw",
-                                  @"vi", @"ca", @"eu", @"gl", @"ga", @"cy", @"af", @"et", @"lv", @"lt", @"sq", @"mt", @"so",
-                                  @"yo", @"ig", @"ha", @"zu", @"xh", @"mi", @"haw"]];
-    });
-    return [s containsObject:code];
-}
-
 - (NSString *)artistKeyOf:(YTMUPlaylistItem *)it {
     if (!it.artistKey) it.artistKey = Norm(it.features.artist.length ? it.features.artist : PrimaryPiece(it.track.artist));
     return it.artistKey;
 }
 
-// A language we can be sure of: the title's script, the AI (for songs it
-// knows), or a search in that language.
-- (NSString *)sureLanguageOf:(YTMUPlaylistItem *)it {
-    NSString *script = ScriptLanguage([NSString stringWithFormat:@"%@ %@", it.track.title ?: @"", it.track.artist ?: @""]);
-    if (script) return script;
-    YTMUSongFeatures *f = it.features;
-    if (f.aiKnown && f.aiLanguage.length) return f.aiLanguage;
-    return it.searchLanguage.length ? it.searchLanguage : nil;
+- (NSString *)languageOf:(YTMUPlaylistItem *)it by:(YTMULanguageSign *)by {
+    NSString *text = [NSString stringWithFormat:@"%@ %@", it.track.title ?: @"", it.track.artist ?: @""];
+    return YTMUSongLanguageBy(it.features, text, it.searchLanguage, self.artistLanguages[[self artistKeyOf:it]], by);
 }
 
-// The song's language from the best sign there is; what its artist sings in
-// comes before its lyrics, since lyrics in English letters often fool that one.
-- (NSString *)languageOf:(YTMUPlaylistItem *)it {
-    NSString *sure = [self sureLanguageOf:it];
-    if (sure) return sure;
-    NSString *byArtist = self.artistLanguages[[self artistKeyOf:it]];
-    if (byArtist) return byArtist;
-    return it.features.language.length ? it.features.language : nil;
+// 1 = in one of these languages, -1 = known to be in another one, 0 = unknown.
+- (NSInteger)language:(YTMUPlaylistItem *)it among:(NSArray<NSString *> *)wanted {
+    YTMULanguageSign by;
+    NSString *l = [self languageOf:it by:&by];
+    return YTMULanguageMatch(l, by == YTMULanguageByLetters, wanted);
 }
 
-// 1 = in a wanted language, -1 = known to be in another one, 0 = unknown.
-- (NSInteger)languageMatch:(YTMUPlaylistItem *)it {
-    NSString *l = [self languageOf:it];
-    if (!l) return 0;
-    return LanguageIn(l, self.query.languages) ? 1 : -1;
-}
-
-// Before scoring: learn each artist's language from the songs we're sure about
+// Before scoring: learn each artist's language from the songs we're sure about, from the words of the others
 // and from searches in that language, so their other songs (often titled in
 // English letters) count too.
 - (void)prepareLanguages {
-    YTMUVibeQuery *q = self.query;
-    if (!q.languages.count && !q.excludeLanguages.count) { self.artistLanguages = nil; return; }
+    self.artistLanguages = nil;
+    BOOL needed = NO;
+    for (YTMUListPart *p in self.parts) needed = needed || p.query.languages.count || p.query.excludeLanguages.count;
+    if (!needed) return;
     NSMutableDictionary<NSString *, NSCountedSet *> *votes = [NSMutableDictionary dictionary];
     for (YTMUPlaylistItem *it in self.candidates) {
-        NSString *artist = [self artistKeyOf:it], *sure = artist.length ? [self sureLanguageOf:it] : nil;
-        if (!sure) continue;
+        NSString *artist = [self artistKeyOf:it];
+        YTMULanguageSign by;
+        NSString *said = artist.length ? [self languageOf:it by:&by] : nil;
+        if (!said) continue;
         NSCountedSet *set = votes[artist];
         if (!set) { set = [NSCountedSet set]; votes[artist] = set; }
-        [set addObject:sure];
+        [set addObject:said];
+        if (by > YTMULanguageByWords) [set addObject:said]; // words in English letters count half
     }
     for (NSString *artist in self.searchArtistVotes) {
         NSCountedSet *set = votes[artist];
@@ -376,7 +373,7 @@ static BOOL WrittenInLatin(NSString *code) {
 // 1 = from the years asked for, -1 = known to be from other years, 0 = unknown
 // (or just outside, where release dates of reissues often differ).
 - (NSInteger)eraMatch:(YTMUPlaylistItem *)it {
-    YTMUVibeQuery *q = self.query;
+    YTMUVibeQuery *q = self.asked;
     if (!q.yearFrom && !q.yearTo) return 1;
     YTMUSongFeatures *f = it.features;
     // The AI knows when a song first came out; the metadata year can be a later reissue's.
@@ -388,24 +385,6 @@ static BOOL WrittenInLatin(NSString *code) {
         return -1;
     }
     return it.fromEraSearch ? 1 : 0;
-}
-
-static BOOL GenreMatches(NSArray<NSString *> *songGenres, NSString *genre) {
-    for (NSString *syn in [YTMUVibeInterpreter genreSynonyms:genre])
-        for (NSString *g in songGenres) if ([g containsString:syn]) return YES;
-    return NO;
-}
-
-// Sung or instrumental (1 instrumental, 0 sung, -1 unknown) and the singer's voice: what the
-// lyrics and MusicBrainz found, else what the music model heard when it's sure.
-static NSInteger Instrumental(YTMUSongFeatures *f) {
-    if (f.instrumental >= 0) return f.instrumental;
-    YTMUSoundLabels *heard = f.sound;
-    return heard ? [heard instrumental] : -1;
-}
-
-static NSString *Singer(YTMUSongFeatures *f) {
-    return f.vocalGender ?: [f.sound singer];
 }
 
 - (NSString *)namesOf:(YTMUPlaylistItem *)it {
@@ -428,13 +407,15 @@ static NSString *Singer(YTMUSongFeatures *f) {
     NSString *words = Norm([NSString stringWithFormat:@"%@ / %@ / %@", it.track.title ?: @"", it.track.artist ?: @"",
                             [it.features.genres componentsJoinedByString:@" / "]]);
     for (NSString *t in self.excludedTerms) if (TermIn(t, words)) return YES;
+    // "No death metal": by how it sounds too.
+    for (NSString *t in self.query.excludeTerms) if ([YTMUVocabulary styleNamed:t] && YTMUSoundsLikeStyle(it.features, t)) return YES;
     return NO;
 }
 
 // Their own songs count when they're in the sources picked: liked songs, and
 // history (YouTube Music's, plus songs this tweak saw them really listen to).
 - (BOOL)inSources:(YTMUTrack *)t {
-    NSUInteger s = self.query.sources & YTMULibrarySourceBoth;
+    NSUInteger s = self.asked.sources & YTMULibrarySourceBoth;
     if (!s) s = YTMULibrarySourceBoth; // "Everywhere" on its own still includes their songs
     if ((s & YTMULibrarySourceLiked) && [t.source isEqualToString:@"liked"]) return YES;
     if (!(s & YTMULibrarySourceHistory)) return NO;
@@ -442,57 +423,171 @@ static NSString *Singer(YTMUSongFeatures *f) {
     return StatsOf(t).attended > 0;
 }
 
-// The rules: what the user asked for and ruled out is never broken. What
-// can't be checked yet is taken only after everything that surely fits.
+// Whether they've played it lately, for songs they forgot: 1 yes, 0 not in a while, -1 not for long.
+- (NSInteger)playedLately:(YTMUPlaylistItem *)it {
+    YTMUListenStats *ls = StatsOf(it.track);
+    double days = ls.lastFull > 0 ? ([[NSDate date] timeIntervalSince1970] - ls.lastFull) / 86400 : DBL_MAX;
+    NSUInteger rank = it.track.recentRank;
+    if (days < 21 || (rank && rank <= 50) || it.track.replayRank) return 1;
+    return days < 60 || (rank && rank <= 200) ? 0 : -1;
+}
+
+// Tempo words ("fast", "slow", the gym) only hint at a speed; "160 bpm" asks for it.
+static BOOL SaysSpeed(NSString *prompt) {
+    return [prompt ?: @"" rangeOfString:@"\\bbpm\\b|beats (?:a|per) minute|\\btempo\\b" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound;
+}
+
+// An artist's songs tend to share a style: how the others in the pool sound, on average, and how many
+// of them a search for it found, says something of this one.
+- (void)measureStyles {
+    NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *artists = [NSMutableDictionary dictionary];
+    if (self.asked.styles.count) for (YTMUPlaylistItem *it in self.candidates) {
+        NSString *artist = [self artistKeyOf:it];
+        if (!artist.length) continue;
+        NSArray<NSNumber *> *mine = [self styleCluesOf:it], *all = artists[artist];
+        artists[artist] = all ? @[@(all[0].doubleValue + mine[0].doubleValue), @(all[1].intValue + mine[1].intValue), @(all[2].intValue + mine[2].intValue)] : mine;
+    }
+    self.artistStyle = artists;
+}
+// The odds its sound gives, whether it was heard, whether a search for the style found it.
+- (NSArray<NSNumber *> *)styleCluesOf:(YTMUPlaylistItem *)it {
+    double odds = YTMUStyleOdds(it.features, self.asked.styles);
+    return @[@(odds), @(odds != 0), @([self item:it found:@"s:" anyOf:self.asked.styles])];
+}
+- (YTMUFit)styleFitOf:(YTMUPlaylistItem *)it why:(NSString **)why {
+    if (!self.asked.styles.count) return YTMUFitYes;
+    NSString *artist = [self artistKeyOf:it];
+    NSArray<NSNumber *> *mine = [self styleCluesOf:it], *all = artist.length ? self.artistStyle[artist] ?: mine : mine;
+    double heard = all[1].intValue - mine[1].intValue, others = all[2].intValue - mine[2].intValue;
+    // One other song says little, five say nearly all there is to know.
+    double around = heard > 0 ? 2 * (all[0].doubleValue - mine[0].doubleValue) / (heard + 2) : 0;
+    around = MAX(-1.2, MIN(1.2, around)) + MIN(0.9, 0.3 * others);
+    BOOL found = mine[2].boolValue;
+    if (!found && others >= 2) { found = YES; around -= 0.7; } // the search knows the artist for it
+    return YTMUCheckStyle(it.features, self.asked, found, around, why);
+}
+
+// The rules: every part of the request, checked against this song. What was asked for by name or
+// ruled out is never broken; how it feels, its genre and how known it is have degrees (YTMUFit). The
+// worst of them is how well the song fits, and `off` says how it differs.
 - (YTMUFit)fitOf:(YTMUPlaylistItem *)it {
-    YTMUVibeQuery *q = self.query;
+    YTMUVibeQuery *q = self.asked;
     YTMUSongFeatures *f = it.features;
     NSString *vid = it.track.videoId ?: @"";
+    it.off = nil;
     if ([self.seedIds containsObject:vid] || [self.dropped containsObject:vid]) return YTMUFitNo; // "like X" means other songs than X
     if (it.recordingKey.length && [self.seedRecordings containsObject:it.recordingKey]) return YTMUFitNo;  // nor X's video
     if (it.discovery ? !Everywhere(q) : ![self inSources:it.track]) return YTMUFitNo;
+    if (self.part.kind && (self.part.kind > 0) != it.discovery) return YTMUFitNo; // "half new ones"
+    // New is new to them: not a song from their history that a search brought back.
+    if (it.discovery && it.theirs && (self.part.kind > 0 || q.newAsked)) return YTMUFitNo;
     if (self.wanted.count && ![self item:it isBy:self.wanted]) return YTMUFitNo;
     if (self.excludedArtists.count && [self item:it isBy:self.excludedArtists]) return YTMUFitNo;
     if (self.excludedTerms.count && [self hasExcludedTerm:it]) return YTMUFitNo;
-    for (NSString *g in q.excludeGenres) if (GenreMatches(f.genres, g)) return YTMUFitNo;
-    if (!q.allowExplicit && f.explicitFlag == 1) return YTMUFitNo;
-    if ([q.vocals isEqualToString:@"instrumental"] && Instrumental(f) == 0) return YTMUFitNo;
-    NSString *singer = Singer(f);
-    if (([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]) && singer &&
-        ![singer isEqualToString:@"group"] && ![singer isEqualToString:q.vocals]) return YTMUFitNo;
-    if (q.excludeLanguages.count) {
-        NSString *l = [self languageOf:it];
-        if (l && LanguageIn(l, q.excludeLanguages)) return YTMUFitNo;
-    }
+    if (!q.allowExplicit && (f.explicitFlag == 1 || it.track.markedExplicit)) return YTMUFitNo;
+    if ([q.vocals isEqualToString:@"instrumental"] && YTMUInstrumental(f) == 0) return YTMUFitNo;
+    // "My most played" and "songs I forgot" are theirs, whatever else may be looked through.
+    if (it.discovery && ((q.favorites && !q.newAsked) || q.forgotten)) return YTMUFitNo;
     // A skip means "not now": a song skipped and never listened through rests a few weeks
     // (a week or so after one skip the first time it was heard), then can come back.
     if (Resting(StatsOf(it.track), it.track, [[NSDate date] timeIntervalSince1970])) return YTMUFitNo;
 
+    __block YTMUFit worst = YTMUFitYes;
+    __block NSString *off = nil;
+    __block int offIn = 0; // in how many ways it's off
+    void (^also)(YTMUFit, NSString *) = ^(YTMUFit fit, NSString *why) {
+        if (fit == YTMUFitLoosened) offIn++;
+        if (fit > worst) { worst = fit; off = why; }
+    };
+
     // Years and languages asked for are never guessed: a song whose year isn't
     // known is taken only once a lookup shows it's from those years. Same for
-    // languages with their own script (Sinhala, Hindi, Korean…); for languages
-    // written in English letters, an unknown song may still be taken after the sure ones.
-    YTMUFit fit = YTMUFitYes;
+    // languages: a song nothing says is Tamil, or Swedish, most likely isn't. For English, an
+    // unknown song may still be taken after the sure ones.
     NSInteger era = [self eraMatch:it];
     if (era < 0) return YTMUFitNo;
-    BOOL unsure = era == 0;
+    if (era == 0) also(YTMUFitIfChecked, nil);
     if (q.languages.count) {
-        NSInteger m = [self languageMatch:it];
-        if (m < 0) return YTMUFitNo;
-        if (m == 0) {
-            BOOL latin = NO;
-            for (NSString *l in q.languages) if (WrittenInLatin(l)) latin = YES;
-            if (!latin) unsure = YES;
-            else fit = YTMUFitUnchecked;
+        YTMULanguageSign by;
+        [self languageOf:it by:&by];
+        NSInteger m = [self language:it among:self.asked.languages];
+        // Between languages in the same letters its own words say it best: a search for Swedish songs
+        // also brings Swedes singing in English. (Tamil in English letters fools that, so not there.)
+        NSString *words = by >= YTMULanguageByLetters ? nil : f.language;
+        BOOL latin = YES;
+        for (NSString *l in q.languages) latin = latin && YTMUWrittenInLatin(l);
+        if (latin && words.length) {
+            if (YTMULanguageMatch(words, NO, q.languages) > 0) m = 1;
+            else if (m > 0) also(YTMUFitLoosened, @"in another language");
+        } else if (latin && m > 0 && by <= YTMULanguageBySearch && ![q.languages containsObject:@"en"]) {
+            NSString *name = [YTMUVibeInterpreter languageName:q.languages[0]].capitalizedString;
+            also(YTMUFitUnchecked, name.length ? [@"~in " stringByAppendingString:name] : nil);
         }
+        if (m < 0) return YTMUFitNo;
+        if (m == 0) also([q.languages containsObject:@"en"] ? YTMUFitUnchecked : YTMUFitIfChecked, nil);
     }
-    if (unsure) return YTMUFitIfChecked;
-    if (!q.allowExplicit && f.explicitFlag < 0) fit = YTMUFitUnchecked;
-    if ([q.vocals isEqualToString:@"instrumental"] && Instrumental(f) < 0) fit = YTMUFitUnchecked;
-    BOOL outside = (q.minValence >= 0 && ValenceOf(f) < q.minValence - 0.15) || (q.maxEnergy >= 0 && EnergyOf(f) > q.maxEnergy + 0.15) ||
-                   (f.tempo > 0 && ((q.minTempo > 0 && f.tempo < q.minTempo - 10) || (q.maxTempo > 0 && f.tempo > q.maxTempo + 10)));
-    if (outside) fit = YTMUFitLoosened;
-    return fit;
+    if (q.excludeLanguages.count) {
+        NSInteger m = [self language:it among:q.excludeLanguages];
+        if (m > 0) return YTMUFitNo;
+        if (m == 0 && YTMUInstrumental(f) != 1) also(YTMUFitUnchecked, nil);
+    }
+    if (!q.allowExplicit && f.explicitFlag < 0) also(YTMUFitUnchecked, @"?clean");
+    if ([q.vocals isEqualToString:@"instrumental"] && YTMUInstrumental(f) < 0) {
+        // Most songs are sung; music of these kinds, and what a search for instrumentals found, mostly isn't.
+        BOOL likely = [it.foundFor containsObject:@"v:instrumental"] || YTMUGenreMatches(f.genres, @"classical") || YTMUGenreMatches(f.genres, @"ambient") || YTMUGenreMatches(f.genres, @"lofi");
+        also(likely ? YTMUFitUnchecked : YTMUFitIfChecked, @"?without singing");
+    }
+    if ([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]) {
+        NSString *singer = YTMUSinger(f), *who = [q.vocals isEqualToString:@"female"] ? @"woman" : @"man";
+        if (!singer) also(YTMUFitUnchecked, [@"?sung by a " stringByAppendingString:who]);
+        else if ([singer isEqualToString:@"group"]) also(YTMUFitClose, @"by a group");
+        else if (![singer isEqualToString:q.vocals]) return YTMUFitNo;
+    }
+    if (q.forgotten) {
+        NSInteger lately = [self playedLately:it];
+        if (lately > 0) return YTMUFitNo;
+        if (lately == 0) also(YTMUFitLoosened, @"played in the last weeks");
+    }
+
+    NSString *why = nil;
+    YTMUFit fit = YTMUCheckVersion(f, q, !it.discovery, &why);
+    if (fit == YTMUFitNo) return fit;
+    fit = YTMUCheckThemes(f, it.track.title, q, [self item:it found:@"t:" anyOf:q.themes], &why);
+    if (fit == YTMUFitNo) return fit;
+    also(fit, why);
+    fit = YTMUCheckGenresLeftOut(f, q, NULL);
+    if (fit == YTMUFitNo) return fit;
+    also(fit, nil);
+    // What only comes from the songs named ("like X") is a leaning, not a rule.
+    YTMUFit most = self.seedItems.count && !self.saidGenres ? YTMUFitClose : YTMUFitNo;
+    why = nil; fit = MIN(most, YTMUCheckGenre(f, q, [self item:it found:@"g:" anyOf:q.genres], &why));
+    if (fit == YTMUFitNo) { it.off = why; return fit; }
+    also(fit, why);
+    why = nil; fit = MIN(most, [self styleFitOf:it why:&why]);
+    also(fit, why);
+    if (self.part.highRank > 0) {
+        why = nil; fit = YTMUCheckPopularity(f, q, self.part.lowRank, self.part.highRank, &why);
+        if (fit == YTMUFitNo) return fit;
+        also(fit, why);
+    }
+    most = self.seedItems.count && !self.saidFeeling ? YTMUFitClose : YTMUFitNo;
+    if (it.playlistName) most = YTMUFitClose; // it's in their own "Gym" playlist: they say it fits
+    why = nil; fit = MIN(most, YTMUCheckFeeling(f, q, &why));
+    if (fit == YTMUFitNo) return fit;
+    also(fit, why);
+    if (it.moodHeard && q.moods.count && it.heardMood < -0.15) also(it.heardMood < -0.5 ? YTMUFitLoosened : YTMUFitClose, @"in another mood");
+    why = nil; fit = YTMUCheckTempo(f, q, &why);
+    if (SaysSpeed(q.prompt)) { if (fit == YTMUFitNo) return fit; }
+    // Only hinted at: how a song was heard says more, and an unknown speed says nothing.
+    else fit = fit <= YTMUFitClose || f.tempo <= 0 || (f.sound && f.sound.energy >= 0) ? YTMUFitYes : YTMUFitClose;
+    also(fit, why);
+    it.off = off;
+    return offIn > 1 ? YTMUFitNo : worst;
+}
+
+- (BOOL)item:(YTMUPlaylistItem *)it found:(NSString *)kind anyOf:(NSArray<NSString *> *)names {
+    for (NSString *n in names) if ([it.foundFor containsObject:[kind stringByAppendingString:n]]) return YES;
+    return NO;
 }
 
 #pragma mark - Scoring
@@ -548,16 +643,92 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     return 0.2 * MIN(2.0, [self tasteOf:it.track]) + [self artistScore:it];
 }
 
+// Checks and scores every candidate for every part of the list.
 - (void)score {
-    YTMUVibeQuery *q = self.query;
-    NSArray<YTMUPlaylistItem *> *items = self.candidates;
     [self prepareLanguages];
+    for (NSUInteger i = 0; i < self.candidates.count; i++) self.candidates[i].place = i;
+    NSUInteger songs = [self wantedSongs];
+    [self measureLengths];
+    if ([self wantedSongs] != songs) [self makeParts]; // another number of songs makes the length asked for
+    for (YTMUListPart *part in self.parts) {
+        [self rulesOf:part];
+        part.lowRank = part.highRank = 0;
+        if (part.query.popularity.length) [self measureRanks:part];
+        [self scorePart];
+        NSMutableData *results = [NSMutableData dataWithLength:self.candidates.count * sizeof(YTMUResult)];
+        YTMUResult *r = results.mutableBytes;
+        for (YTMUPlaylistItem *it in self.candidates) *r++ = [self resultOf:it];
+        part.results = results;
+    }
+    if (self.parts.count > 1) [self enter:self.parts[0]];
+}
+
+- (YTMUResult)resultOf:(YTMUPlaylistItem *)it {
+    NSUInteger off = it.off ? [self.offs indexOfObject:it.off] : NSNotFound;
+    if (it.off && off == NSNotFound) { off = self.offs.count; [self.offs addObject:it.off]; }
+    return (YTMUResult){.fit = it.fit, .score = it.score, .match = it.match, .heardNear = it.heardNear, .heardMood = it.heardMood, .dayLift = it.dayLift,
+                        .offTaste = it.offTaste, .secondChance = it.secondChance, .moodHeard = it.moodHeard, .off = off == NSNotFound ? -1 : (int)off};
+}
+
+// A candidate as it did in a part. One found since then hasn't been scored: not for picking.
+- (void)take:(YTMUPlaylistItem *)it as:(YTMUListPart *)part {
+    if (it.place >= part.results.length / sizeof(YTMUResult)) { it.fit = YTMUFitNo; it.score = kRejected; it.off = nil; return; }
+    YTMUResult r = ((const YTMUResult *)part.results.bytes)[it.place];
+    it.fit = r.fit; it.score = r.score; it.match = r.match; it.heardNear = r.heardNear; it.heardMood = r.heardMood; it.dayLift = r.dayLift;
+    it.offTaste = r.offTaste; it.secondChance = r.secondChance; it.moodHeard = r.moodHeard; it.off = r.off >= 0 ? self.offs[r.off] : nil;
+}
+
+- (void)rulesOf:(YTMUListPart *)part {
+    self.part = part; self.asked = part.query;
+    self.wanted = part.wanted; self.excludedArtists = part.excludedArtists; self.excludedTerms = part.excludedTerms; self.similar = part.similar;
+}
+
+// Goes to a part of the list: its rules, and how every candidate did in it.
+- (void)enter:(YTMUListPart *)part {
+    if (self.part == part && self.parts.count == 1) return;
+    [self rulesOf:part];
+    for (YTMUPlaylistItem *it in self.candidates) [self take:it as:part];
+}
+
+// Which songs count as well known, or little known: against the others that fit, so it works for
+// Tamil songs as for American ones, with some sense of what a hit is.
+- (void)measureRanks:(YTMUListPart *)part {
+    NSMutableArray<NSNumber *> *ranks = [NSMutableArray array];
+    for (YTMUPlaylistItem *it in self.candidates)
+        if (it.features.rank > 0 && [self fitOf:it] <= YTMUFitIfChecked) [ranks addObject:@(it.features.rank)];
+    [ranks sortUsingSelector:@selector(compare:)];
+    NSInteger low = ranks.count ? ranks[ranks.count / 3].integerValue : 0, high = ranks.count ? ranks[ranks.count * 2 / 3].integerValue : 0;
+    // Of an artist asked for, it's the best or least known of what they made; else known is known to everyone.
+    BOOL theirOwn = self.wanted.count > 0 && ranks.count >= 6;
+    part.lowRank = theirOwn ? MAX(low, 1) : MIN(600000, MAX(250000, low));
+    part.highRank = theirOwn ? MAX(high, 2) : MAX(450000, MIN(700000, high));
+}
+
+- (void)measureLengths {
+    NSMutableArray<NSNumber *> *lengths = [NSMutableArray array];
+    for (YTMUPlaylistItem *it in self.candidates) {
+        NSUInteger s = it.track.duration ?: it.features.duration;
+        if (s >= 60 && s <= 600) [lengths addObject:@(s)];
+    }
+    [lengths sortUsingSelector:@selector(compare:)];
+    self.typicalSeconds = lengths.count ? lengths[lengths.count / 2].doubleValue : 210;
+}
+
+- (double)secondsOf:(YTMUPlaylistItem *)it {
+    NSUInteger s = it.track.duration ?: it.features.duration;
+    return s ? s : self.typicalSeconds;
+}
+
+- (void)scorePart {
+    YTMUVibeQuery *q = self.asked;
+    [self measureStyles];
+    NSArray<YTMUPlaylistItem *> *items = self.candidates;
     // Vector similarity, rescaled within this pool so it's comparable to the other terms.
     NSUInteger n = items.count;
     double *sims = calloc(n ? n : 1, sizeof(double));
     double lo = 1, hi = -1;
     for (NSUInteger i = 0; i < n; i++) {
-        sims[i] = [YTMUFeatureStore cosine:self.queryVector with:items[i].features.embedding];
+        sims[i] = [YTMUFeatureStore cosine:self.part.vector with:items[i].features.embedding];
         lo = MIN(lo, sims[i]); hi = MAX(hi, sims[i]);
     }
     // What the music model heard: the labels the request's moods call for, and how close each
@@ -634,48 +805,51 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
 
     for (NSUInteger i = 0; i < n; i++) {
         YTMUPlaylistItem *it = items[i];
-        it.fit = [self fitOf:it];
-        if (it.fit == YTMUFitNo) { it.score = kRejected; continue; }
         YTMUSongFeatures *f = it.features;
         YTMUSoundLabels *heard = f.sound;
+        // The moods asked for, as the music model heard them, and how close it sounds to the songs named.
+        BOOL compared = NO;
+        double moodFit = heard && targets.count ? [heard fitTo:targets compared:&compared] : 0;
+        it.moodHeard = compared;
+        it.heardMood = compared ? moodFit : -1;
+        it.heardNear = !isnan(near[i]) && nearHi > nearLo ? (near[i] - nearLo) / (nearHi - nearLo) : -1;
+        it.fit = [self fitOf:it];
+        if (it.fit == YTMUFitNo) { it.score = it.match = kRejected; it.dayLift = 0; continue; }
         NSArray<NSString *> *styles = heard ? [heard genreWords] : @[];
         double sim = hi > lo ? (sims[i] - lo) / (hi - lo) : 0.5;
 
-        double fit = 0, fw = 0;
-        if (q.energy >= 0) { fit += 1.0 * (1 - MIN(1, fabs(EnergyOf(f) - q.energy) * 1.6)); fw += 1.0; }
-        if (q.valence >= 0) { fit += 0.6 * (1 - MIN(1, fabs(ValenceOf(f) - q.valence) * 1.6)); fw += 0.6; }
-        double fitScore = fw > 0 ? fit / fw : 0.5;
+        double fitScore = YTMUFeelingCloseness(f, q);
 
         double extra = 0;
         if ((q.minTempo > 0 || q.maxTempo > 0) && f.tempo > 0) extra += 0.1;
         if (q.genres.count) {
-            BOOL hit = NO;
-            for (NSString *g in q.genres) if (GenreMatches(f.genres, g) || GenreMatches(styles, g)) { hit = YES; break; }
-            if (!hit) for (NSString *g in q.genres) for (NSString *s in [YTMUVibeInterpreter genreSynonyms:g])
-                if (s.length > 2 && [[f searchableText] containsString:s]) { hit = YES; break; }
-            extra += hit ? 0.35 : (f.genres.count || styles.count ? -0.2 : -0.05);
+            NSString *why = nil;
+            YTMUFit genre = YTMUCheckGenre(f, q, [self item:it found:@"g:" anyOf:q.genres], &why);
+            if (genre == YTMUFitYes && q.styles.count) genre = MAX(genre, [self styleFitOf:it why:&why]);
+            extra += genre == YTMUFitYes ? 0.35 : genre <= YTMUFitClose ? 0 : [why hasPrefix:@"~"] ? -0.05 : -0.2;
         }
         // A genre ruled out that only the music model hears in the song: lower, never left out.
-        for (NSString *g in q.excludeGenres) if (GenreMatches(styles, g)) { extra -= 0.3; break; }
+        for (NSString *g in q.excludeGenres) if (YTMUGenreMatches(styles, g)) { extra -= 0.3; break; }
         // Surely in the language and from the years asked for: ahead of the rest.
-        if (q.languages.count && [self languageMatch:it] == 1) extra += 0.3;
+        if (q.languages.count && [self language:it among:self.asked.languages] == 1) extra += 0.3;
         if ((q.yearFrom || q.yearTo) && [self eraMatch:it] == 1) extra += 0.15;
         if (([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"])) {
-            NSString *singer = Singer(f);
+            NSString *singer = YTMUSinger(f);
             extra += !singer ? -0.1 : [singer isEqualToString:@"group"] ? -0.15 : 0.1;
         }
-        if ([q.vocals isEqualToString:@"instrumental"]) extra += Instrumental(f) == 1 ? 0.15 : -0.2;
-        // The moods asked for, as the music model heard them, and how close it sounds to the songs named.
+        if ([q.vocals isEqualToString:@"instrumental"]) extra += YTMUInstrumental(f) == 1 ? 0.15 : -0.2;
         // For a song it heard, the sound decides the mood and the wording only breaks ties: the
         // text's weight moves to the sound, centred so heard and unheard songs average the same.
-        BOOL compared = NO;
-        double moodFit = heard && targets.count ? [heard fitTo:targets compared:&compared] : 0;
-        it.heardMood = compared ? moodFit : -1;
-        it.heardNear = !isnan(near[i]) && nearHi > nearLo ? (near[i] - nearLo) / (nearHi - nearLo) : -1;
         double words = compared ? 0.10 * sim + 0.15 + 0.5 * moodFit : 0.40 * sim;
         if (!isnan(near[i]) && nearHi > nearLo && (!q.favorites || it.discovery)) extra += 0.3 * (2 * (near[i] - nearLo) / (nearHi - nearLo) - 1);
-        if (q.minValence >= 0 && ValenceOf(f) < q.minValence) extra -= 0.2;
-        if (q.maxEnergy >= 0 && EnergyOf(f) > q.maxEnergy) extra -= 0.2;
+        // Outside what was asked for: the further, the later.
+        if (it.fit >= YTMUFitClose) extra -= 0.2 + 0.8 * YTMUFeelingOff(f, q, NULL);
+        // The biggest of the hits, the least known of the hidden gems.
+        if (q.popularity.length) {
+            double known = f.rank > 0 ? MIN(1.0, f.rank / 1e6) : 0.4;
+            extra += 0.3 * ([q.popularity isEqualToString:@"hits"] ? known : 1 - known);
+        }
+        if (q.themes.count) extra += it.fit == YTMUFitYes ? 0.3 : 0;
         // Songs by the artist asked for, ahead of songs they're only featured on.
         if (self.wanted.count) {
             for (NSString *a in self.wanted) if (NameIn(a, [self artistKeyOf:it])) { extra += 0.1; break; }
@@ -693,10 +867,15 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         if (it.searchRank) extra += 0.12 * (1 - MIN(25.0, (double)it.searchRank - 1) / 25.0);
 
         if (q.favorites) { // their favourites: how much they're into it lately, not the request's wording
-            it.match = 0.30 * fitScore + 0.2 * moodFit + extra;
+            it.match = 0.40 * fitScore + 0.2 * moodFit + extra;
             it.score = it.match + (maxTaste > 0 ? 1.2 * MAX(0.0, taste[i]) / maxTaste : 0) + [self artistScore:it];
+        } else if (q.forgotten) { // loved once, the longer ago the better
+            YTMUListenStats *ls = StatsOf(it.track);
+            double days = ls.lastFull > 0 ? ([[NSDate date] timeIntervalSince1970] - ls.lastFull) / 86400 : 365;
+            it.match = words + 0.40 * fitScore + extra;
+            it.score = it.match + 0.15 * log2(1.0 + it.track.playCount + ls.full) + 0.2 * MIN(1.0, days / 365) + ([it.track.source isEqualToString:@"liked"] ? 0.15 : 0);
         } else {
-            it.match = words + 0.30 * fitScore + extra;
+            it.match = words + 0.40 * fitScore + extra;
             it.score = it.match + [self personalScore:it];
         }
         // Played more (or less) than usual at this time of day, once there are a few listens.
@@ -714,14 +893,13 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     free(near);
     free(taste);
     [self giveSecondChances];
-    for (YTMUPlaylistItem *it in items) it.why = it.fit == YTMUFitNo ? nil : [self whyOf:it];
 }
 
 // One short line on why a song is there: what they did with it first, then what was heard
 // in it, then where it came from.
 - (NSString *)whyOf:(YTMUPlaylistItem *)it {
     YTMUTrack *t = it.track;
-    YTMUVibeQuery *q = self.query;
+    YTMUVibeQuery *q = self.asked;
     NSString *sounds = nil;
     NSString *list = nil;
     for (NSString *name in [YTMUVibeInterpreter playlistNames:self.playlistLabels.allKeys matching:q.prompt]) { list = name; break; }
@@ -756,14 +934,14 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     NSMutableArray<YTMUPlaylistItem *> *skipped = [NSMutableArray array];
     for (YTMUPlaylistItem *it in self.candidates) {
         it.secondChance = NO;
-        if (it.fit == YTMUFitNo || it.offTaste || self.query.favorites) continue;
+        if (it.fit == YTMUFitNo || it.offTaste || self.asked.favorites) continue;
         YTMUListenStats *ls = StatsOf(it.track);
         if (ls && ls.full == 0 && ls.skipWeight > 0 && ![it.track.source isEqualToString:@"liked"]) [skipped addObject:it];
     }
     [skipped sortUsingComparator:^NSComparisonResult(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
         return a.match > b.match ? NSOrderedAscending : a.match < b.match ? NSOrderedDescending : NSOrderedSame;
     }];
-    NSUInteger chances = MAX((NSUInteger)1, self.query.count / 15);
+    NSUInteger chances = MAX((NSUInteger)1, [self wantedSongs] / 15);
     for (YTMUPlaylistItem *it in [skipped subarrayWithRange:NSMakeRange(0, MIN(chances, skipped.count))]) {
         it.secondChance = YES;
         YTMUListenStats *ls = StatsOf(it.track);
@@ -790,12 +968,114 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
 - (void)setQueryAndVector:(YTMUVibeQuery *)query {
     BOOL newText = ![query.vibeText isEqualToString:self.query.vibeText] || !self.queryVector;
     self.query = query;
+    // What was only filled in from the songs named doesn't count as said when the request is changed.
+    YTMUVibeQuery *b = self.blended;
+    self.saidFeeling = (query.energy >= 0 && !(b && query.energy == b.energy)) || (query.valence >= 0 && !(b && query.valence == b.valence));
+    self.saidGenres = query.genres.count > 0 && !(b.genres.count && [b.genres isEqualToArray:query.genres]);
     if (newText) self.queryVector = [YTMUFeatureStore embed:query.vibeText.length ? query.vibeText : query.prompt];
-    self.wanted = NormAll(query.artists);
-    self.excludedArtists = NormAll(query.excludeArtists);
-    self.excludedTerms = NormAll(query.excludeTerms);
-    self.similar = NormAll(query.similarArtists);
     if (self.seedItems.count && [self.preparedSeeds isEqualToArray:query.seeds ?: @[]]) [self blendSeedsIntoQuery];
+    [self makeParts];
+}
+
+// How many songs the list is to have: as asked, or about as many as the length asked for takes.
+- (NSUInteger)wantedSongs {
+    YTMUVibeQuery *q = self.query;
+    return q.minutes > 0 ? (NSUInteger)MIN(300, MAX(1, lround(q.minutes * 60 / self.typicalSeconds))) : q.count;
+}
+
+// "Builds up", "winds down": the stages that takes, so there are songs for each, not only an order.
+- (NSArray<NSDictionary *> *)stagesOfArc {
+    YTMUVibeQuery *q = self.query;
+    if ([self wantedSongs] < 4) return @[];
+    // From calmest to wildest, around the energy asked for.
+    double low = 0.35, mid = 0.58, high = 0.8;
+    if (q.energy >= 0.6) high = MAX(high, q.energy);
+    else if (q.energy >= 0.45) { low = 0.3; mid = 0.52; high = 0.75; }
+    else if (q.energy >= 0) { low = MAX(0.1, q.energy - 0.15); mid = q.energy + 0.05; high = MIN(0.65, q.energy + 0.25); }
+    NSArray *steps = [q.arc isEqualToString:@"build"] ? @[@[@(low), @0.35], @[@(mid), @0.3], @[@(high), @0.35]]
+                   : [q.arc isEqualToString:@"peak"] ? @[@[@(low), @0.3], @[@(high), @0.4], @[@(low), @0.3]]
+                   : [q.arc isEqualToString:@"winddown"] ? @[@[@(high), @0.4], @[@(mid), @0.3], @[@(low), @0.3]] : @[];
+    NSMutableArray *stages = [NSMutableArray array];
+    for (NSArray *s in steps) [stages addObject:@{@"energy": s[0], @"share": s[1]}];
+    return stages;
+}
+
+// The request as it is in one stage. What the whole list's words say about energy ("gym") doesn't hold in
+// a stage that's much calmer or wilder.
+- (YTMUVibeQuery *)query:(YTMUVibeQuery *)whole inStage:(NSDictionary *)stage {
+    YTMUVibeQuery *q = [whole queryForPart:stage];
+    if (stage[@"energy"] && (whole.energy < 0 || fabs(q.energy - whole.energy) > 0.2)) {
+        if (!stage[@"moods"]) q.moods = @[];
+        if (!SaysSpeed(whole.prompt)) {
+            if (!stage[@"min_tempo"]) q.minTempo = 0;
+            if (!stage[@"max_tempo"]) q.maxTempo = 0;
+        }
+        if (!stage[@"max_energy"] && q.maxEnergy >= 0) q.maxEnergy = MAX(q.maxEnergy, q.energy);
+    }
+    return q;
+}
+
+static NSString *NameOfShare(NSDictionary *share) {
+    NSString *lang = [share[@"languages"] firstObject];
+    if (lang) return [YTMUVibeInterpreter languageName:lang].capitalizedString ?: lang;
+    if ([share[@"artists"] count]) return [share[@"artists"] firstObject];
+    if ([share[@"genres"] count]) return [share[@"genres"] firstObject];
+    if (share[@"new"]) return @"new";
+    if (share[@"known"]) return @"your own";
+    if ([share[@"moods"] count]) return [share[@"moods"] firstObject];
+    return share[@"text"];
+}
+
+// Splits the list as asked: its stages one after the other, and in each the shares it's to have.
+- (void)makeParts {
+    YTMUVibeQuery *whole = self.query;
+    NSArray<NSDictionary *> *stages = whole.stages.count ? whole.stages : [self stagesOfArc], *shares = whole.shares;
+    if (!stages.count) stages = @[@{}];
+    if (!shares.count) shares = @[@{}];
+    BOOL split = stages.count > 1 || shares.count > 1;
+    NSUInteger total = [self wantedSongs], given = 0;
+    double stageSum = 0;
+    double *owed = calloc(shares.count, sizeof(double)); // songs each share still has coming
+    NSMutableArray<YTMUListPart *> *parts = [NSMutableArray array];
+    for (NSUInteger i = 0; i < stages.count; i++) {
+        double size = split && stages.count > 1 ? [stages[i][@"share"] doubleValue] : 1;
+        stageSum += size;
+        NSUInteger songs = (NSUInteger)MAX(0, lround(total * MIN(1.0, stageSum)) - (long)given);
+        if (i + 1 == stages.count) songs = total - given;
+        given += songs;
+        YTMUVibeQuery *staged = split ? [self query:whole inStage:stages[i]] : whole;
+        // The stage's songs go to the shares furthest behind, one at a time.
+        NSUInteger *counts = calloc(shares.count, sizeof(NSUInteger));
+        if (owed && counts) {
+            for (NSUInteger j = 0; j < shares.count; j++) owed[j] += songs * (shares.count > 1 ? [shares[j][@"share"] doubleValue] : 1);
+            for (NSUInteger n = 0; n < songs; n++) {
+                NSUInteger most = 0;
+                for (NSUInteger j = 1; j < shares.count; j++) if (owed[j] > owed[most] + 1e-9) most = j;
+                counts[most]++; owed[most] -= 1;
+            }
+        }
+        for (NSUInteger j = 0; j < shares.count; j++) {
+            if (!counts || !counts[j]) continue;
+            NSDictionary *share = shares[j];
+            YTMUListPart *part = [YTMUListPart new];
+            part.query = share.count ? [staged queryForPart:share] : staged;
+            part.stage = i; part.share = j; part.songs = counts[j]; part.number = parts.count;
+            part.kind = share[@"new"] || (whole.newAsked && whole.discovery >= 0.95 && Everywhere(whole)) ? 1 : share[@"known"] ? -1 : 0;
+            if (shares.count > 1) part.name = NameOfShare(share);
+            if (whole.minutes > 0) part.seconds = whole.minutes * 60.0 * size * (shares.count > 1 ? [share[@"share"] doubleValue] : 1);
+            part.wanted = NormAll(part.query.artists); part.similar = NormAll(part.query.similarArtists);
+            part.excludedArtists = NormAll(part.query.excludeArtists); part.excludedTerms = NormAll(part.query.excludeTerms);
+            // A part with its own words is matched by those.
+            NSString *own = [stages[i][@"moods"] count] || [share[@"moods"] count] || [share[@"genres"] count]
+                ? [[@[stages[i][@"text"] ?: @"", share[@"text"] ?: @""] componentsJoinedByString:@" "] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] : nil;
+            part.vector = own.length && !self.seedItems.count ? [YTMUFeatureStore embed:own] : self.queryVector;
+            [parts addObject:part];
+        }
+        free(counts);
+    }
+    free(owed);
+    self.parts = parts;
+    [self rulesOf:parts[0]];
 }
 
 // Adds songs to the candidates (once each), with their on-device features.
@@ -819,6 +1099,8 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     for (NSUInteger i = 0; i < fresh.count; i++) {
         YTMUPlaylistItem *it = [YTMUPlaylistItem new];
         it.track = fresh[i]; it.features = features[i]; it.discovery = discovery; it.recordingKey = keys[i];
+        it.theirs = !discovery || [self.theirIds containsObject:fresh[i].videoId] || [self.theirRecordings containsObject:keys[i]];
+        it.place = NSNotFound; it.foundFor = [NSMutableSet set];
         if (discovery && !it.track.source) it.track.source = @"discovery";
         self.byId[fresh[i].videoId] = it;
         if (keys[i].length) self.byRecording[keys[i]] = it;
@@ -991,12 +1273,15 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     double e = 0, va = 0;
     NSMutableOrderedSet *genres = [NSMutableOrderedSet orderedSet];
     for (YTMUPlaylistItem *it in seeds) {
-        e += EnergyOf(it.features); va += ValenceOf(it.features);
+        e += YTMUEnergyOf(it.features); va += YTMUValenceOf(it.features);
         for (NSString *g in it.features.genres) if (genres.count < 4) [genres addObject:g];
     }
-    if (q.energy < 0) q.energy = e / seeds.count;
-    if (q.valence < 0) q.valence = va / seeds.count;
-    if (!q.genres.count && genres.count) q.genres = genres.array;
+    YTMUVibeQuery *b = self.blended ?: [YTMUVibeQuery queryWithDictionary:@{}];
+    if (q.energy < 0) b.energy = q.energy = e / seeds.count;
+    if (q.valence < 0) b.valence = q.valence = va / seeds.count;
+    if (!q.genres.count && genres.count) b.genres = q.genres = genres.array;
+    self.blended = b;
+    [self makeParts];
 }
 
 #pragma mark - Looking songs up
@@ -1004,13 +1289,13 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
 // Whether the request is about how songs sound (a mood, a genre, energy, their top songs, songs
 // like ones named): then a new song joins only once the music model has heard it.
 - (BOOL)soundMatters {
-    YTMUVibeQuery *q = self.query;
-    return q.moods.count || q.genres.count || q.energy >= 0 || q.valence >= 0 || q.maxEnergy >= 0 || q.minValence >= 0 ||
+    YTMUVibeQuery *q = self.asked;
+    return q.moods.count || q.genres.count || q.styles.count || q.energy >= 0 || q.valence >= 0 || q.maxEnergy >= 0 || q.minValence >= 0 ||
            q.favorites || self.seedItems.count;
 }
 
 - (BOOL)mustHearNewSongs {
-    return Everywhere(self.query) && [YTMUFeatureStore canListen] && [self soundMatters];
+    return Everywhere(self.asked) && [YTMUFeatureStore canListen] && [self soundMatters];
 }
 
 // A new song can join: when it has to be heard first, it has been.
@@ -1021,13 +1306,17 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
 // The lookups this request needs. Year, genres and the explicit flag always;
 // the rest only when the request depends on them, since each costs time.
 - (YTMULookup)lookupsNeeded {
-    YTMUVibeQuery *q = self.query;
     BOOL ai = [YTMUAIClient isConfigured];
     YTMULookup l = YTMULookupMetadata;
-    if (q.languages.count || q.excludeLanguages.count || [q.vocals isEqualToString:@"instrumental"] ||
-        (!ai && (q.valence >= 0 || q.minValence >= 0))) l |= YTMULookupLyrics;
-    if (q.minTempo > 0 || q.maxTempo > 0 || (!ai && (q.energy >= 0 || q.maxEnergy >= 0))) l |= YTMULookupDetails;
-    if ([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]) l |= YTMULookupGender;
+    for (YTMUListPart *part in self.parts) {
+        YTMUVibeQuery *q = part.query;
+        BOOL scene = NO;
+        for (NSString *g in q.genres) scene = scene || YTMUSceneLanguages(g).count;
+        if (q.languages.count || q.excludeLanguages.count || scene || q.themes.count || [q.vocals isEqualToString:@"instrumental"] ||
+            (!ai && (q.valence >= 0 || q.minValence >= 0))) l |= YTMULookupLyrics;
+        if (q.minTempo > 0 || q.maxTempo > 0 || (!ai && (q.energy >= 0 || q.maxEnergy >= 0))) l |= YTMULookupDetails;
+        if ([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]) l |= YTMULookupGender;
+    }
     return l;
 }
 
@@ -1087,28 +1376,32 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     YTMULookup needed = [self lookupsNeeded];
     YTMULookup lookups = needed | ([YTMUFeatureStore canListen] ? YTMULookupSound | YTMULookupSoundAlongside : 0);
     BOOL ai = [YTMUAIClient isConfigured];
-    NSUInteger count = self.query.count;
-    NSUInteger wantLibrary = MAX((NSUInteger)60, count * 4), wantNew = Everywhere(self.query) ? MAX((NSUInteger)30, count * 2) : 0;
-    NSUInteger library = 0, fresh = 0, seen = 0, limit = count * 8 + 80;
-    NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array], *hear = [NSMutableArray array];
-    // New songs that have to be heard first: the best placed, listened to before choosing (two
-    // at a time, so only as many as can be heard in the time).
-    BOOL mustHear = [self mustHearNewSongs];
-    NSUInteger hearAtMost = mustHear ? MIN((NSUInteger)24, MAX((NSUInteger)8, (NSUInteger)llround(count * [self newShare]) * 2)) : 0;
-    for (YTMUPlaylistItem *it in [self rankedUpTo:YTMUFitIfChecked]) {
-        if (it.discovery && hear.count < hearAtMost && !it.features.soundDone) { [hear addObject:it.track]; continue; }
-        if (seen++ >= limit) break;
-        if (!Unchecked(it.features, needed, ai)) continue;
-        if (it.discovery) { if (fresh >= wantNew) continue; fresh++; }
-        else { if (library >= wantLibrary) continue; library++; }
-        [tracks addObject:it.track];
+    NSMutableOrderedSet<YTMUTrack *> *tracks = [NSMutableOrderedSet orderedSet], *hear = [NSMutableOrderedSet orderedSet];
+    for (YTMUListPart *part in self.parts) {
+        [self enter:part];
+        NSUInteger count = part.songs, each = MAX((NSUInteger)1, self.parts.count);
+        NSUInteger wantLibrary = MAX(60 / each, count * 4), wantNew = Everywhere(self.asked) ? MAX(30 / each, count * 2) : 0;
+        NSUInteger library = 0, fresh = 0, seen = 0, heard = 0, limit = count * 8 + 80;
+        // New songs that have to be heard first: the best placed, listened to before choosing (two
+        // at a time, so only as many as can be heard in the time).
+        BOOL mustHear = [self mustHearNewSongs];
+        NSUInteger hearAtMost = mustHear ? MAX((NSUInteger)4, MIN(24 / each, MAX((NSUInteger)8, (NSUInteger)llround(count * [self newShare]) * 2))) : 0;
+        for (YTMUPlaylistItem *it in [self rankedUpTo:YTMUFitIfChecked]) {
+            if (it.discovery && heard < hearAtMost && !it.features.soundDone) { [hear addObject:it.track]; heard++; continue; }
+            if (seen++ >= limit) break;
+            if (!Unchecked(it.features, needed, ai)) continue;
+            if (it.discovery) { if (fresh >= wantNew) continue; fresh++; }
+            else { if (library >= wantLibrary) continue; library++; }
+            [tracks addObject:it.track];
+        }
     }
+    [tracks minusOrderedSet:hear];
     dispatch_group_t listening = dispatch_group_create();
     if (hear.count)
         dispatch_group_async(listening, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            [self lookUp:hear lookups:needed | YTMULookupSound seconds:seconds text:nil progress:nil from:0 to:0];
+            [self lookUp:hear.array lookups:needed | YTMULookupSound seconds:seconds text:nil progress:nil from:0 to:0];
         });
-    [self lookUp:tracks lookups:lookups seconds:seconds text:@"Looking up song details" progress:progress from:a to:b];
+    [self lookUp:tracks.array lookups:lookups seconds:seconds text:@"Looking up song details" progress:progress from:a to:b];
     if (hear.count && dispatch_group_wait(listening, DISPATCH_TIME_NOW) != 0) {
         if (progress) progress([NSString stringWithFormat:@"Listening to %lu new songs…", (unsigned long)hear.count], b);
         dispatch_group_wait(listening, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((seconds + 2) * NSEC_PER_SEC)));
@@ -1122,6 +1415,17 @@ static NSString *Decade(YTMUVibeQuery *q) {
     return [NSString stringWithFormat:@"%lds", (long)(q.yearFrom / 10 * 10)];
 }
 
+// The years to search for: a year ("2016"), or each decade of a longer or open time.
+static NSArray<NSString *> *Eras(YTMUVibeQuery *q) {
+    if (!q.yearFrom && !q.yearTo) return @[];
+    NSInteger now = [[NSCalendar currentCalendar] component:NSCalendarUnitYear fromDate:[NSDate date]];
+    NSInteger to = q.yearTo > 0 ? MIN(q.yearTo, now) : now, from = q.yearFrom > 0 ? q.yearFrom : MAX(1950, to - 29);
+    NSMutableArray *eras = [NSMutableArray array];
+    if (to - from <= 2) { for (NSInteger y = to; y >= from; y--) [eras addObject:[NSString stringWithFormat:@"%ld", (long)y]]; return eras; }
+    for (NSInteger d = to / 10 * 10; d >= from / 10 * 10 && eras.count < 4; d -= 10) if (MIN(to, d + 9) - MAX(from, d) >= 2) [eras addObject:[NSString stringWithFormat:@"%lds", (long)d]];
+    return eras;
+}
+
 static BOOL SoundsClassic(NSString *prompt) {
     NSString *p = prompt.lowercaseString ?: @"";
     for (NSString *w in @[@"classic", @"old", @"oldies", @"retro", @"golden", @"evergreen", @"throwback", @"nostalgi"])
@@ -1129,82 +1433,193 @@ static BOOL SoundsClassic(NSString *prompt) {
     return NO;
 }
 
-// Searches for this request, not done yet: in the language asked for (which
+// Searches for the part at hand, not done yet: in the language asked for (which
 // also shows which of their songs are in it), for the years, and with
-// Everywhere, for the artists asked for and the request itself.
-// Each entry: @[text, @(YTMUSearchKind), language code or @""].
-- (NSArray<NSArray *> *)searchPlan {
-    YTMUVibeQuery *q = self.query;
+// Everywhere, for all else it asks: artists, a genre, what songs are about, hits, remixes…
+// `more` asks in other words, for when the first searches didn't find enough.
+// Each entry: @[text, @(YTMUSearchKind), language code or @"", what finding a song says of it].
+- (NSArray<NSArray *> *)searchPlan:(BOOL)more {
+    YTMUVibeQuery *q = self.asked;
     BOOL everywhere = Everywhere(q);
     NSMutableArray<NSArray *> *plan = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];
     NSSet *done = everywhere ? self.searchedEverywhere : self.searched;
+    if (self.part.kind < 0) everywhere = NO; // only songs of theirs: nothing new to look for
     // "My top songs" alone: nothing to search for; new songs come from what plays after them.
     if (q.favorites && !q.genres.count && !q.moods.count && !q.artists.count && !q.languages.count && !q.yearFrom && !q.yearTo) return plan;
     NSCharacterSet *ws = [NSCharacterSet whitespaceCharacterSet];
+    __block NSArray *tags = @[];
     void (^add)(NSString *, YTMUSearchKind, NSString *) = ^(NSString *text, YTMUSearchKind kind, NSString *lang) {
         NSString *t = [[[text componentsSeparatedByCharactersInSet:ws] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]]
                        componentsJoinedByString:@" "].lowercaseString;
         if (!t.length || [seen containsObject:t] || [done containsObject:t]) return;
         [seen addObject:t];
-        [plan addObject:@[t, @(kind), lang ?: @""]];
+        [plan addObject:@[t, @(kind | (tags.count ? YTMUSearchFound : 0)), lang ?: @"", tags]];
     };
-    NSString *decade = Decade(q), *genre = q.genres.firstObject, *mood = q.moods.firstObject;
+    NSString *decade = Decade(q), *genre = q.styles.firstObject ?: q.genres.firstObject, *mood = q.moods.firstObject, *version = q.versions.firstObject;
+    NSString *lang = q.languages.firstObject ? [YTMUVibeInterpreter languageName:q.languages.firstObject] : nil, *code = lang ? q.languages.firstObject : nil;
+    // What each name of a genre or style says of the songs its searches find: a style's are of its genre too.
+    NSArray<NSString *> *(^tagsOf)(NSString *) = ^NSArray<NSString *> *(NSString *name) {
+        if (![q.styles containsObject:name]) return @[[@"g:" stringByAppendingString:name]];
+        return @[[@"s:" stringByAppendingString:name], [@"g:" stringByAppendingString:[YTMUVocabulary styleNamed:name].genre ?: name]];
+    };
+    NSMutableArray<NSString *> *kinds = [q.styles ?: @[] mutableCopy];
+    for (NSString *g in q.genres) {
+        BOOL narrower = NO;
+        for (NSString *s in q.styles) narrower = narrower || [[YTMUVocabulary styleNamed:s].genre isEqualToString:g];
+        if (!narrower) [kinds addObject:g];
+    }
+    NSArray *ofGenre = genre ? tagsOf(genre) : @[];
+    NSArray<NSString *> *eras = Eras(q);
     BOOL classic = SoundsClassic(q.prompt);
+    // What the songs are, in as few words as say it: "90s tamil", "jazz", "sad".
+    NSString *core = [[@[eras.count == 1 ? eras[0] : @"", lang ?: @"", genre ?: @"", (genre || lang) && mood ? @"" : mood ?: @""]
+                       filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]] componentsJoinedByString:@" "];
+    YTMUSearchKind coreKind = YTMUSearchVibe | (lang ? YTMUSearchLanguage : 0) | (eras.count == 1 ? YTMUSearchEra : 0);
 
-    if (everywhere) for (NSString *a in [q.artists subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)3, q.artists.count))]) {
-        add(a, YTMUSearchArtist, nil);
-        add([a stringByAppendingString:@" songs"], YTMUSearchArtist, nil);
-        if (q.count > 15 || q.artists.count == 1) add([a stringByAppendingString:@" best songs"], YTMUSearchArtist, nil);
+    if (everywhere) {
+        for (NSString *a in [q.artists subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)(more ? 6 : 4), q.artists.count))]) {
+            if (version) add([NSString stringWithFormat:@"%@ %@", a, version], YTMUSearchArtist, nil);
+            if (mood) add([NSString stringWithFormat:@"%@ %@ songs", a, mood], YTMUSearchArtist, nil);
+            if (decade) add([NSString stringWithFormat:@"%@ %@", a, decade], YTMUSearchArtist, nil);
+            add(a, YTMUSearchArtist, nil);
+            add([a stringByAppendingString:@" songs"], YTMUSearchArtist, nil);
+            if (more || q.count > 15 || q.artists.count == 1) add([a stringByAppendingString:@" best songs"], YTMUSearchArtist, nil);
+            if (more) { add([a stringByAppendingString:@" hits"], YTMUSearchArtist, nil); add([a stringByAppendingString:@" deep cuts"], YTMUSearchArtist, nil); }
+        }
+        // Only a certain kind of song will do: that first.
+        if (version && !q.artists.count) {
+            tags = ofGenre;
+            add([NSString stringWithFormat:@"%@ %@", core.length ? core : @"popular songs", version], coreKind, code);
+            if (more) add([NSString stringWithFormat:@"best %@ %@ versions", core, version], coreKind, code);
+        }
+        for (NSString *theme in [q.themes subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)3, q.themes.count))]) {
+            BOOL titled = [theme hasPrefix:@"title:"];
+            NSString *word = titled ? [theme substringFromIndex:6] : theme;
+            tags = titled ? @[] : @[[@"t:" stringByAppendingString:theme]];
+            YTMUSearchKind kind = YTMUSearchVibe | (lang ? YTMUSearchLanguage : 0);
+            add(titled ? word : [NSString stringWithFormat:@"%@ songs about %@", lang ?: genre ?: @"", word], kind, code);
+            if (!titled) add([NSString stringWithFormat:@"best songs about %@", word], YTMUSearchVibe, nil);
+            if (!titled && more) add([word stringByAppendingString:@" playlist"], YTMUSearchVibe, nil);
+            if (titled) { tags = @[]; add([NSString stringWithFormat:@"%@ %@ song", lang ?: genre ?: @"", word], kind, code); }
+            if (more) { tags = @[]; add([word stringByAppendingString:@" songs"], YTMUSearchVibe, nil); add([@"the " stringByAppendingString:word], YTMUSearchVibe, nil); }
+        }
+        tags = ofGenre;
+        if (q.popularity.length) {
+            BOOL hits = [q.popularity isEqualToString:@"hits"];
+            add([NSString stringWithFormat:hits ? @"top %@ hits" : @"underrated %@ songs", core], coreKind, code);
+            if (more) add([NSString stringWithFormat:hits ? @"most popular %@ songs" : @"%@ hidden gems", core], coreKind, code);
+        }
+        BOOL woman = [q.vocals isEqualToString:@"female"];
+        if (woman || [q.vocals isEqualToString:@"male"]) add([NSString stringWithFormat:@"%@ songs by %@ singers", core, woman ? @"female" : @"male"], coreKind, code);
+        if ([q.vocals isEqualToString:@"instrumental"]) {
+            tags = [ofGenre arrayByAddingObject:@"v:instrumental"];
+            add([NSString stringWithFormat:@"%@ instrumental", core], coreKind, code);
+            if (more) add([NSString stringWithFormat:@"instrumental %@ music without vocals", core], coreKind, code);
+        }
+        tags = @[];
     }
-    for (NSString *code in [q.languages subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)2, q.languages.count))]) {
-        NSString *name = [YTMUVibeInterpreter languageName:code];
+    for (NSString *l in [q.languages subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)(more ? 4 : 3), q.languages.count))]) {
+        NSString *name = [YTMUVibeInterpreter languageName:l];
         if (!name) continue;
-        YTMUSearchKind both = YTMUSearchLanguage | (decade ? YTMUSearchEra : 0);
-        if (decade) add([NSString stringWithFormat:@"%@ songs %@", name, decade], both, code);
-        if (classic) add([NSString stringWithFormat:@"classic %@ songs", name], YTMUSearchLanguage, code);
-        if (genre) add([NSString stringWithFormat:@"%@ %@ songs", name, genre], YTMUSearchLanguage, code);
-        if (mood) add([NSString stringWithFormat:@"%@ %@ songs", mood, name], YTMUSearchLanguage, code);
-        add([NSString stringWithFormat:@"%@ songs", name], YTMUSearchLanguage, code);
-        if (everywhere) add([NSString stringWithFormat:@"best %@ songs", name], YTMUSearchLanguage, code);
+        for (NSString *era in eras) add([NSString stringWithFormat:@"%@ songs %@", name, era], YTMUSearchLanguage | YTMUSearchEra, l);
+        if (classic) add([NSString stringWithFormat:@"classic %@ songs", name], YTMUSearchLanguage, l);
+        if (genre) { tags = ofGenre; add([NSString stringWithFormat:@"%@ %@ songs", name, genre], YTMUSearchLanguage, l); tags = @[]; }
+        if (mood) add([NSString stringWithFormat:@"%@ %@ songs", mood, name], YTMUSearchLanguage, l);
+        add([NSString stringWithFormat:@"%@ songs", name], YTMUSearchLanguage, l);
+        if (everywhere) add([NSString stringWithFormat:@"best %@ songs", name], YTMUSearchLanguage, l);
+        if (more && everywhere) {
+            add([NSString stringWithFormat:@"new %@ songs", name], YTMUSearchLanguage, l);
+            add([NSString stringWithFormat:@"%@ hits", name], YTMUSearchLanguage, l);
+        }
     }
-    if (decade) {
-        if (genre) add([NSString stringWithFormat:@"%@ %@ songs", decade, genre], YTMUSearchEra, nil);
-        add([NSString stringWithFormat:@"%@ hits", decade], YTMUSearchEra, nil);
-        if (everywhere && classic) add([NSString stringWithFormat:@"%@ classics", decade], YTMUSearchEra, nil);
+    for (NSString *era in eras) {
+        if (genre) { tags = ofGenre; add([NSString stringWithFormat:@"%@ %@ songs", era, genre], YTMUSearchEra, nil); tags = @[]; }
+        add([NSString stringWithFormat:@"%@ hits", era], YTMUSearchEra, nil);
+        if (everywhere && classic) add([NSString stringWithFormat:@"%@ classics", era], YTMUSearchEra, nil);
+        if (more && everywhere) add([NSString stringWithFormat:@"best songs of %@%@", era.length == 5 ? @"the " : @"", era], YTMUSearchEra, nil);
     }
     if (everywhere && !q.artists.count) {
-        NSString *vibe = q.vibeText ?: @"";
+        NSString *vibe = self.parts.count > 1 ? core : q.vibeText ?: @"";
+        // The first genre asked for, or every one of them.
+        for (NSString *g in [kinds subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)4, kinds.count))]) {
+            tags = tagsOf(g);
+            if (mood) add([NSString stringWithFormat:@"%@ %@ songs", mood, g], YTMUSearchVibe, nil);
+            if (!lang || more) add([NSString stringWithFormat:@"%@ songs", g], YTMUSearchVibe, nil);
+            if (more) { add([@"best " stringByAppendingString:g], YTMUSearchVibe, nil); add([NSString stringWithFormat:@"%@ playlist", g], YTMUSearchVibe, nil); add([@"new " stringByAppendingString:g], YTMUSearchVibe, nil); }
+        }
+        tags = @[];
         if (vibe.length) add([vibe componentsSeparatedByString:@" "].count >= 2 ? vibe : [vibe stringByAppendingString:@" songs"], YTMUSearchVibe, nil);
-        if (mood && genre) add([NSString stringWithFormat:@"%@ %@ songs", mood, genre], YTMUSearchVibe, nil);
-        else if (genre || mood) add([NSString stringWithFormat:@"%@ songs", genre ?: mood], YTMUSearchVibe, nil);
+        for (NSString *m in [q.moods subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)(more ? 3 : 1), q.moods.count))]) if (!genre) add([m stringByAppendingString:@" songs"], YTMUSearchVibe, nil);
+        if (more && core.length) { add([core stringByAppendingString:@" music"], coreKind, code); add([core stringByAppendingString:@" mix"], coreKind, code); }
     }
-    return plan.count > 8 ? [plan subarrayWithRange:NSMakeRange(0, 8)] : plan;
+    NSUInteger most = MAX((NSUInteger)4, (more ? 8 : 10) / self.parts.count + (self.parts.count > 1 ? 2 : 0));
+    return plan.count > most ? [plan subarrayWithRange:NSMakeRange(0, most)] : plan;
+}
+
+// Their own songs that fit the part at hand but for it being for new ones: what plays after those
+// is new and like it.
+- (NSArray<YTMUPlaylistItem *> *)ownLikeThePart {
+    NSInteger kind = self.part.kind;
+    self.part.kind = 0;
+    NSMutableDictionary<NSNumber *, NSNumber *> *scores = [NSMutableDictionary dictionary];
+    NSMutableArray<YTMUPlaylistItem *> *own = [NSMutableArray array];
+    for (YTMUPlaylistItem *it in self.candidates) {
+        if (it.discovery) continue;
+        YTMUFit fit = [self fitOf:it];
+        if (fit > YTMUFitClose) continue;
+        [own addObject:it];
+        scores[@(it.place)] = @([self personalScore:it] + YTMUFeelingCloseness(it.features, self.asked) - (fit == YTMUFitClose ? 10 : 0));
+    }
+    self.part.kind = kind;
+    [self enter:self.part];
+    return [own sortedArrayUsingComparator:^NSComparisonResult(YTMUPlaylistItem *x, YTMUPlaylistItem *y) { return [scores[@(y.place)] compare:scores[@(x.place)]]; }];
 }
 
 // Runs the searches (and with Everywhere, radio of the best matches) at the
 // same time. With Everywhere the songs found join the candidates; either way
 // their own songs that come up are marked (in that language, from those years).
 - (void)runSearches:(YTMUProgress)progress from:(double)a to:(double)b {
-    YTMUVibeQuery *q = self.query;
-    BOOL everywhere = Everywhere(q);
-    NSMutableArray<NSArray *> *jobs = [[self searchPlan] mutableCopy];
-    NSUInteger searches = jobs.count;
-    // Everywhere: also what YouTube Music plays after the best matches, one per artist.
-    if (everywhere && !self.wanted.count) {
+    [self runSearches:progress from:a to:b parts:self.parts more:NO];
+}
+
+- (void)runSearches:(YTMUProgress)progress from:(double)a to:(double)b parts:(NSArray<YTMUListPart *> *)parts more:(BOOL)more {
+    BOOL everywhere = Everywhere(self.query);
+    NSMutableArray<NSArray *> *jobs = [NSMutableArray array], *radios = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSNumber *> *planned = [NSMutableDictionary dictionary];
+    for (YTMUListPart *part in parts) {
+        [self enter:part];
+        for (NSArray *job in [self searchPlan:more]) {
+            NSNumber *at = planned[job[0]];
+            if (!at) { planned[job[0]] = @(jobs.count); [jobs addObject:job]; }
+        }
+        // Everywhere: also what YouTube Music plays after the best matches, one per artist.
+        if (!everywhere || self.wanted.count || part.kind < 0) continue;
         NSMutableSet *artists = [NSMutableSet set];
-        NSUInteger radios = 0;
-        for (YTMUPlaylistItem *it in [self rankedUpTo:YTMUFitUnchecked]) {
-            if (it.discovery || [self.radioFetched containsObject:it.track.videoId]) continue;
-            NSString *artist = [self artistKeyOf:it];
+        NSUInteger most = parts.count > 2 ? 2 : self.asked.favorites || more ? 5 : 3; // their favourites: from more of them
+        // The ones known to fit first, then those little is known of.
+        NSArray<YTMUPlaylistItem *> *from = nil;
+        if (part.kind > 0) from = [self ownLikeThePart];
+        else {
+            NSArray *sure = [self rankedUpTo:YTMUFitUnchecked];
+            NSMutableArray *rest = [[self rankedUpTo:YTMUFitClose] mutableCopy];
+            [rest removeObjectsInArray:sure];
+            from = [sure arrayByAddingObjectsFromArray:rest];
+        }
+        for (YTMUPlaylistItem *it in from) {
+            if (artists.count >= most) break;
+            if ((it.discovery && !more) || !it.track.videoId.length || [self.radioFetched containsObject:it.track.videoId]) continue;
+            NSString *artist = [self artistKeyOf:it] ?: @"";
             if ([artists containsObject:artist]) continue;
             [artists addObject:artist];
-            [jobs addObject:@[it.track.videoId, @(YTMUSearchRadio), @""]];
-            if (++radios >= (q.favorites ? 5 : 3)) break; // their favourites: from more of them
+            [self.radioFetched addObject:it.track.videoId];
+            [radios addObject:@[it.track.videoId, @(YTMUSearchRadio), @"", @[]]];
         }
     }
+    NSUInteger searches = jobs.count;
+    [jobs addObjectsFromArray:radios];
     // Everywhere: also YouTube Music's own picks for them, once (they can't match artists asked for).
-    if (everywhere && !self.wanted.count && !self.picksFetched) [jobs addObject:@[@"", @(YTMUSearchPicks), @""]];
+    if (everywhere && !self.query.artists.count && !self.picksFetched) [jobs addObject:@[@"", @(YTMUSearchPicks), @"", @[]]];
     if (everywhere && self.seedRadio.count) { [self addTracks:self.seedRadio discovery:YES]; self.seedRadio = @[]; }
     if (!jobs.count) return;
     for (NSArray *job in jobs) {
@@ -1222,7 +1637,7 @@ static BOOL SoundsClassic(NSString *prompt) {
         YTMUSearchKind kind = [job[1] unsignedIntegerValue];
         if (kind == YTMUSearchPicks) return [YTMUInnerTube picksForYou];
         return kind == YTMUSearchRadio ? [YTMUInnerTube radioForVideoId:job[0] limit:25 error:nil]
-                                       : [YTMUInnerTube searchSongs:job[0] limit:25 error:nil];
+                                       : [YTMUInnerTube searchSongs:job[0] limit:more ? 60 : 25 error:nil];
     }, ^(NSUInteger done, NSUInteger total) {
         if (progress) progress(text, a + (b - a) * (double)done / total);
     });
@@ -1256,6 +1671,7 @@ static BOOL SoundsClassic(NSString *prompt) {
             if (kind == YTMUSearchPicks) { if (t.pickRank && (!it.pickRank || t.pickRank < it.pickRank)) it.pickRank = t.pickRank; continue; }
             if ((kind & YTMUSearchLanguage) && lang.length) it.searchLanguage = lang;
             if (kind & YTMUSearchEra) it.fromEraSearch = YES;
+            if (rank <= 20) [it.foundFor addObjectsFromArray:jobs[j][3]];
             if (!it.searchRank || rank < it.searchRank) it.searchRank = rank;
         }
     }
@@ -1291,92 +1707,310 @@ static BOOL SoundsClassic(NSString *prompt) {
     if (self.cancelled) { [library endForegroundWork]; return @[]; }
     [self score];
 
-    YTMUFit level = YTMUFitYes;
-    NSArray<YTMUPlaylistItem *> *chosen = [self select:query.count startingWith:@[] level:&level];
-    // Picks we still know little about: short looks at them, choosing again after
-    // each, since some turn out not to fit (another year or language).
-    YTMULookup lookups = [self lookupsNeeded];
-    BOOL ai = [YTMUAIClient isConfigured];
-    NSUInteger before = NSUIntegerMax;
-    for (int round = 0; round < 3 && !self.cancelled; round++) {
-        NSMutableArray<YTMUTrack *> *unchecked = [NSMutableArray array];
-        for (YTMUPlaylistItem *it in chosen) if (Unchecked(it.features, lookups, ai)) [unchecked addObject:it.track];
-        if (unchecked.count * 4 <= chosen.count || unchecked.count >= before) break; // checked enough, or nothing more to learn
-        before = unchecked.count;
-        [self lookUp:unchecked lookups:lookups seconds:5 text:@"Checking the picks" progress:progress from:0.84 + 0.035 * round to:0.875 + 0.035 * round];
+    NSArray<YTMUPlaylistItem *> *chosen = [self pickKeeping:@[]];
+    // Too few that surely fit: look further, twice at most. Other searches and what plays after the
+    // ones that do fit; without Everywhere, more of their own songs are looked up.
+    for (int round = 0; round < 2 && !self.cancelled; round++) {
+        NSArray<YTMUListPart *> *lacking = [self partsLacking:chosen];
+        if (!lacking.count) break;
+        NSUInteger before = self.candidates.count;
+        double at = 0.84 + 0.04 * round;
+        if (Everywhere(self.query)) {
+            [self runSearches:progress from:at to:at + 0.01 parts:lacking more:YES];
+            [self score];
+        }
+        if (self.candidates.count == before && round) break;
+        [self lookUpLikely:progress from:at + 0.01 to:at + 0.035 seconds:7];
         [self score];
-        chosen = [self select:query.count startingWith:@[] level:&level];
+        chosen = [self pickKeeping:@[]];
     }
+    chosen = [self checkPicks:chosen progress:progress from:0.92 to:0.945];
     [self measureSpeeds:chosen seconds:8 progress:progress from:0.945 to:0.97];
     if (self.cancelled) { [library endForegroundWork]; return @[]; }
     if (progress) progress(@"Putting them in order…", 0.97);
     NSArray *out = [self ordered:chosen keeping:@[]];
-    self.lastLevel = level;
-    self.shortfallNote = [self noteFor:out.count asked:query.count level:level];
+    self.shortfallNote = [self noteFor:out];
     [library endForegroundWork];
     return out;
 }
 
-// Songs by one artist in a playlist of `count`, unless more are needed to fill it.
+// The last check. Every song picked is looked up, and heard when the request is about how it sounds;
+// so are the next in line, since some picks turn out not to fit. Then it chooses again, until nothing
+// picked is unknown or the time is up. A song is tried once: with no answer now there's none later.
+- (NSArray<YTMUPlaylistItem *> *)checkPicks:(NSArray<YTMUPlaylistItem *> *)chosen progress:(YTMUProgress)progress from:(double)a to:(double)b {
+    YTMULookup lookups = [self lookupsNeeded];
+    BOOL ai = [YTMUAIClient isConfigured], canListen = [YTMUFeatureStore canListen];
+    NSMutableSet<NSString *> *tried = [NSMutableSet set];
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:20];
+    const int rounds = 8;
+    for (int round = 0; round < rounds && !self.cancelled && [end timeIntervalSinceNow] > 1; round++) {
+        NSMutableOrderedSet<YTMUTrack *> *look = [NSMutableOrderedSet orderedSet], *hear = [NSMutableOrderedSet orderedSet];
+        NSUInteger unknown = 0;
+        for (YTMUListPart *part in self.parts) {
+            [self enter:part];
+            BOOL sound = canListen && [self soundMatters];
+            BOOL (^add)(YTMUPlaylistItem *) = ^BOOL(YTMUPlaylistItem *it) {
+                if ([tried containsObject:it.track.videoId ?: @""]) return NO;
+                BOOL listen = sound && !it.features.soundDone && !it.features.aiKnown;
+                if (!listen && !Unchecked(it.features, lookups, ai)) return NO;
+                [listen ? hear : look addObject:it.track];
+                return YES;
+            };
+            NSUInteger mine = 0, next = 0;
+            NSMutableSet<YTMUPlaylistItem *> *in = [NSMutableSet set];
+            for (YTMUPlaylistItem *it in chosen) if (it.part == part.number) { [in addObject:it]; if (add(it)) mine++; }
+            unknown += mine;
+            if (!mine) continue;
+            for (YTMUPlaylistItem *it in [self rankedUpTo:YTMUFitIfChecked]) {
+                if (next >= MAX((NSUInteger)12, 2 * mine)) break;
+                if (![in containsObject:it] && add(it)) next++;
+            }
+        }
+        if (!unknown) break;
+        for (YTMUTrack *t in look) [tried addObject:t.videoId ?: @""];
+        for (YTMUTrack *t in hear) [tried addObject:t.videoId ?: @""];
+        double from = a + (b - a) * round / rounds, to = a + (b - a) * (round + 1) / rounds;
+        NSTimeInterval seconds = MIN(6, [end timeIntervalSinceNow]);
+        dispatch_group_t listening = dispatch_group_create();
+        if (hear.count && look.count) dispatch_group_async(listening, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [self lookUp:hear.array lookups:lookups | YTMULookupSound seconds:seconds text:nil progress:nil from:0 to:0];
+        });
+        else if (hear.count) [self lookUp:hear.array lookups:lookups | YTMULookupSound seconds:seconds text:@"Listening to the picks" progress:progress from:from to:to];
+        [self lookUp:look.array lookups:lookups seconds:seconds text:@"Checking the picks" progress:progress from:from to:to];
+        dispatch_group_wait(listening, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((seconds + 1) * NSEC_PER_SEC)));
+        [self score];
+        chosen = [self pickKeeping:@[]];
+    }
+    [self enter:self.parts[0]];
+    return chosen;
+}
+
+#pragma mark - Picking
+
+// Songs by one artist in the list, unless more are needed to fill it.
 - (NSUInteger)mostPerArtist:(NSUInteger)count {
+    if (self.query.perArtist > 0) return (NSUInteger)self.query.perArtist;
     return self.wanted.count ? count : MAX((NSUInteger)2, count / 8);
 }
 
-// Best songs for the request: what surely fits first, then songs that can't be
-// checked, then with mood limits loosened, and only last more per artist. With
-// Everywhere, keeps the share of new finds asked for while both kinds last.
-- (NSArray<YTMUPlaylistItem *> *)select:(NSUInteger)count startingWith:(NSArray<YTMUPlaylistItem *> *)start level:(YTMUFit *)usedLevel {
-    YTMUVibeQuery *q = self.query;
-    BOOL everywhere = Everywhere(q), artistsAsked = self.wanted.count > 0;
-    NSUInteger perArtist = [self mostPerArtist:count];
-    BOOL hear = [self mustHearNewSongs];
-    NSMutableArray<YTMUPlaylistItem *> *chosen = [NSMutableArray array];
-    NSMutableSet<NSString *> *ids = [NSMutableSet set];
-    NSCountedSet<NSString *> *byArtist = [NSCountedSet set];
-    __block NSUInteger newTaken = 0;
-    __block YTMUFit worst = YTMUFitYes;
-    void (^take)(YTMUPlaylistItem *) = ^(YTMUPlaylistItem *it) {
-        [chosen addObject:it];
-        [ids addObject:it.track.videoId ?: @""];
-        NSString *a = [self artistKeyOf:it];
-        if (a.length) [byArtist addObject:a];
-        if (it.discovery) newTaken++;
-        if (it.fit != YTMUFitNo && it.fit > worst) worst = it.fit;
-    };
-    for (YTMUPlaylistItem *it in start) if (chosen.count < count && ![ids containsObject:it.track.videoId]) take(it);
+// The parts without enough songs that surely fit.
+- (NSArray<YTMUListPart *> *)partsLacking:(NSArray<YTMUPlaylistItem *> *)chosen {
+    NSMutableArray *lacking = [NSMutableArray array];
+    for (YTMUListPart *part in self.parts) {
+        NSUInteger good = 0;
+        for (YTMUPlaylistItem *it in chosen) if (it.part == part.number && it.fit <= YTMUFitUnchecked && ![it.off hasPrefix:@"~"]) good++;
+        if (good < part.songs) [lacking addObject:part];
+    }
+    return lacking;
+}
 
+- (BOOL)pick:(YTMUPick *)pick has:(YTMUPlaylistItem *)it {
+    return [pick.ids containsObject:it.track.videoId ?: @""];
+}
+
+- (void)add:(YTMUPlaylistItem *)it to:(YTMUPick *)pick part:(YTMUListPart *)part {
+    [self take:it as:part];
+    it.part = part.number;
+    [pick.songs[part.number] addObject:it];
+    [pick.ids addObject:it.track.videoId ?: @""];
+    NSString *a = [self artistKeyOf:it];
+    if (a.length) [pick.byArtist addObject:a];
+}
+
+- (void)remove:(YTMUPlaylistItem *)it from:(YTMUPick *)pick {
+    [pick.songs[it.part] removeObjectIdenticalTo:it];
+    [pick.ids removeObject:it.track.videoId ?: @""];
+    NSString *a = [self artistKeyOf:it];
+    if (a.length) [pick.byArtist removeObject:a];
+}
+
+// The songs for the list, each part with its own share of it, those with the least to choose from
+// first. `kept` stay in, in the part they fit best, while there's room.
+- (NSArray<YTMUPlaylistItem *> *)pickKeeping:(NSArray<YTMUPlaylistItem *> *)kept {
+    YTMUPick *pick = [YTMUPick new];
+    NSMutableArray *songs = [NSMutableArray array];
+    for (NSUInteger i = 0; i < self.parts.count; i++) [songs addObject:[NSMutableArray array]];
+    pick.songs = songs; pick.ids = [NSMutableSet set]; pick.byArtist = [NSCountedSet set]; pick.asked = [self wantedSongs];
+    for (YTMUPlaylistItem *it in kept) {
+        YTMUListPart *best = nil;
+        double most = -DBL_MAX;
+        for (YTMUListPart *part in self.parts) {
+            const YTMUResult *r = ResultIn(part, it);
+            if (!r || r->fit > YTMUFitLoosened || [songs[part.number] count] >= part.songs) continue;
+            double v = r->score - r->fit; // a better fit comes before a better score
+            if (v > most) { most = v; best = part; }
+        }
+        if (best && ![self pick:pick has:it]) [self add:it to:pick part:best];
+    }
+    NSMutableDictionary<NSNumber *, NSNumber *> *choice = [NSMutableDictionary dictionary];
+    for (YTMUListPart *part in self.parts) {
+        const YTMUResult *r = part.results.bytes;
+        NSUInteger n = part.results.length / sizeof(YTMUResult), fitting = 0;
+        for (NSUInteger i = 0; i < n; i++) if (r[i].fit <= YTMUFitUnchecked && !r[i].offTaste) fitting++;
+        choice[@(part.number)] = @((double)fitting / MAX(1, part.songs));
+    }
+    NSArray<YTMUListPart *> *scarcest = [self.parts sortedArrayUsingComparator:^NSComparisonResult(YTMUListPart *x, YTMUListPart *y) {
+        return [choice[@(x.number)] compare:choice[@(y.number)]];
+    }];
+    for (YTMUListPart *part in scarcest) [self fill:part in:pick];
+    if (self.query.minutes > 0) [self fitLengthOf:pick keeping:kept];
+    for (YTMUListPart *part in self.parts) part.got = pick.songs[part.number].count;
+    NSArray *all = [pick all];
+    for (YTMUPlaylistItem *it in all) { [self rulesOf:self.parts[it.part]]; it.why = [self whyOf:it]; }
+    [self enter:self.parts[0]];
+    [self settle:all];
+    return all;
+}
+
+// The songs picked as they are in the part they're for, whatever part was looked at since.
+- (void)settle:(NSArray<YTMUPlaylistItem *> *)items {
+    if (self.parts.count > 1) for (YTMUPlaylistItem *it in items) if (it.part < self.parts.count) [self take:it as:self.parts[it.part]];
+}
+
+typedef struct { YTMUFit fit; NSUInteger most; } YTMUStep;
+
+// Best songs for a part: what surely fits first, then songs that can't be checked, then more per
+// artist, then what's close to what was asked, and only last what's somewhat off. With Everywhere,
+// keeps the share of new finds while both kinds last.
+- (void)fill:(YTMUListPart *)part in:(YTMUPick *)pick {
+    [self enter:part];
+    [self settle:[pick all]];
+    YTMUVibeQuery *q = self.asked;
+    NSMutableArray<YTMUPlaylistItem *> *mine = pick.songs[part.number];
+    BOOL everywhere = Everywhere(q), hear = [self mustHearNewSongs];
+    NSUInteger songs = part.songs, artists = self.wanted.count;
     NSArray<YTMUPlaylistItem *> *ranked = [self ranked];
+
     // New songs earn their place: the best new one against their weakest song that would be in,
-    // and so on, up to the share for new songs. Never a share filled whatever they're like.
-    NSSet<YTMUPlaylistItem *> *admitted = everywhere ? [self admittedNew:ranked slots:count > chosen.count ? count - chosen.count : 0 hear:hear]
-                                                     : [NSSet set];
-    NSUInteger wantNew = newTaken + admitted.count;
-    for (NSInteger level = 0; level <= 3 && chosen.count < count; level++) {
-        YTMUFit maxFit = (YTMUFit)MIN(level, (NSInteger)YTMUFitLoosened);
-        NSUInteger cap = level == 3 ? perArtist * 2 : perArtist;
-        for (int pass = 0; pass < 2 && chosen.count < count; pass++) {
+    // and so on, up to the share for new songs. Unless a share of new ones was asked for.
+    BOOL asked = q.newAsked && !part.kind;
+    NSUInteger newTaken = 0;
+    for (YTMUPlaylistItem *it in mine) if (it.discovery) newTaken++;
+    NSSet<YTMUPlaylistItem *> *admitted = everywhere && !part.kind && !asked ? [self admittedNew:ranked slots:songs > mine.count ? songs - mine.count : 0 hear:hear] : [NSSet set];
+    NSUInteger wantNew = part.kind > 0 ? songs : part.kind < 0 || !everywhere ? 0 : asked ? (NSUInteger)llround(songs * [self newShare]) : MIN(songs, newTaken + admitted.count);
+
+    // How well songs must fit, and how many by one artist there may be, step by step.
+    NSUInteger few = [self mostPerArtist:pick.asked], many = MAX(few + 2, pick.asked / 5);
+    if (q.perArtist > 0) many = few;
+    YTMUStep steps[] = {{YTMUFitYes, few}, {YTMUFitUnchecked, few}, {YTMUFitUnchecked, many}, {YTMUFitClose, few}, {YTMUFitClose, many}, {YTMUFitLoosened, many}};
+    // Several artists asked for: as many songs of each, while they last.
+    NSUInteger fair = artists > 1 && q.perArtist <= 0 ? (songs + artists - 1) / artists : 0;
+    if (fair) {
+        steps[0].most = steps[1].most = fair;
+        steps[2] = (YTMUStep){YTMUFitClose, fair};
+        for (int i = 3; i < 6; i++) steps[i].most = NSUIntegerMax;
+        steps[3].fit = YTMUFitUnchecked;
+    }
+    NSCountedSet<NSString *> *wantedBy = [NSCountedSet set]; // songs of each artist asked for
+    if (fair) for (YTMUPlaylistItem *it in mine) { NSString *a = [self wantedArtistOf:it]; if (a) [wantedBy addObject:a]; }
+
+    // Songs that are off are never more than a fifth: a shorter list that's right beats a full one that isn't.
+    // With "only the slow ones" that goes for songs that are close, and none that are off.
+    YTMUFit counts = self.query.onlyThat ? YTMUFitClose : YTMUFitLoosened;
+    NSUInteger loose = 0, doubtful = 0; // and those that only may be the genre, style or language, a third (or three)
+    BOOL (^doubt)(YTMUPlaylistItem *, const YTMUResult *) = ^BOOL(YTMUPlaylistItem *it, const YTMUResult *r) { return r->fit == YTMUFitUnchecked && r->off >= 0 && [self.offs[(NSUInteger)r->off] hasPrefix:@"~"]; };
+    for (YTMUPlaylistItem *it in mine) if (it.fit >= counts) loose++; else if (it.fit == YTMUFitUnchecked && [it.off hasPrefix:@"~"]) doubtful++;
+    const int count = sizeof(steps) / sizeof(*steps);
+    // A share asked for goes before a perfect fit, not before one that's off.
+    int rounds = asked ? 2 : 1;
+    for (int round = 0; round < rounds; round++) for (int s = 0; s < count && mine.count < songs; s++) {
+        for (int pass = asked ? round : 0; pass < (asked ? round + 1 : 2) && mine.count < songs; pass++) {
+            if (asked && round == 0 && steps[s].fit > YTMUFitClose) continue;
             for (YTMUPlaylistItem *it in ranked) {
-                if (chosen.count >= count) break;
-                if (it.fit > maxFit || [ids containsObject:it.track.videoId] || ![self canJoin:it hear:hear]) continue;
+                if (mine.count >= songs) break;
+                const YTMUResult *r = ResultIn(part, it);
+                if (!r || r->fit > steps[s].fit || [self pick:pick has:it] || ![self canJoin:it hear:hear]) continue;
+                if (r->fit >= counts && (loose >= MIN(songs / 5, (mine.count - loose + 1) / 4) || (self.query.onlyThat && r->fit > YTMUFitClose))) continue;
+                BOOL unsure = doubt(it, r);
+                if (unsure && doubtful >= MAX((NSUInteger)3, (mine.count - doubtful + 1) / 2)) continue;
                 // First pass keeps the mix of their songs and new finds; the second fills any gap.
-                if (pass == 0 && everywhere) {
-                    if (it.discovery && (newTaken >= wantNew || ![admitted containsObject:it])) continue;
-                    if (!it.discovery && chosen.count - newTaken >= count - wantNew) continue;
+                if (pass == 0 && everywhere && !part.kind) {
+                    if (it.discovery && (newTaken >= wantNew || (!asked && ![admitted containsObject:it]))) continue;
+                    if (!it.discovery && mine.count - newTaken >= songs - wantNew) continue;
                 }
-                NSString *a = [self artistKeyOf:it];
-                NSUInteger c = (!artistsAsked && [self.seedArtists containsObject:a]) ? MIN((NSUInteger)2, cap) : cap;
-                if (a.length && [byArtist countForObject:a] >= c) continue;
-                take(it);
+                NSString *a = fair ? [self wantedArtistOf:it] : [self artistKeyOf:it];
+                NSUInteger cap = !artists && [self.seedArtists containsObject:a] ? MIN((NSUInteger)2, steps[s].most) : steps[s].most;
+                if (a.length && [fair ? wantedBy : pick.byArtist countForObject:a] >= cap) continue;
+                [self add:it to:pick part:part];
+                if (r->fit >= counts) loose++;
+                if (unsure) doubtful++;
+                if (fair && a) [wantedBy addObject:a];
+                if (it.discovery) newTaken++;
             }
         }
     }
-    if (usedLevel) *usedLevel = worst;
-    return chosen;
+}
+
+- (NSString *)wantedArtistOf:(YTMUPlaylistItem *)it {
+    for (NSString *a in self.wanted) if ([self item:it isBy:@[a]]) return a;
+    return nil;
+}
+
+// A length was asked for: adds, drops or swaps songs until the list is as long as that, give or take
+// half a minute, going for the best matches.
+- (void)fitLengthOf:(YTMUPick *)pick keeping:(NSArray<YTMUPlaylistItem *> *)kept {
+    double target = self.query.minutes * 60.0, total = 0;
+    NSArray<YTMUPlaylistItem *> *all = [pick all];
+    for (YTMUPlaylistItem *it in all) total += [self secondsOf:it];
+    NSMutableArray<NSArray<YTMUPlaylistItem *> *> *spares = [NSMutableArray array];
+    for (YTMUListPart *part in self.parts) {
+        [self enter:part];
+        BOOL hear = [self mustHearNewSongs];
+        NSMutableArray *spare = [NSMutableArray array];
+        for (YTMUPlaylistItem *it in [self ranked]) if (![self pick:pick has:it] && [self canJoin:it hear:hear]) [spare addObject:it];
+        [spares addObject:spare];
+    }
+    [self settle:all];
+    NSUInteger most = [self mostPerArtist:pick.asked];
+    if (self.query.perArtist <= 0) most = MAX(most + 2, pick.asked / 5);
+    for (int step = 0; step < 120; step++) {
+        double off = target - total;
+        if (fabs(off) <= 20) break;
+        BOOL far = fabs(off) > 1.6 * self.typicalSeconds;
+        double best = far ? DBL_MAX : fabs(off) - 5;
+        YTMUPlaylistItem *in = nil, *out = nil;
+        YTMUListPart *into = nil;
+        for (YTMUListPart *part in self.parts) {
+            NSArray<YTMUPlaylistItem *> *mine = pick.songs[part.number];
+            // The part furthest from the length it's to have gives or takes first.
+            double has = 0, worst = DBL_MAX, mineMost = 0;
+            for (YTMUPlaylistItem *it in mine) { has += [self secondsOf:it]; worst = MIN(worst, it.score); mineMost = MAX(mineMost, it.fit); }
+            double ahead = self.parts.count > 1 ? (has + (off > 0 ? 0.5 : -0.5) * self.typicalSeconds - part.seconds) / self.typicalSeconds : 0;
+            NSUInteger looked = 0;
+            for (YTMUPlaylistItem *c in spares[part.number]) {
+                if ([self pick:pick has:c]) continue;
+                if (++looked > 80) break;
+                const YTMUResult *r = ResultIn(part, c);
+                if (!r || r->fit > MAX(YTMUFitClose, mineMost)) continue;
+                NSString *a = [self artistKeyOf:c];
+                NSUInteger by = a.length && !self.query.artists.count ? [pick.byArtist countForObject:a] : 0;
+                double secs = [self secondsOf:c], poorer = 40 * MAX(0, (worst == DBL_MAX ? 0 : worst - r->score)) + 15 * MAX(0, (double)r->fit - mineMost);
+                if (off > 0 && by < most) {
+                    double cost = (far ? 0 : fabs(off - secs)) + poorer + 60 * MAX(0, ahead) + looked * 0.2;
+                    if (cost < best) { best = cost; in = c; out = nil; into = part; }
+                }
+                if (far) continue;
+                for (YTMUPlaylistItem *old in mine) {
+                    if ((part.kind == 0 && c.discovery != old.discovery) || r->fit > old.fit) continue;
+                    if (by >= most && ![a isEqualToString:[self artistKeyOf:old]]) continue;
+                    double cost = fabs(off - secs + [self secondsOf:old]) + 40 * MAX(0, old.score - r->score) + ([kept containsObject:old] ? 25 : 0);
+                    if (cost < best) { best = cost; in = c; out = old; into = part; }
+                }
+            }
+            if (off < 0) for (YTMUPlaylistItem *old in mine) {
+                double cost = (far ? 0 : fabs(off + [self secondsOf:old])) + 40 * (old.score - worst) - 15 * old.fit + 60 * MAX(0, -ahead) + ([kept containsObject:old] ? 25 : 0);
+                if (cost < best) { best = cost; out = old; in = nil; into = part; }
+            }
+        }
+        if (!in && !out) break;
+        if (out) { total -= [self secondsOf:out]; [self remove:out from:pick]; }
+        if (in) { total += [self secondsOf:in]; [self add:in to:pick part:into]; }
+    }
 }
 
 // The most new songs a playlist has: the share asked for, else 40%.
 - (double)newShare {
-    return Everywhere(self.query) ? (self.query.discovery > 0 ? self.query.discovery : 0.4) : 0;
+    return Everywhere(self.asked) ? (self.asked.discovery > 0 ? self.asked.discovery : 0.4) : 0;
 }
 
 // Which new songs are in: walking both lists best first by how well they fit the request, a new
@@ -1393,7 +2027,7 @@ static BOOL SoundsClassic(NSString *prompt) {
     }
     [own sortUsingComparator:byMatch];
     [fresh sortUsingComparator:byMatch];
-    NSUInteger cap = (NSUInteger)llround(self.query.count * [self newShare]);
+    NSUInteger cap = (NSUInteger)llround(self.part.songs * [self newShare]);
     NSMutableSet<YTMUPlaylistItem *> *in = [NSMutableSet set];
     NSUInteger i = 0, j = 0;
     while (slots-- > 0) {
@@ -1404,19 +2038,71 @@ static BOOL SoundsClassic(NSString *prompt) {
     return in;
 }
 
-- (NSString *)noteFor:(NSUInteger)got asked:(NSUInteger)asked level:(YTMUFit)level {
+static NSString *Songs(NSUInteger n) { return n == 1 ? @"1 song" : [NSString stringWithFormat:@"%lu songs", (unsigned long)n]; }
+
+static NSString *Lasting(double seconds) {
+    long m = lround(seconds / 60);
+    return m < 60 ? [NSString stringWithFormat:@"%ld min", m] : m % 60 ? [NSString stringWithFormat:@"%ld h %ld min", m / 60, m % 60] : [NSString stringWithFormat:@"%ld h", m / 60];
+}
+
+// What the list lacks of what was asked, in a sentence or two; nil when it has it all.
+- (NSString *)noteFor:(NSArray<YTMUPlaylistItem *> *)items {
     YTMUVibeQuery *q = self.query;
-    if (got >= asked) return level >= YTMUFitLoosened ? @"Loosened the mood limits a little to fill the playlist." : nil;
-    if (!Everywhere(q)) {
-        NSString *where = WhereText(q.sources);
-        if (!got) return self.refining
-            ? [NSString stringWithFormat:@"Nothing in %@ fits that. Type “look everywhere” to look on all of YouTube Music.", where]
-            : [NSString stringWithFormat:@"Nothing in %@ fits this. Pick Everywhere to look on all of YouTube Music.", where];
-        return [NSString stringWithFormat:@"Only %lu %@ in %@ %@ this. Type “look everywhere” to add new ones from all of YouTube Music.",
-                (unsigned long)got, got == 1 ? @"song" : @"songs", where, got == 1 ? @"fits" : @"fit"];
+    NSUInteger got = items.count, asked = [self wantedSongs];
+    BOOL everywhere = Everywhere(q);
+    double seconds = 0;
+    for (YTMUPlaylistItem *it in items) seconds += [self secondsOf:it];
+    BOOL short_ = q.minutes > 0 ? seconds < q.minutes * 60.0 - 90 : got < asked;
+    NSString *where = WhereText(q.sources), *look = everywhere ? @"" : @" Type “look everywhere” to add new ones from all of YouTube Music.";
+    if (!got) {
+        if (everywhere) return @"Couldn't find songs that fit all of this. Try asking for fewer things at once.";
+        return self.refining ? [NSString stringWithFormat:@"Nothing in %@ fits that. Type “look everywhere” to look on all of YouTube Music.", where]
+                             : [NSString stringWithFormat:@"Nothing in %@ fits this. Pick Everywhere to look on all of YouTube Music.", where];
     }
-    if (!got) return @"Couldn't find songs that fit all of this. Try asking for fewer things at once.";
-    return [NSString stringWithFormat:@"Only %lu %@ everything you asked for.", (unsigned long)got, got == 1 ? @"song fits" : @"songs fit"];
+    NSMutableArray<NSString *> *notes = [NSMutableArray array];
+    BOOL exact = YES;
+    for (YTMUPlaylistItem *it in items) if (it.fit >= YTMUFitClose) exact = NO;
+    if (short_) {
+        NSMutableArray *lacking = [NSMutableArray array];
+        if (q.shares.count > 1) for (NSUInteger j = 0; j < q.shares.count; j++) {
+            NSUInteger has = 0, wants = 0;
+            NSString *name = nil;
+            for (YTMUListPart *part in self.parts) if (part.share == j) { has += part.got; wants += part.songs; name = part.name; }
+            if (name && has < wants) [lacking addObject:[NSString stringWithFormat:@"%lu of the %lu %@ songs", (unsigned long)has, (unsigned long)wants, name]];
+        }
+        if (lacking.count) [notes addObject:[NSString stringWithFormat:@"Found only %@ for this mix.%@", [lacking componentsJoinedByString:@" and "], look]];
+        else if (q.perArtist > 0) [notes addObject:[NSString stringWithFormat:@"Only %@: that's %@ from every artist that fits.%@", Songs(got), q.perArtist == 1 ? @"one" : [NSString stringWithFormat:@"%ld", (long)q.perArtist], look]];
+        else if (q.minutes > 0) [notes addObject:[NSString stringWithFormat:@"Only %@ (%@) %@.%@", Songs(got), Lasting(seconds), !exact ? (got == 1 ? @"comes close" : @"fit or come close") : got == 1 ? @"fits everything you asked for" : @"fit everything you asked for", look]];
+        else if (everywhere) [notes addObject:[NSString stringWithFormat:@"Only %@ %@.", Songs(got), !exact ? (got == 1 ? @"comes close" : @"fit or come close") : got == 1 ? @"fits everything you asked for" : @"fit everything you asked for"]];
+        else [notes addObject:[NSString stringWithFormat:@"Only %@ in %@ %@ this.%@", Songs(got), where, got == 1 ? @"fits" : @"fit", look]];
+    }
+    // What's a little off, and what couldn't be checked, said as it is.
+    NSCountedSet<NSString *> *offs = [NSCountedSet set], *open = [NSCountedSet set], *maybe = [NSCountedSet set];
+    NSUInteger loose = 0;
+    for (YTMUPlaylistItem *it in items) {
+        if (it.fit < YTMUFitUnchecked || !it.off.length) continue;
+        if ([it.off hasPrefix:@"?"]) { [open addObject:[it.off substringFromIndex:1]]; continue; }
+        if ([it.off hasPrefix:@"~"]) {
+            NSString *what = [it.off substringFromIndex:1];
+            // Maybe not even jazz is maybe not bebop: said once.
+            [maybe addObject:q.styles.count && [q.genres containsObject:what] ? q.styles[0] : what];
+            continue;
+        }
+        if (it.fit >= YTMUFitClose) { [offs addObject:it.off]; if (it.fit >= YTMUFitLoosened) loose++; }
+    }
+    NSString *most = nil;
+    NSUInteger all = 0;
+    for (NSString *o in offs) { all += [offs countForObject:o]; if (!most || [offs countForObject:o] > [offs countForObject:most]) most = o; }
+    if (loose || all > got / 5) {
+        NSUInteger n = [offs countForObject:most];
+        [notes addObject:[NSString stringWithFormat:@"%lu %@ %@%@%@.", (unsigned long)n, n == 1 ? @"is" : @"are", [most hasSuffix:@"than you asked"] ? @"a little " : @"", most, all > n ? [NSString stringWithFormat:@", %lu more a bit off too", (unsigned long)(all - n)] : @""]];
+    }
+    for (NSString *o in maybe) [notes addObject:[NSString stringWithFormat:@"Couldn't tell whether %@ %@ really %@.", Songs([maybe countForObject:o]), [maybe countForObject:o] == 1 ? @"is" : @"are", o]];
+    for (NSString *o in open) {
+        NSUInteger n = [open countForObject:o];
+        if ([o isEqualToString:@"clean"] || n > got / 4) [notes addObject:[NSString stringWithFormat:@"Couldn't check whether %@ %@ %@.", Songs(n), n == 1 ? @"is" : @"are", o]];
+    }
+    return notes.count ? [notes componentsJoinedByString:@" "] : nil;
 }
 
 #pragma mark - Sequencing
@@ -1449,17 +2135,65 @@ static double KeyCost(YTMUSongFeatures *a, YTMUSongFeatures *b) {
 // follow another well.
 static const double kMixWeight = 1.5;
 static const double kSoundWeight = 0.5;
+static const double kTurnWeight = 0.7;
 static const double kBlend = 0.5; // the chance from which a change counts as a mix
+
+// Energy in the stage at hand, sloping from the stage before to the one after.
+- (double)targetEnergyAt:(NSUInteger)i of:(NSUInteger)n stage:(NSUInteger)stage {
+    double (^level)(NSInteger) = ^double(NSInteger s) {
+        for (YTMUListPart *part in self.parts) if ((NSInteger)part.stage == s) return part.query.energy;
+        return -1;
+    };
+    double here = level(stage), before = level((NSInteger)stage - 1), after = level(stage + 1), x = n > 1 ? (double)i / (n - 1) : 0.5;
+    if (here < 0) return -1;
+    double from = before >= 0 ? here - (here - before) / 5 : here, to = after >= 0 ? here + (after - here) / 5 : here;
+    return from + (to - from) * x;
+}
+
+// The whole list in order: stage after stage, a long one in runs of songs.
+- (NSArray<YTMUPlaylistItem *> *)arranged:(NSArray<YTMUPlaylistItem *> *)items {
+    static const NSUInteger kRun = 50;
+    NSUInteger stages = 1;
+    for (YTMUListPart *part in self.parts) stages = MAX(stages, part.stage + 1);
+    if (stages == 1 && items.count <= kRun * 3 / 2) return [self sequence:items];
+    NSMutableArray<YTMUPlaylistItem *> *out = [NSMutableArray arrayWithCapacity:items.count];
+    for (NSUInteger stage = 0; stage < stages; stage++) {
+        NSMutableDictionary<NSNumber *, NSMutableArray *> *byPart = [NSMutableDictionary dictionary];
+        NSUInteger n = 0;
+        for (YTMUPlaylistItem *it in items) {
+            if (it.part < self.parts.count && self.parts[it.part].stage != stage) continue;
+            if (!byPart[@(it.part)]) byPart[@(it.part)] = [NSMutableArray array];
+            [byPart[@(it.part)] addObject:it];
+            n++;
+        }
+        // The best matches in the first run, and in each run as much of every part.
+        NSUInteger runs = MAX((NSUInteger)1, (n + kRun / 2) / kRun);
+        for (NSMutableArray *a in byPart.allValues) [a sortUsingComparator:^NSComparisonResult(YTMUPlaylistItem *x, YTMUPlaylistItem *y) {
+            return x.score > y.score ? NSOrderedAscending : x.score < y.score ? NSOrderedDescending : NSOrderedSame;
+        }];
+        for (NSUInteger r = 0; r < runs; r++) {
+            NSMutableArray *some = [NSMutableArray array];
+            for (NSMutableArray *a in byPart.allValues) [some addObjectsFromArray:[a subarrayWithRange:NSMakeRange(a.count * r / runs, a.count * (r + 1) / runs - a.count * r / runs)]];
+            [out addObjectsFromArray:[self sequence:some after:out.lastObject stage:stages > 1 ? (NSInteger)stage : -1]];
+        }
+    }
+    return out;
+}
 
 // Orders songs so that as many changes as possible can be mixes, songs that sound alike sit
 // together, keys fit, energy moves smoothly along the chosen arc, the opening is strong, and
 // the same artist never plays twice in a row.
 - (NSArray<YTMUPlaylistItem *> *)sequence:(NSArray<YTMUPlaylistItem *> *)items {
+    return [self sequence:items after:nil stage:-1];
+}
+
+// One stage of them (-1: the whole list), after the last song of the one before.
+- (NSArray<YTMUPlaylistItem *> *)sequence:(NSArray<YTMUPlaylistItem *> *)items after:(YTMUPlaylistItem *)last stage:(NSInteger)stage {
     NSUInteger n = items.count;
-    if (n < 3) return items;
+    if (n < 2 || (n < 3 && !last)) return items;
     double base = 0, lo = DBL_MAX, hi = -DBL_MAX;
     for (YTMUPlaylistItem *it in items) {
-        base += EnergyOf(it.features) / n;
+        base += YTMUEnergyOf(it.features) / n;
         lo = MIN(lo, it.score); hi = MAX(hi, it.score);
     }
     if (self.query.energy >= 0) base = (base + self.query.energy) / 2;
@@ -1486,15 +2220,20 @@ static const double kBlend = 0.5; // the chance from which a change counts as a 
                 if (a == b) continue;
                 YTMUSongFeatures *g = items[b].features;
                 double v = alike[a * n + b];
-                double cost = kMixWeight * (1 - YTMUMixChance(f, g)) + KeyCost(f, g) + fabs(EnergyOf(g) - EnergyOf(f));
+                double cost = kMixWeight * (1 - YTMUMixChance(f, g)) + KeyCost(f, g) + fabs(YTMUEnergyOf(g) - YTMUEnergyOf(f));
                 cost += kSoundWeight * (isnan(v) || most <= least ? 0.5 : 1 - (v - least) / (most - least));
-                if (fabs(ValenceOf(g) - ValenceOf(f)) > 0.4) cost += 0.3;
+                if (fabs(YTMUValenceOf(g) - YTMUValenceOf(f)) > 0.4) cost += 0.3;
+                if (items[a].part == items[b].part && self.query.shares.count > 1) cost += kTurnWeight; // the kinds asked for take turns
                 follow[a * n + b] = cost;
             }
             // Along the arc, opening with the strongest matches.
             double strong = hi > lo ? (items[a].score - lo) / (hi - lo) : 0;
-            for (NSUInteger p = 0; p < n; p++)
-                place[a * n + p] = 2.0 * fabs(EnergyOf(f) - [self targetEnergyAt:p of:n base:base]) - (p < 3 ? 0.6 - 0.2 * p : 0) * strong;
+            for (NSUInteger p = 0; p < n; p++) {
+                double target = stage < 0 ? -1 : [self targetEnergyAt:p of:n stage:(NSUInteger)stage];
+                if (target < 0) target = stage < 0 ? [self targetEnergyAt:p of:n base:base] : base;
+                place[a * n + p] = 2.0 * fabs(YTMUEnergyOf(f) - target) - (p < 3 && !last ? 0.6 - 0.2 * p : 0) * strong;
+            }
+            if (last) place[a * n] += SameArtist(last, items[a]) ? 100 : kMixWeight * (1 - YTMUMixChance(last.features, f)) + KeyCost(last.features, f);
         }
         ready = mx_order((int)n, follow, place, artist, order) == 0;
     }
@@ -1515,49 +2254,73 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
 // itself. Never one in `kept`, nor in a list of their favourites: that's what those are.
 - (NSArray<YTMUPlaylistItem *> *)mended:(NSArray<YTMUPlaylistItem *> *)items keeping:(NSArray<YTMUPlaylistItem *> *)kept {
     if (items.count < 3 || self.query.favorites) return items;
-    BOOL hear = [self mustHearNewSongs];
     NSMutableArray<YTMUPlaylistItem *> *list = [items mutableCopy];
     NSMutableSet<NSString *> *used = [NSMutableSet set];
     NSCountedSet<NSString *> *byArtist = [NSCountedSet set];
-    double lowest = DBL_MAX;
     for (YTMUPlaylistItem *it in list) {
         [used addObject:it.track.videoId ?: @""];
         [byArtist addObject:[self artistKeyOf:it] ?: @""];
-        lowest = MIN(lowest, it.score);
     }
     NSUInteger most = [self mostPerArtist:items.count];
-    NSMutableArray<YTMUPlaylistItem *> *spare = [NSMutableArray array];
-    for (YTMUPlaylistItem *c in [self ranked])
-        if (c.score > lowest - 2 * kMixWorth && ![used containsObject:c.track.videoId] && ![self.dropped containsObject:c.track.videoId] && [self canJoin:c hear:hear])
-            [spare addObject:c];
+    // For each part, the songs that were nearly picked for it.
+    NSMutableArray<NSMutableArray<YTMUPlaylistItem *> *> *spares = [NSMutableArray array];
+    for (YTMUListPart *part in self.parts) {
+        double lowest = DBL_MAX;
+        [self settle:list];
+        for (YTMUPlaylistItem *it in list) if (it.part == part.number) lowest = MIN(lowest, it.score);
+        [self enter:part];
+        BOOL hear = [self mustHearNewSongs];
+        NSMutableArray<YTMUPlaylistItem *> *spare = [NSMutableArray array];
+        for (YTMUPlaylistItem *c in [self ranked])
+            if (c.score > lowest - 2 * kMixWorth && ![used containsObject:c.track.videoId] && ![self.dropped containsObject:c.track.videoId] && [self canJoin:c hear:hear])
+                [spare addObject:c];
+        [spares addObject:spare];
+    }
+    [self settle:list];
+    double longer = 0; // how much longer the swaps made the list
     NSUInteger changed = 0;
-    for (; changed < MAX((NSUInteger)1, items.count / 5) && spare.count; changed++) {
+    for (; changed < MAX((NSUInteger)1, items.count / 5); changed++) {
         double best = 0;
         NSUInteger at = NSNotFound;
         YTMUPlaylistItem *instead = nil;
         for (NSUInteger i = 0; i < list.count; i++) {
             YTMUPlaylistItem *old = list[i], *prev = i ? list[i - 1] : nil, *next = i + 1 < list.count ? list[i + 1] : nil;
-            if ([kept containsObject:old]) continue;
+            if ([kept containsObject:old] || old.part >= spares.count) continue;
             double now = ChancesAround(old, prev, next);
             if ((prev ? 1 : 0) + (next ? 1 : 0) - now < kBlend) continue; // it mixes as it is
-            for (YTMUPlaylistItem *c in spare) {
-                if (c.fit > old.fit || c.discovery != old.discovery || SameArtist(c, prev) || SameArtist(c, next)) continue;
+            for (YTMUPlaylistItem *c in spares[old.part]) {
+                const YTMUResult *r = ResultIn(self.parts[old.part], c);
+                if (!r || r->fit > old.fit || c.discovery != old.discovery || SameArtist(c, prev) || SameArtist(c, next)) continue;
                 NSString *a = [self artistKeyOf:c] ?: @"";
                 if (a.length && ![a isEqualToString:[self artistKeyOf:old]] &&
-                    [byArtist countForObject:a] >= (!self.wanted.count && [self.seedArtists containsObject:a] ? 2 : most)) continue;
+                    [byArtist countForObject:a] >= (!self.wanted.count && [self.seedArtists containsObject:a] ? MIN((NSUInteger)2, most) : most)) continue;
+                if (self.query.minutes > 0 && fabs(longer + [self secondsOf:c] - [self secondsOf:old]) > 30) continue;
                 double more = ChancesAround(c, prev, next) - now;
                 if (more < kBlend) continue;
-                double gain = kMixWorth * more - (old.score - c.score) - 0.1 * fabs(EnergyOf(c.features) - EnergyOf(old.features));
+                double gain = kMixWorth * more - (old.score - r->score) - 0.1 * fabs(YTMUEnergyOf(c.features) - YTMUEnergyOf(old.features));
                 if (gain > best) { best = gain; at = i; instead = c; }
             }
         }
         if (!instead) break;
         [byArtist removeObject:[self artistKeyOf:list[at]] ?: @""];
         [byArtist addObject:[self artistKeyOf:instead] ?: @""];
-        [spare removeObject:instead];
-        list[at] = instead;
+        for (NSMutableArray *spare in spares) [spare removeObjectIdenticalTo:instead];
+        longer += [self secondsOf:instead] - [self secondsOf:list[at]];
+        [self put:instead at:at in:list];
     }
-    return changed ? [self sequence:list] : items;
+    return changed ? [self arranged:list] : items;
+}
+
+// A song takes the place of another, in the part that one was picked for.
+- (void)put:(YTMUPlaylistItem *)it at:(NSUInteger)index in:(NSMutableArray<YTMUPlaylistItem *> *)list {
+    NSUInteger part = list[index].part;
+    it.part = part;
+    if (part < self.parts.count) {
+        [self take:it as:self.parts[part]];
+        [self rulesOf:self.parts[part]];
+        it.why = [self whyOf:it];
+    }
+    list[index] = it;
 }
 
 // Measures the real speed of songs it isn't known of, for the order: heard in their previews, so
@@ -1571,7 +2334,7 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
 
 // In the order they'll play.
 - (NSArray<YTMUPlaylistItem *> *)ordered:(NSArray<YTMUPlaylistItem *> *)chosen keeping:(NSArray<YTMUPlaylistItem *> *)kept {
-    NSArray<YTMUPlaylistItem *> *out = [self mended:[self sequence:chosen] keeping:kept];
+    NSArray<YTMUPlaylistItem *> *out = [self mended:[self arranged:chosen] keeping:kept];
     NSUInteger measured = 0, lookedUp = 0;
     for (YTMUPlaylistItem *it in out) {
         if (it.features.speedDone) measured++;
@@ -1595,6 +2358,9 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
     NSMutableSet *used = [NSMutableSet set];
     for (YTMUPlaylistItem *it in items) [used addObject:it.track.videoId ?: @""];
     YTMUPlaylistItem *old = items[index];
+    YTMUListPart *part = self.parts[old.part < self.parts.count ? old.part : 0];
+    [self enter:part];
+    NSUInteger ofArtist = 0;
     YTMUPlaylistItem *prev = index > 0 ? items[index - 1] : nil, *next = index + 1 < items.count ? items[index + 1] : nil;
     YTMUPlaylistItem *best = nil; double bestCost = DBL_MAX;
     NSUInteger looked = 0;
@@ -1602,10 +2368,17 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
     for (YTMUPlaylistItem *c in [self ranked]) {
         if ([used containsObject:c.track.videoId] || [self.dropped containsObject:c.track.videoId] || ![self canJoin:c hear:hear]) continue;
         if (SameArtist(c, prev) || SameArtist(c, next) || (!self.wanted.count && SameArtist(c, old))) continue;
-        double cost = -c.score + 0.8 * fabs(EnergyOf(c.features) - EnergyOf(old.features)) + 0.3 * c.fit - kMixWorth * ChancesAround(c, prev, next);
+        if (self.query.perArtist > 0) {
+            ofArtist = 0;
+            for (YTMUPlaylistItem *it in items) if (it != old && SameArtist(it, c)) ofArtist++;
+            if ((NSInteger)ofArtist >= self.query.perArtist) continue;
+        }
+        double cost = -c.score + 0.8 * fabs(YTMUEnergyOf(c.features) - YTMUEnergyOf(old.features)) + 0.3 * c.fit - kMixWorth * ChancesAround(c, prev, next);
+        if (self.query.minutes > 0) cost += fabs([self secondsOf:c] - [self secondsOf:old]) / 120; // the list stays as long
         if (cost < bestCost) { bestCost = cost; best = c; }
         if (++looked >= 40) break; // only the strong matches
     }
+    [self settle:items];
     return best;
 }
 
@@ -1615,7 +2388,7 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
     if (!r) return items;
     [self dropItem:items[index]];
     NSMutableArray *m = [items mutableCopy];
-    m[index] = r;
+    [self put:r at:index in:m];
     return m;
 }
 
@@ -1647,7 +2420,7 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
         YTMUPlaylistItem *rep = [self replacementFor:i in:list];
         if (!rep) continue;
         [self dropItem:list[i]];
-        list[i] = rep;
+        [self put:rep at:i in:list];
         swapped++;
     }
     NSArray *removals = [[NSSet setWithArray:r.removePositions ?: @[]].allObjects sortedArrayUsingSelector:@selector(compare:)];
@@ -1663,7 +2436,7 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
     if (r.queryChanged) {
         YTMUVibeQuery *old = self.query;
         // A removal shortens the playlist instead of refilling it, unless a new length was asked for.
-        if (removedByPosition && r.query.count == old.count) r.query.count = MAX((NSUInteger)1, MIN(r.query.count, list.count));
+        if (removedByPosition && r.query.count == old.count && !r.query.minutes) r.query.count = MAX((NSUInteger)1, MIN(r.query.count, list.count));
         BOOL sourcesChanged = old.sources != r.query.sources;
         [self setQueryAndVector:r.query];
         if (progress) progress(@"Updating your playlist…", 0.05);
@@ -1676,32 +2449,39 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
         [self score];
         if (progress) progress(@"Putting it together…", 0.92);
 
-        NSUInteger count = r.query.count;
-        YTMUFit level = YTMUFitYes;
-        NSArray<YTMUPlaylistItem *> *fresh = [self select:count startingWith:@[] level:&level];
+        NSArray<YTMUPlaylistItem *> *fresh = [self pickKeeping:@[]];
+        // Too few: look further, as when a list is made.
+        NSArray<YTMUListPart *> *lacking = Everywhere(self.query) ? [self partsLacking:fresh] : @[];
+        if (lacking.count) {
+            [self runSearches:progress from:0.88 to:0.9 parts:lacking more:YES];
+            [self score];
+            [self lookUpLikely:progress from:0.9 to:0.92 seconds:7];
+            [self score];
+            fresh = [self pickKeeping:@[]];
+        }
         NSMutableSet *freshIds = [NSMutableSet set];
-        for (YTMUPlaylistItem *it in fresh) [freshIds addObject:it.track.videoId ?: @""];
-        NSArray<YTMUPlaylistItem *> *ranked = [self ranked];
-        double threshold = ranked.count ? ranked[MIN(ranked.count - 1, count * 3 / 2)].score : 0;
-        // Keep songs that still fit and are still among the better matches; replace the rest.
+        YTMUFit level = YTMUFitUnchecked;
+        for (YTMUPlaylistItem *it in fresh) { [freshIds addObject:it.track.videoId ?: @""]; level = MAX(level, it.fit); }
+        // Keep songs that still fit and are still among the better matches of a part; replace the rest.
         NSMutableArray<YTMUPlaylistItem *> *keep = [NSMutableArray array];
-        for (YTMUPlaylistItem *it in list) {
-            if (it.fit <= level && (it.score >= threshold || [freshIds containsObject:it.track.videoId])) [keep addObject:it];
-            else dropped++;
+        for (YTMUPlaylistItem *it in list) if ([freshIds containsObject:it.track.videoId]) [keep addObject:it];
+        for (YTMUListPart *part in self.parts) {
+            [self enter:part];
+            NSArray<YTMUPlaylistItem *> *ranked = [self ranked];
+            double threshold = ranked.count ? ranked[MIN(ranked.count - 1, part.songs * 3 / 2)].score : 0;
+            for (YTMUPlaylistItem *it in list) if (it.fit <= level && it.score >= threshold && ![keep containsObject:it]) [keep addObject:it];
         }
-        if (keep.count > count) {
-            [keep sortUsingComparator:^NSComparisonResult(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
-                return a.score > b.score ? NSOrderedAscending : a.score < b.score ? NSOrderedDescending : NSOrderedSame;
-            }];
-            dropped += keep.count - count;
-            [keep removeObjectsInRange:NSMakeRange(count, keep.count - count)];
-        }
-        NSArray<YTMUPlaylistItem *> *chosen = [self select:count startingWith:keep level:&level];
-        filled = chosen.count - keep.count;
+        // The best of them, when there are more than the list is to have.
+        NSArray *chosen = [self pickKeeping:[keep sortedArrayUsingComparator:^NSComparisonResult(YTMUPlaylistItem *a, YTMUPlaylistItem *b) {
+            return a.score > b.score ? NSOrderedAscending : a.score < b.score ? NSOrderedDescending : NSOrderedSame;
+        }]];
+        NSUInteger stayed = 0;
+        for (YTMUPlaylistItem *it in list) if ([chosen containsObject:it]) stayed++;
+        dropped = list.count - stayed;
+        filled = chosen.count - stayed;
         [self measureSpeeds:chosen seconds:5 progress:progress from:0.92 to:0.97];
         list = [[self ordered:chosen keeping:keep] mutableCopy];
-        self.lastLevel = level;
-        self.shortfallNote = [self noteFor:list.count asked:count level:level];
+        self.shortfallNote = [self noteFor:list];
         if (!list.count) {
             // Nothing fits the change: the playlist and the request stay as they
             // were. Returns no songs, with why in the summary.

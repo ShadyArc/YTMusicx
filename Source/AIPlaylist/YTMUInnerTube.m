@@ -15,6 +15,7 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
     if (self.recentRank) d[@"rr"] = @(self.recentRank);
     if (self.replayRank) d[@"rp"] = @(self.replayRank);
     if (self.kind) d[@"k"] = self.kind;
+    if (self.markedExplicit) d[@"x"] = @1;
     if (self.likedRank) d[@"lr"] = @(self.likedRank);
     if (self.likedSince > 0) d[@"ls"] = @(self.likedSince);
     if (self.unlikedAt > 0) d[@"ul"] = @(self.unlikedAt);
@@ -30,6 +31,7 @@ NSString *const YTMUInnerTubeErrorDomain = @"YTMUInnerTube";
     if ([dict[@"rr"] isKindOfClass:[NSNumber class]]) t.recentRank = [dict[@"rr"] unsignedIntegerValue];
     if ([dict[@"rp"] isKindOfClass:[NSNumber class]]) t.replayRank = [dict[@"rp"] unsignedIntegerValue];
     if ([dict[@"k"] isKindOfClass:[NSString class]]) t.kind = dict[@"k"];
+    if ([dict[@"x"] isKindOfClass:[NSNumber class]]) t.markedExplicit = [dict[@"x"] boolValue];
     if ([dict[@"lr"] isKindOfClass:[NSNumber class]]) t.likedRank = [dict[@"lr"] unsignedIntegerValue];
     if ([dict[@"ls"] isKindOfClass:[NSNumber class]]) t.likedSince = [dict[@"ls"] doubleValue];
     if ([dict[@"ul"] isKindOfClass:[NSNumber class]]) t.unlikedAt = [dict[@"ul"] doubleValue];
@@ -528,6 +530,19 @@ static NSString *YTMUKindOf(id node, int depth) {
     return nil;
 }
 
+// Whether it's marked with an E (outside the menu).
+static BOOL YTMUMarkedExplicit(id node, int depth) {
+    if (depth > 12) return NO;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        id icon = node[@"iconType"];
+        if ([icon isKindOfClass:[NSString class]] && [icon isEqualToString:@"MUSIC_EXPLICIT_BADGE"]) return YES;
+        for (NSString *key in node) if (![key isEqualToString:@"menu"] && YTMUMarkedExplicit(node[key], depth + 1)) return YES;
+    } else if ([node isKindOfClass:[NSArray class]]) {
+        for (id v in node) if (YTMUMarkedExplicit(v, depth + 1)) return YES;
+    }
+    return NO;
+}
+
 // Builds one track from a list-item renderer, title first then artist info.
 static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source) {
     NSString *videoId = YTMUFindVideoId(renderer, 0);
@@ -569,6 +584,7 @@ static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source
     track.source = source;
     track.duration = duration;
     track.kind = YTMUKindOf(renderer, 0);
+    track.markedExplicit = YTMUMarkedExplicit(renderer, 0);
     return track;
 }
 
@@ -878,7 +894,17 @@ static BOOL gSongsFilterRejected = NO;
     if (!gSongsFilterRejected) {
         NSError *e = nil;
         NSDictionary *json = [self post:@"search" body:@{@"query": query, @"params": kSongsOnlyParams} error:&e];
-        if (json) YTMUWalk(json, @"discovery", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
+        if (json) {
+            // On to the next pages when much more is wanted than one has.
+            NSMutableDictionary *seen = [NSMutableDictionary dictionary];
+            for (int page = 0; json; page++) {
+                NSMutableArray<NSString *> *next = [NSMutableArray array];
+                NSUInteger before = tracks.count;
+                YTMUWalk(json, @"discovery", tracks, seen, next, 0);
+                if (page >= 3 || !next.count || tracks.count == before || tracks.count + 8 >= limit) break;
+                json = [self post:@"search" body:@{@"continuation": next[0]} error:nil];
+            }
+        }
         else if (e.code == 400) gSongsFilterRejected = YES; // this app version doesn't take the filter: search without it
         else { if (error) *error = e; return nil; }
     }

@@ -116,7 +116,7 @@ static int KindRank(YTMUTrack *t) {
             if (p > bestPlays || (p == bestPlays && KindRank(t) > KindRank(best))) { best = t; bestPlays = p; }
         }
         YTMUTrack *m = [YTMUTrack new];
-        m.videoId = best.videoId; m.title = best.title; m.artist = best.artist; m.kind = best.kind;
+        m.videoId = best.videoId; m.title = best.title; m.artist = best.artist; m.kind = best.kind; m.markedExplicit = best.markedExplicit;
         m.source = best.source; m.duration = best.duration;
         NSMutableArray<NSString *> *others = [NSMutableArray array];
         for (YTMUTrack *t in g) {
