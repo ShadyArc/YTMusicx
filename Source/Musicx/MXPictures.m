@@ -169,6 +169,12 @@ static NSString *Cover(NSString *videoId) { return [NSString stringWithFormat:@"
     if (videoId.length) [self load:Cover(videoId) for:wanted failed:nil];
 }
 
+- (void)showLink:(NSString *)link {
+    NSString *wanted = [@"link " stringByAppendingString:link ?: @""];
+    [self start:wanted];
+    if (link.length) [self load:link for:wanted failed:nil];
+}
+
 - (void)showArtist:(NSString *)name song:(NSString *)videoId {
     NSString *wanted = [@"artist " stringByAppendingString:name ?: @""];
     [self start:wanted];

@@ -1,5 +1,8 @@
 #import <UIKit/UIKit.h>
 
+// Another song is on: +playingId. On the main thread.
+static NSString *const MXPlayingChangedNotification = @"MusicxPlayingChanged";
+
 // Plays the studio's songs in YouTube Music's own player, without saving anything.
 //
 // Musicx's screens are closed first, because a play command sent from a screen

@@ -29,6 +29,7 @@
 // A finished playlist's request with other settings: the words of what's gone go too, so nothing reads it
 // back in. Reads the request once for every word: not on the main thread.
 + (YTMUVibeQuery *)change:(YTMUVibeQuery *)query with:(NSDictionary *)settings;
++ (NSString *)lengthOf:(NSInteger)minutes; // "45 min", "1 hour", "1 h 15 min"
 + (NSString *)whatChanged:(YTMUVibeQuery *)old to:(YTMUVibeQuery *)now; // "1 hour, without “Gym”"; nil when nothing shows
 + (NSString *)alsoSay:(YTMUVibeQuery *)query;                             // "no remixes, only 2020s, female vocals": what it doesn't say; nil when that's nothing
 // Under a finished list: @[@"Make it 1 hour", what that says], …; and what it is: "14 songs · 48 min · Gym".

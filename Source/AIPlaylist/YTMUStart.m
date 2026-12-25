@@ -5,12 +5,13 @@ static const NSUInteger kLeast = 5, kMost = 30; // songs of one
 
 @interface YTMUStart ()
 @property (nonatomic, readwrite) YTMUStartKind kind;
-@property (nonatomic, copy, readwrite) NSString *name, *note, *title, *words;
+@property (nonatomic, copy, readwrite) NSString *name, *note, *words;
 @property (nonatomic, copy, readwrite) NSArray<YTMUTrack *> *songs;
 @property (nonatomic, readwrite) YTMUDayPart dayPart;
 @property (nonatomic, readwrite) YTMUFromAct act;
 @property (nonatomic, readwrite) NSUInteger more;
 @property (nonatomic, copy, readwrite) NSString *playlist;
+@property (nonatomic, copy, readwrite) YTMUVibeQuery *(^reads)(NSUInteger, BOOL *);
 @property (nonatomic, copy) NSArray<NSString *> *artists; // or the song, for YTMUStartSong
 @end
 
@@ -124,6 +125,49 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
     @"|(?:the|this)\\s+(?:(?:song|track|one|tune|music)\\s+)?(?:(?:that\\s+is|that'?s|which\\s+is|i'?m|i\\s+am)\\s+)?(?:(?:right\\s+)?now\\s+|currently\\s+)?(?:playing|listening\\s+to|on)(?!\\s+(?:cards|games?|a\\s+lot))(?:\\s+(?:right\\s+)?now|\\s+at\\s+the\\s+moment)?"
     @"|what(?:'?s|\\s+is|\\s+i'?m|\\s+i\\s+am)\\s+(?:(?:right\\s+)?now\\s+|currently\\s+)?(?:playing|listening\\s+to|on)(?!\\s+(?:a\\s+lot|lately|recently|most))(?:\\s+(?:right\\s+)?now|\\s+at\\s+the\\s+moment)?"
     @"|the\\s+current\\s+(?:song|track|one))(?!\\w)(?!\\s*:)";
+
++ (YTMUStart *)made:(NSString *)title reads:(YTMUVibeQuery *(^)(NSUInteger, BOOL *))reads {
+    YTMUStart *s = [self kind:YTMUStartMade name:title note:nil title:title];
+    s.reads = reads;
+    return s;
+}
+
+#pragma mark - The start screen
+
++ (NSString *)captionFor:(NSUInteger)sources newShare:(double)share {
+    BOOL liked = sources & YTMULibrarySourceLiked, played = sources & YTMULibrarySourceHistory, some = sources & YTMULibrarySourceEverywhere;
+    long percent = lround(share * 100);
+    if (some && ((!liked && !played) || percent >= 100)) return @"Only new songs, none you have liked or played.";
+    if (some) return [NSString stringWithFormat:@"Your %@ songs, plus about %ld%% new.", liked && played ? @"liked and played" : liked ? @"liked" : @"played", percent];
+    return liked && played ? @"Songs you liked or played." : liked ? @"Only songs you liked." : played ? @"Only songs you have played." : @"Pick at least one.";
+}
+
++ (NSArray<NSArray<NSString *> *> *)ideasAt:(NSInteger)hour {
+    NSArray *forgotten = @[@"Throwbacks I forgot", @"throwbacks I haven't played in a long time"], *unplayed = @[@"Songs I love but never play", @"songs I love but haven't played for a long time"];
+    if (hour >= 5 && hour < 11)
+        return @[@[@"Wake me up slowly", @"wake up music, start slow and calm, then more upbeat"], @[@"Morning coffee", @"morning coffee, soft acoustic and warm"], @[@"On the way to work", @"upbeat happy songs, 30 minutes"],
+                 @[@"Morning run", @"high energy songs for a run"], unplayed];
+    if (hour >= 11 && hour < 17)
+        return @[@[@"Deep focus", @"calm instrumental music to focus and study"], @[@"Gym", @"high energy workout songs, hype and fast"], @[@"Sunny drive", @"road trip singalongs, happy and loud"],
+                 @[@"Rainy day", @"rainy day, soft and cozy, nothing too upbeat"], forgotten];
+    if (hour >= 17 && hour < 22)
+        return @[@[@"Late night drive", @"late night drive, moody synths, steady energy"], @[@"Cooking dinner", @"cooking dinner, warm and feel good"], forgotten, unplayed, @[@"Calm before sleep", @"calm quiet songs before sleep"]];
+    return @[@[@"Late night drive", @"late night drive, moody synths, steady energy"], @[@"Party", @"party songs, danceable and upbeat"], @[@"In my feels", @"sad songs for when I'm in my feels"], unplayed,
+             @[@"Calm before sleep", @"calm quiet songs before sleep"]];
+}
+
++ (NSString *)copyOf:(NSString *)name besides:(NSArray<NSString *> *)names {
+    NSMutableSet<NSString *> *taken = [NSMutableSet set];
+    for (NSString *n in names) [taken addObject:n.lowercaseString];
+    if (![taken containsObject:name.lowercaseString]) return name;
+    // "Leg Day 2" of a "Leg Day 2" is the third.
+    NSRange number = [name rangeOfString:@" [2-9]$" options:NSRegularExpressionSearch];
+    NSString *plain = number.location == NSNotFound ? name : [name substringToIndex:number.location];
+    for (NSUInteger i = 2;; i++) {
+        NSString *next = [NSString stringWithFormat:@"%@ %lu", plain, (unsigned long)i];
+        if (![taken containsObject:next.lowercaseString]) return next;
+    }
+}
 
 + (NSString *)words:(NSString *)words playing:(YTMUTrack *)song about:(BOOL *)about {
     NSString *text = [words ?: @"" stringByReplacingOccurrencesOfString:@"\u2019" withString:@"'"];

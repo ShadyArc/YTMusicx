@@ -607,7 +607,15 @@ The owner picked all of this, in this order. Each part is pushed when it's done.
      `MXAddSongs` (songs that fit, search, a link), and their parts in `MXListViews`.
    - **To check on a phone:** the typing screen with the keyboard, dragging, the sheets on a small screen.
    - Left for 6: "Save as a copy", "Make another like this", and saving changes into the same playlist.
-5. **More ways to start:** the playing song, a playlist, blends of artists, mixes in parts.
+5. **More ways to start (built 2026-12-25, not yet seen on a phone).**
+   - `YTMUStart` is what a playlist can be made from; `YTMUMixes` holds the blend of artists and the mix
+     in parts, `YTMUFromPlaylist` what's wrong in a playlist and what a longer or cleaner one starts with.
+     The engine makes them all with `make:for:progress:` and tells which songs are surely in (`soFar`).
+   - Blends and parts are read once the library's artists are known, so their names are understood.
+   - Screens: `MXStudioStart` (the start screen's switches, tiles and ideas), `MXFromPage`, `MXBlendPage`,
+     `MXPartsPage` in the frame of `MXStartPages`, and `MXMaking` while a playlist is made.
+   - **To check on a phone:** dragging parts, the sliders, the songs dropping in, playlists of hundreds of
+     songs, and saving a very long copy (all its songs go in one request).
 6. **Keep going after saving:** reopen, change and update a playlist Musicx made. One it didn't make
    is never changed without asking first.
 

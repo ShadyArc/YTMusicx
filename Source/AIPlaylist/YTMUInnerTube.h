@@ -96,14 +96,14 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 
 + (BOOL)deletePlaylist:(NSString *)playlistId error:(NSError **)error;
 
-// Their library's playlists in a browse page: @[@{@"title", @"id"}], without Liked Music,
-// Episodes for Later, repeats or the ids in skip.
 // Every playlist in their library, for choosing one: @"title", @"id", and when YouTube Music says them
 // @"songs" (how many, a number) and @"picture" (a link). nil when it couldn't be read. Blocking.
 + (NSArray<NSDictionary<NSString *, id> *> *)theirPlaylists:(NSError **)error;
 // Its songs in its order, a song that's in it twice twice. page(n): songs read so far. Blocking.
 + (NSArray<YTMUTrack *> *)songsOfPlaylist:(NSString *)playlistId page:(void (^)(NSUInteger count))page error:(NSError **)error;
-+ (NSArray<NSDictionary<NSString *, NSString *> *> *)playlistsIn:(id)page skipping:(NSSet<NSString *> *)skip;
+// Their library's playlists in a browse page: @[@{@"title", @"id"}], without Liked Music,
+// Episodes for Later, repeats or the ids in skip.
++ (NSArray<NSDictionary<NSString *, id> *> *)playlistsIn:(id)page skipping:(NSSet<NSString *> *)skip;
 // Their playlists and the songs in each (name -> video ids), at most 30 playlists of
 // 300 songs; Musicx's own playlists are left out. Blocking.
 + (NSDictionary<NSString *, NSArray<NSString *> *> *)fetchPlaylistLabels;

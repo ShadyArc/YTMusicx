@@ -1,4 +1,5 @@
 #import "MXStudioPrivate.h"
+#import "MXStartPages.h"
 #import "MXAddSongs.h"
 #import "MXChips.h"
 #import "MXListEdit.h"
@@ -322,7 +323,7 @@ static UILabel *Centred(NSString *text, CGFloat size, UIFontWeight weight, UICol
     name.onTap = ^{ [weakSelf rename]; };
 
     NSString *line = [YTMUChips lineFor:self.shown.query songs:self.items.count seconds:self.shown.seconds];
-    UILabel *about = Centred(self.fromPlays ? [line stringByAppendingString:@" · Made from what you play"] : line, 14.5, UIFontWeightRegular, MXDream.secondaryText);
+    UILabel *about = Centred(self.madeFrom ? [NSString stringWithFormat:@"%@ · %@", line, self.madeFrom] : line, 14.5, UIFontWeightRegular, MXDream.secondaryText);
     about.numberOfLines = 3;
     MXTap *asked = [MXTap new];
     [asked hold:about top:2 side:8 bottom:4];
@@ -839,7 +840,7 @@ static UILabel *Centred(NSString *text, CGFloat size, UIFontWeight weight, UICol
     if (self.busy) return;
     [MXDream tap];
     __weak typeof(self) weakSelf = self;
-    NSString *by = self.fromPlays ? @"Made from what you play." : self.understoodBy ? [NSString stringWithFormat:@"Understood by %@. Tap anything to change it.", self.understoodBy] : @"Understood on your phone. Tap anything to change it.";
+    NSString *by = self.madeFrom ? [self.madeFrom stringByAppendingString:@"."] : self.understoodBy ? [NSString stringWithFormat:@"Understood by %@. Tap anything to change it.", self.understoodBy] : @"Understood on your phone. Tap anything to change it.";
     [[MXAskedSheet sheetFor:self.shown.query words:self.shown.query.said by:by change:^(NSDictionary *settings) {
         [weakSelf change:^NSArray *(YTMUPlaylistEngine *e, NSArray<YTMUPlaylistItem *> *items, NSString **said, YTMUProgress progress) {
             YTMUVibeQuery *was = e.query, *asked = [YTMUChips change:was with:settings];
@@ -870,7 +871,7 @@ static UILabel *Centred(NSString *text, CGFloat size, UIFontWeight weight, UICol
 
 - (void)closeListPages {
     UIViewController *open = self.presentedViewController;
-    for (Class c in @[[MXSheet class], [MXListEdit class], [MXAddSongs class], [UIAlertController class], [UIActivityViewController class]])
+    for (Class c in @[[MXSheet class], [MXListEdit class], [MXAddSongs class], [MXStartNav class], [UIAlertController class], [UIActivityViewController class]])
         if ([open isKindOfClass:c]) { [self dismissViewControllerAnimated:NO completion:nil]; return; }
 }
 

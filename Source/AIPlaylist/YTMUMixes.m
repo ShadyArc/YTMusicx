@@ -113,6 +113,10 @@ static NSString *Trimmed(NSString *s) { return [s ?: @"" stringByTrimmingCharact
 
 #pragma mark - Parts
 
+@interface YTMUMixPart ()
+- (NSString *)said;
+@end
+
 @implementation YTMUMixPart
 + (instancetype)name:(NSString *)name words:(NSString *)words minutes:(NSInteger)minutes {
     YTMUMixPart *p = [self new];
@@ -127,6 +131,13 @@ static NSString *Trimmed(NSString *s) { return [s ?: @"" stringByTrimmingCharact
 @implementation YTMUPartsMix { NSMutableArray<YTMUMixPart *> *_all; }
 
 + (NSUInteger)most { return 8; }
+
+- (id)copyWithZone:(NSZone *)zone {
+    YTMUPartsMix *m = [YTMUPartsMix new];
+    m->_name = _name;
+    m->_all = [[NSMutableArray alloc] initWithArray:_all copyItems:YES];
+    return m;
+}
 
 + (YTMUPartsMix *)named:(NSString *)name parts:(NSArray<NSArray *> *)parts {
     YTMUPartsMix *m = [self new];
@@ -157,16 +168,25 @@ static NSString *Trimmed(NSString *s) { return [s ?: @"" stringByTrimmingCharact
 - (BOOL)add:(YTMUMixPart *)part {
     if (_all.count >= YTMUPartsMix.most) return NO;
     [_all addObject:[part copy]];
+    _name = nil; // no longer the one it was
     return YES;
 }
-- (void)remove:(NSUInteger)index { if (_all.count > 2 && index < _all.count) [_all removeObjectAtIndex:index]; }
+- (void)remove:(NSUInteger)index {
+    if (_all.count <= 2 || index >= _all.count) return;
+    [_all removeObjectAtIndex:index];
+    _name = nil;
+}
 - (void)move:(NSUInteger)from to:(NSUInteger)to {
     if (from >= _all.count || to >= _all.count || from == to) return;
     YTMUMixPart *p = _all[from];
     [_all removeObjectAtIndex:from];
     [_all insertObject:p atIndex:to];
 }
-- (void)put:(YTMUMixPart *)part at:(NSUInteger)index { if (index < _all.count) _all[index] = [part copy]; }
+- (void)put:(YTMUMixPart *)part at:(NSUInteger)index {
+    if (index >= _all.count) return;
+    if (![_all[index].said isEqualToString:part.said]) _name = nil;
+    _all[index] = [part copy];
+}
 
 - (NSArray<YTMUVibeQuery *> *)readAll:(YTMUVibeQuery *(^)(NSString *))read {
     NSArray<YTMUMixPart *> *parts = self.parts;

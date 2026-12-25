@@ -1,6 +1,7 @@
 #import "MXStudioViewController.h"
 #import "MXDreamUI.h"
 #import "MXListViews.h"
+#import "MXMaking.h"
 #import "MXPage.h"
 #import "MXTalk.h"
 #import "MXTalkOver.h"
@@ -8,12 +9,12 @@
 #import "../AIPlaylist/YTMUChips.h"
 #import "../AIPlaylist/YTMUPlaylistEngine.h"
 
-// The studio in three files: MXStudioViewController (the request, making the playlist, playing it),
-// MXStudioChips (what's understood while typing) and MXStudioList (the playlist and every change to it).
+// The studio in four files: MXStudioViewController (the request, making the playlist, playing it),
+// MXStudioStart (what else to start from), MXStudioChips (what's understood while typing) and MXStudioList (the playlist and every change to it).
 
 typedef NS_ENUM(NSInteger, MXStudioState) {
     MXStudioStateCompose,
-    MXStudioStateDreaming,
+    MXStudioStateMaking,
     MXStudioStateResult,
 };
 
@@ -35,17 +36,16 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 @property (nonatomic, readonly) BOOL canUndo, canRedo;
 @end
 
-@class MXBubble, MXOrbView;
+@class MXBubble;
 
 @interface MXStudioViewController ()
 // Always there
 @property (nonatomic, strong) MXDreamBackgroundView *background;
 @property (nonatomic, strong) UIView *topFade;
 @property (nonatomic, strong) CAGradientLayer *topFadeLayer;
-@property (nonatomic, strong) UIButton *accountButton;       // their profile picture, top right, like YouTube Music's
-@property (nonatomic, strong) UIImageView *accountPhotoView;
+@property (nonatomic, strong) MXAccountButton *accountButton; // top right
 @property (nonatomic, strong) MXGlassButton *leftButton, *undoButton, *redoButton;
-@property (nonatomic, strong) UILabel *topTitle;             // "Musicx AI", while typing
+@property (nonatomic, strong) UILabel *topTitle;             // "Musicx AI", on the start screen
 // Compose
 @property (nonatomic, strong) UIScrollView *composer;
 @property (nonatomic, strong) UIView *promptGlow;
@@ -56,9 +56,9 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 @property (nonatomic, strong) UIStackView *recentStack;
 @property (nonatomic, strong) UIStackView *composerStack, *headStack, *restStack; // over and under the prompt and its chips
 @property (nonatomic, strong) UIStackView *bubbleStack; // setup steps still missing
-@property (nonatomic, strong) UILabel *subtitleLabel;
+@property (nonatomic, strong) UILabel *bigTitle;
 @property (nonatomic, strong) MXBubble *libraryBubble, *keyBubble;
-@property (nonatomic, strong) MXPillPicker *sourcePicker;
+@property (nonatomic, strong) UIStackView *sourceHolder, *startHolder, *ideaHolder; // MXStudioStart fills them
 @property (nonatomic, strong) UILabel *sourceCaption;
 @property (nonatomic, strong) MXTap *createButton, *micButton, *spareButton; // spare: "Surprise me", or "Clear"
 @property (nonatomic, strong) UILabel *createLabel, *spareLabel;
@@ -81,11 +81,8 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 @property (nonatomic, strong) UILabel *talkHint; // under the card on the prompt
 @property (nonatomic, strong) NSTimer *placeholderTimer;
 @property (nonatomic) NSUInteger placeholderIndex;
-// Dreaming
-@property (nonatomic, strong) UIView *dreaming;
-@property (nonatomic, strong) MXOrbView *orb;
-@property (nonatomic, strong) UILabel *dreamStatus, *dreamHint;
-@property (nonatomic, strong) MXProgressBar *progressBar;
+// Making
+@property (nonatomic, strong) MXMakingView *making;
 // Result (MXStudioList)
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIView *changeBar;             // at the bottom: changes to tap, and the field
@@ -100,7 +97,7 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 @property (nonatomic) NSUInteger generation;   // bumped to drop work that's no longer wanted
 @property (nonatomic) CGFloat keyboardLift;
 @property (nonatomic) BOOL busy, loadingLibrary;
-@property (nonatomic) BOOL fromPlays; // made from a tile, not from words
+@property (nonatomic, copy) NSString *madeFrom; // "Made from what you play", "From “Road Trip”"; nil: from their words
 @property (nonatomic, strong) YTMUPlaylistEngine *engine;
 @property (nonatomic, strong) dispatch_queue_t engineQueue; // one thing after another
 @property (atomic, strong) YTMUPlaylistEngine *buildingEngine; // the one making a playlist right now, to stop it on cancel
@@ -117,12 +114,27 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 - (void)generate;
 - (void)promptChanged;
 - (void)scrollPromptIntoView;
-- (NSUInteger)selectedSources;
+- (void)usePrompt:(NSString *)text; // as if they had typed it
+- (void)make:(YTMUStart *)start;    // asks first when there's a playlist that isn't saved
 - (void)playAll;
 - (void)playFrom:(NSUInteger)place;
 - (void)talkForChange;
 - (void)showError:(NSError *)error;
 - (void)reloadRecents;
+@end
+
+UILabel *MXStartHead(NSString *text); // over a section of the start screen
+
+@interface MXStudioViewController (Start)
+- (UIView *)buildSources;      // Liked, History, New
+- (UIView *)buildStarts;       // this song, a playlist, artists, parts
+- (UIView *)buildIdeas;
+- (void)showSources;
+- (void)showStarts;
+- (void)showIdeas;
+- (void)playingChanged;
+- (NSUInteger)selectedSources; // YTMULibrarySource bits, at least one
+- (YTMUTrack *)playingSong;    // nil when nothing plays, or its name isn't known
 @end
 
 @interface MXStudioViewController (Chips) <UITextViewDelegate>

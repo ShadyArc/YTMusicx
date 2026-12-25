@@ -95,7 +95,7 @@ static NSUInteger Usual(void) { return [YTMUUsual shared].songs ?: 25; }
             if (v.hidden != on) v.hidden = on; // set again inside an animation it confuses the stack
             v.alpha = on ? 0 : 1;
         }
-        self.topTitle.alpha = self.createPill.alpha = on ? 1 : 0;
+        self.createPill.alpha = on ? 1 : 0;
         for (UIView *v in @[self.createButton, self.micButton, self.spareButton]) v.alpha = on ? 0 : 1;
         self.promptCard.layer.borderColor = [UIColor colorWithWhite:1 alpha:on ? 0.24 : 0.13].CGColor;
         [self.view layoutIfNeeded];
@@ -124,7 +124,8 @@ static NSUInteger Usual(void) { return [YTMUUsual shared].songs ?: 25; }
 
 - (void)readNow {
     NSUInteger mine = ++self.readings, sources = [self selectedSources];
-    NSString *text = [self.promptView.text copy] ?: @"";
+    // “Songs like this one” is about the song that's playing.
+    NSString *text = [YTMUStart words:[self.promptView.text copy] ?: @"" playing:[self playingSong] about:NULL];
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         YTMURules *rules = [YTMURules shared];

@@ -217,9 +217,15 @@ UIView *MXShapeIcon(NSString *arc) {
 - (CGSize)intrinsicContentSize { return CGSizeMake(UIViewNoIntrinsicMetric, 84); }
 
 - (void)show:(NSArray<YTMUPlaylistItem *> *)items {
-    NSUInteger n = items.count;
-    NSMutableArray<NSNumber *> *each = [NSMutableArray array], *high = [NSMutableArray array], *held = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *each = [NSMutableArray array], *held = [NSMutableArray array];
     for (YTMUPlaylistItem *it in items) { [each addObject:@(MAX(0, MIN(1, YTMUEnergyOf(it.features))))]; [held addObject:@(it.held)]; }
+    [self showLevels:each];
+    _held = held;
+}
+
+- (void)showLevels:(NSArray<NSNumber *> *)each {
+    NSUInteger n = each.count;
+    NSMutableArray<NSNumber *> *high = [NSMutableArray array];
     // Softened by the songs beside it, so the way it goes shows; steady music stays flat.
     double least = 1, most = 0;
     for (NSUInteger i = 0; i < n; i++) {
@@ -231,7 +237,7 @@ UIView *MXShapeIcon(NSString *arc) {
     double spread = MAX(0.4, most - least), from = (least + most) / 2 - spread / 2;
     for (NSUInteger i = 0; i < n; i++) high[i] = @((high[i].doubleValue - from) / spread);
     _high = high;
-    _held = held;
+    _held = nil;
     [self setNeedsDisplay];
 }
 
@@ -265,7 +271,7 @@ UIView *MXShapeIcon(NSString *arc) {
     BOOL dots = n == 1 || wide / (n - 1) >= 9;
     [[UIColor whiteColor] setFill];
     for (NSUInteger i = 0; i < n; i++) {
-        BOOL held = _held[i].boolValue;
+        BOOL held = i < _held.count && _held[i].boolValue;
         if (!dots && !held) continue;
         CGPoint p = at((NSInteger)i);
         CGFloat r = held ? 5.2 : 3;
@@ -329,6 +335,8 @@ void MXSetAct(MXTap *act, NSString *symbol, NSString *name) {
     UIActivityIndicatorView *_spinner;
     NSLayoutConstraint *_high;
 }
+
+- (void)startTyping { [_field becomeFirstResponder]; }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {

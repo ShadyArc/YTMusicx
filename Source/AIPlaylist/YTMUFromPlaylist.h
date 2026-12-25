@@ -7,7 +7,7 @@
 @property (nonatomic, readonly) NSUInteger place;
 @property (nonatomic, strong, readonly) YTMUTrack *song;
 @property (nonatomic, readonly) BOOL repeated;            // else one they always skip
-@property (nonatomic, copy, readonly) NSString *why;      // "Again, first at 3", "Skipped 5 times, never played through"
+@property (nonatomic, copy, readonly) NSString *why;      // "The same song as number 3", "Skipped 5 times, never played through"
 @end
 
 @interface YTMUFromPlaylist : NSObject

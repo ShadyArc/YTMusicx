@@ -24,8 +24,8 @@
 @end
 
 // Parts one after the other: "Warm-up" 10 minutes, "Peak" 25, "Cool-down" 10.
-@interface YTMUPartsMix : NSObject
-@property (nonatomic, copy, readonly) NSString *name; // "Night out"
+@interface YTMUPartsMix : NSObject <NSCopying>
+@property (nonatomic, copy, readonly) NSString *name; // "Night out"; nil once its parts are other ones
 @property (nonatomic, copy, readonly) NSArray<YTMUMixPart *> *parts;
 @property (class, nonatomic, readonly) NSArray<YTMUPartsMix *> *ready; // to start from
 @property (class, nonatomic, readonly) NSUInteger most;                // parts

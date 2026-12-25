@@ -142,7 +142,8 @@ static NSDictionary *Minutes(NSInteger minutes) {
 }
 
 static NSString *Long(NSInteger minutes) {
-    if (minutes < 60 || minutes % 30) return [NSString stringWithFormat:@"%ld min", (long)minutes];
+    if (minutes < 60) return [NSString stringWithFormat:@"%ld min", (long)minutes];
+    if (minutes % 30) return [NSString stringWithFormat:@"%ld h %ld min", (long)minutes / 60, (long)minutes % 60];
     return minutes == 60 ? @"1 hour" : [NSString stringWithFormat:@"%g hours", minutes / 60.0];
 }
 
@@ -612,6 +613,7 @@ static NSString *Without(NSString *text, NSDictionary *settings) {
     return [out componentsJoinedByString:@" · "];
 }
 
++ (NSString *)lengthOf:(NSInteger)minutes { return Long(minutes); }
 + (NSString *)whatChanged:(YTMUVibeQuery *)old to:(YTMUVibeQuery *)now {
     NSArray<YTMUChip *> *a = [self in:old usual:old.count], *b = [self in:now usual:old.count];
     if (old.countSaid) a = [self in:old usual:25];

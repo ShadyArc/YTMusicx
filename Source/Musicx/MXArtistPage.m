@@ -1,5 +1,6 @@
 #import "MXListeningTab.h"
 #import "MXDreamUI.h"
+#import "MXStartPages.h"
 #import "MXStudioViewController.h"
 #import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUArtistNames.h"
@@ -42,17 +43,7 @@
         NSArray<YTMUTrack *> *songs = [l songsSince:0 by:name limit:10];
         NSString *since = [l noteFor:YTMUPeriodAll];
         NSString *about = YTMUArtistNote([l listensTo:name since:0], [since hasPrefix:@"Since"] ? since : nil, [YTMUArtistNames songs:tracks by:name].count);
-        // Everyone else they listen to, then those only in their library.
-        NSMutableArray<MXPick *> *others = [NSMutableArray array];
-        NSMutableSet<NSString *> *seen = [NSMutableSet setWithObject:[YTMUVibeInterpreter normalizedName:name]];
-        void (^add)(NSString *, NSString *) = ^(NSString *artist, NSString *note) {
-            NSString *n = [YTMUVibeInterpreter normalizedName:artist];
-            if (!n.length || [seen containsObject:n]) return;
-            [seen addObject:n];
-            [others addObject:[MXPick artist:artist note:note song:nil]];
-        };
-        for (NSArray *a in [l artistsSince:0 limit:500]) add(a[0], YTMUCounted([a[1] unsignedIntegerValue], @"listen", @"listens"));
-        for (YTMUTrack *t in tracks) if (others.count < 1500) add([YTMUArtistNames partsOf:t.artist].lastObject ? t.artist : nil, nil);
+        NSArray<MXPick *> *others = MXArtistsToPick(l, tracks, @[name]);
         dispatch_async(dispatch_get_main_queue(), ^{
             MXArtistPage *me = weakSelf;
             if (!me) return;

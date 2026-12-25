@@ -159,7 +159,7 @@ static NSString *TemporaryList(NSArray<NSString *> *ids, NSString **why) {
     if (![now isKindOfClass:[NSString class]] || ![now length]) return;
     sPlayer = player;
     sTickAt = CACurrentMediaTime();
-    if (![now isEqualToString:sNow]) { sNow = [now copy]; [MXDream followSong]; }
+    if (![now isEqualToString:sNow]) { sNow = [now copy]; [MXDream followSong]; [[NSNotificationCenter defaultCenter] postNotificationName:MXPlayingChangedNotification object:nil]; }
     if (sWanted && !sStarted && [now isEqualToString:sWanted]) sStarted = YES;
 }
 

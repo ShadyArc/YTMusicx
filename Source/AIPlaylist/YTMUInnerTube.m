@@ -1046,7 +1046,7 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
     }
 }
 
-+ (NSArray<NSDictionary<NSString *, NSString *> *> *)playlistsIn:(id)page skipping:(NSSet<NSString *> *)skip {
++ (NSArray<NSDictionary<NSString *, id> *> *)playlistsIn:(id)page skipping:(NSSet<NSString *> *)skip {
     NSMutableArray *out = [NSMutableArray array];
     YTMUCollectPlaylists(page, out, [NSMutableSet set], skip ?: [NSSet set], 0);
     return out;

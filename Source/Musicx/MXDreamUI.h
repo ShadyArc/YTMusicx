@@ -82,18 +82,6 @@ extern NSString *const MXThemeDidChangeNotification; // the account colour arriv
 @property (nonatomic) BOOL selectedLook;       // brighter fill and a pink edge
 @end
 
-// One line of text filled with the pastel gradient.
-@interface MXGradientLabel : UIView
-@property (nonatomic, strong, readonly) UILabel *label;
-- (void)setText:(NSString *)text;
-@end
-
-// Capsule picker with a sliding gradient thumb.
-@interface MXPillPicker : UIControl
-- (instancetype)initWithItems:(NSArray<NSString *> *)items;
-@property (nonatomic) NSInteger selectedIndex;
-@end
-
 // A slim gradient progress bar. Set progress as steps finish; between steps it
 // keeps creeping slowly toward the next one, so it never looks stuck. It never
 // goes backwards until reset. With showsPercent the percentage sits beside it.

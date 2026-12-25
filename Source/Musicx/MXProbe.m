@@ -1,6 +1,6 @@
 #import "MXProbe.h"
 
-static NSMutableDictionary<NSString *, NSArray<NSString *> *> *Names(void) { // id -> name, title
+static NSMutableDictionary<NSString *, NSArray<NSString *> *> *Names(void) { // id -> name, title, artist
     static NSMutableDictionary *names;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ names = [NSMutableDictionary dictionary]; });
@@ -23,12 +23,17 @@ void MXProbeKeepName(NSString *videoId, NSString *title, NSString *artist) {
     if ([artist hasSuffix:@" - Topic"]) artist = [artist substringToIndex:artist.length - 8]; // YouTube's own artist channels
     NSString *name = [NSString stringWithFormat:@"\u201c%@\u201d", title];
     if (artist.length) name = [name stringByAppendingFormat:@" by %@", artist];
-    @synchronized (Names()) { Names()[videoId] = @[name, title]; }
+    @synchronized (Names()) { Names()[videoId] = @[name, title, artist ?: @""]; }
 }
 
 NSString *MXProbeNameOf(NSString *videoId) {
     if (!videoId.length) return nil;
     @synchronized (Names()) { return Names()[videoId][0]; }
+}
+
+NSString *MXProbeArtistOf(NSString *videoId) {
+    if (!videoId.length) return nil;
+    @synchronized (Names()) { return Names()[videoId][2]; }
 }
 
 NSString *MXProbeTitleOf(NSString *videoId) {

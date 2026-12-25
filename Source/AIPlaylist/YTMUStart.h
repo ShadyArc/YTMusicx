@@ -11,6 +11,7 @@ typedef NS_ENUM(NSInteger, YTMUStartKind) {
     YTMUStartSong,                                                                       // like one song
     YTMUStartThese,                                                                      // songs they looked up
     YTMUStartPlaylist,                                                                   // one of their own playlists
+    YTMUStartMade,                                                                       // a blend or parts
 };
 
 // What to make of a playlist of theirs: open it as it is, put more songs in, others that feel the same, or
@@ -20,12 +21,17 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 @interface YTMUStart : NSObject
 @property (nonatomic, readonly) YTMUStartKind kind;
 @property (nonatomic, copy, readonly) NSString *name, *note;       // on its tile: "Forgotten", "23 you loved"
-@property (nonatomic, copy, readonly) NSString *title;             // the playlist's: "Forgotten favourites"
+@property (nonatomic, copy) NSString *title;                       // the playlist's: "Forgotten favourites"
 @property (nonatomic, copy, readonly) NSArray<YTMUTrack *> *songs; // exactly these; nil: picked for the request
 @property (nonatomic, readonly) YTMUDayPart dayPart;               // of YTMUStartDayPart
 // A new one each time. With an AI, similar artists are worth asking it for (`words`), nil otherwise.
 - (YTMUVibeQuery *)query;
 @property (nonatomic, copy, readonly) NSString *words;
+// Put together on a page of its own (a blend, parts): `reads` gives the request, off the main thread; usedAI
+// says whether an AI read any of it.
++ (YTMUStart *)made:(NSString *)title reads:(YTMUVibeQuery *(^)(NSUInteger sources, BOOL *usedAI))reads; // title nil: named after the songs
+@property (nonatomic, copy, readonly) YTMUVibeQuery *(^reads)(NSUInteger sources, BOOL *usedAI);
+@property (nonatomic) BOOL asks; // once it's there they say what to change
 
 // The tiles of the Listening page: only those with enough songs to make a playlist of.
 + (NSArray<YTMUStart *> *)startsFrom:(YTMUListening *)listening library:(NSArray<YTMUTrack *> *)library now:(NSTimeInterval)now;
@@ -43,4 +49,11 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 // "Songs like this one", "same vibe as what's playing": with that song's name in it. As it is when it isn't
 // about the song that's playing; `about` says whether it is, also when nothing plays.
 + (NSString *)words:(NSString *)words playing:(YTMUTrack *)song about:(BOOL *)about;
+
+// The start screen. What the Liked, History and New switches give (YTMULibrarySource bits), in a line.
++ (NSString *)captionFor:(NSUInteger)sources newShare:(double)share;
+// Ideas for the time of day: @[on the chip, the request it writes].
++ (NSArray<NSArray<NSString *> *> *)ideasAt:(NSInteger)hour;
+// A name none of `names` has yet: "Leg Day 2".
++ (NSString *)copyOf:(NSString *)name besides:(NSArray<NSString *> *)names;
 @end

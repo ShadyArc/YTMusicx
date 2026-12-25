@@ -16,6 +16,7 @@ UIView *MXSectionHead(NSString *title, NSString *button, void (^tapped)(void)); 
 CGFloat MXHeightOf(UIView *view, CGFloat width);                                     // laid out at that width
 UIImage *MXSymbol(NSString *name, CGFloat size, UIImageSymbolWeight weight);
 UITextField *MXSearchField(NSString *hint);                                          // 44 high, with a magnifying glass
+UITextField *MXWordsField(NSString *hint);                                           // the same for anything else, without it
 
 // Scrolls also when the finger comes down on a button.
 @interface MXScrollView : UIScrollView
@@ -39,10 +40,17 @@ UITextField *MXSearchField(NSString *hint);                                     
 - (void)hold:(UIView *)content top:(CGFloat)top side:(CGFloat)side bottom:(CGFloat)bottom;
 @end
 
+// Their profile picture, round, like YouTube Music's at the top right. Until Musicx has found it, a person
+// on the account's colour.
+@interface MXAccountButton : MXTap
+- (instancetype)initWithSide:(CGFloat)side;
+@end
+
 // A picture and what it's of: a song's cover, an artist, an icon.
 @interface MXPicture : UIImageView
 - (instancetype)initWithSide:(CGFloat)side round:(BOOL)round;
 - (void)showSong:(NSString *)videoId;
+- (void)showLink:(NSString *)link;
 - (void)showArtist:(NSString *)name song:(NSString *)videoId; // the cover of that song when there's no picture of them
 @end
 
@@ -83,6 +91,7 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action);
 // A playlist to make with one tap.
 @interface MXTile : MXTap
 - (instancetype)initWithSymbol:(NSString *)symbol color:(UIColor *)color name:(NSString *)name note:(NSString *)note;
+- (instancetype)initWithPicture:(UIView *)picture name:(NSString *)name note:(NSString *)note; // 44 by 44
 @end
 
 // Views of their own width, side by side, going on in a next line.
@@ -102,7 +111,7 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action);
 
 // A long list to pick from, with a field to search in.
 @interface MXPick : NSObject
-@property (nonatomic, copy) NSString *title, *note, *videoId, *artist; // artist: shows their picture
+@property (nonatomic, copy) NSString *title, *note, *videoId, *artist, *picture; // artist: shows theirs; picture: a link
 @property (nonatomic, strong) id value;
 + (instancetype)artist:(NSString *)name note:(NSString *)note song:(NSString *)videoId;
 + (instancetype)song:(YTMUTrack *)song note:(NSString *)note;
@@ -111,6 +120,8 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action);
 // groups: @[@[@"Artists", @[MXPick…]], …].
 - (instancetype)initWithTitle:(NSString *)title groups:(NSArray<NSArray *> *)groups;
 @property (nonatomic, copy) NSString *hint;                    // in the search field; nil: no field
+@property (nonatomic, copy) NSArray<NSArray *> *groups;         // nil: they're on their way, and it says so
+- (void)say:(NSString *)text button:(NSString *)button then:(void (^)(void))then; // in place of a list
 @property (nonatomic) BOOL typed;                              // what was typed can be picked too (its value is nil)
 @property (nonatomic, copy) void (^onPick)(MXPick *pick);      // one of them
 @property (nonatomic, copy) NSString *(^doneTitle)(NSUInteger count); // several: the button to end with

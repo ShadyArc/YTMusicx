@@ -21,6 +21,7 @@ NSAttributedString *MXNoteOfNew(NSString *note, BOOL isNew);          // with "N
 // The energy of a list from its first song to its last, a dot for each; the ones kept are bigger.
 @interface MXFlowLine : UIView
 - (void)show:(NSArray<YTMUPlaylistItem *> *)items;
+- (void)showLevels:(NSArray<NSNumber *> *)levels; // 0 to 1 each
 @end
 UIView *MXShapeIcon(NSString *arc);                                   // a small drawing of a flow
 NSString *MXShapeName(NSString *arc);                                 // "Peak in the middle"
@@ -37,6 +38,7 @@ void MXSetAct(MXTap *act, NSString *symbol, NSString *name);
 @property (nonatomic, copy) void (^onTyping)(BOOL typing);
 @property (nonatomic) BOOL working;                   // a change is being made
 @property (nonatomic, strong, readonly) MXProgressBar *progress;
+- (void)startTyping;                                  // with the keyboard up
 @end
 
 // White, over what's at the bottom, with Undo when there's something to undo.

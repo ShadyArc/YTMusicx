@@ -112,6 +112,15 @@ UITextField *MXSearchField(NSString *hint) {
     return field;
 }
 
+UITextField *MXWordsField(NSString *hint) {
+    UITextField *field = MXSearchField(hint);
+    UIView *left = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 15, 44)];
+    [left.widthAnchor constraintEqualToConstant:15].active = YES;
+    field.leftView = left;
+    field.autocorrectionType = UITextAutocorrectionTypeDefault;
+    return field;
+}
+
 static void Tight(UIView *view) {
     [view setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [view setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -230,6 +239,37 @@ static BOOL LetsGo(UIView *view) { return ![view isKindOfClass:[UISwitch class]]
     [super setHighlighted:highlighted];
     [UIView animateWithDuration:highlighted ? 0.05 : 0.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                      animations:^{ self.alpha = highlighted ? 0.55 : 1; } completion:nil];
+}
+
+@end
+
+@implementation MXAccountButton {
+    UIImageView *_photo;
+}
+
+- (instancetype)initWithSide:(CGFloat)side {
+    if ((self = [super initWithFrame:CGRectMake(0, 0, side, side)])) {
+        self.accessibilityLabel = @"Your Musicx";
+        self.layer.cornerRadius = side / 2;
+        self.clipsToBounds = YES;
+        _photo = [UIImageView new];
+        _photo.tintColor = MXDream.text;
+        [self hold:_photo top:0 side:0 bottom:0];
+        [self.widthAnchor constraintEqualToConstant:side].active = YES;
+        [self.heightAnchor constraintEqualToConstant:side].active = YES;
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(show) name:MXThemeDidChangeNotification object:nil];
+        [self show];
+    }
+    return self;
+}
+
+- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
+
+- (void)show {
+    UIImage *photo = [MXDream accountPhoto];
+    _photo.image = photo ?: MXSymbol(@"person.fill", 17, UIImageSymbolWeightMedium);
+    _photo.contentMode = photo ? UIViewContentModeScaleAspectFill : UIViewContentModeCenter;
+    self.backgroundColor = photo ? nil : MXDream.control;
 }
 
 @end
@@ -581,22 +621,26 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action) {
 @implementation MXTile
 
 - (instancetype)initWithSymbol:(NSString *)symbol color:(UIColor *)color name:(NSString *)name note:(NSString *)note {
+    UIImageView *icon = [[UIImageView alloc] initWithImage:MXSymbol(symbol, 18, UIImageSymbolWeightSemibold)];
+    icon.contentMode = UIViewContentModeCenter;
+    icon.tintColor = [UIColor whiteColor];
+    icon.backgroundColor = color;
+    icon.layer.cornerRadius = 6;
+    icon.clipsToBounds = YES;
+    [icon.widthAnchor constraintEqualToConstant:44].active = YES;
+    [icon.heightAnchor constraintEqualToConstant:44].active = YES;
+    return [self initWithPicture:icon name:name note:note];
+}
+
+- (instancetype)initWithPicture:(UIView *)picture name:(NSString *)name note:(NSString *)note {
     if ((self = [super initWithFrame:CGRectZero])) {
         self.backgroundColor = White(0.08);
         self.layer.cornerRadius = 10;
         self.layer.cornerCurve = kCACornerCurveContinuous;
-        UIImageView *icon = [[UIImageView alloc] initWithImage:MXSymbol(symbol, 18, UIImageSymbolWeightSemibold)];
-        icon.contentMode = UIViewContentModeCenter;
-        icon.tintColor = [UIColor whiteColor];
-        icon.backgroundColor = color;
-        icon.layer.cornerRadius = 6;
-        icon.clipsToBounds = YES;
-        [icon.widthAnchor constraintEqualToConstant:44].active = YES;
-        [icon.heightAnchor constraintEqualToConstant:44].active = YES;
         UILabel *n = MXLabel(name, 14.5, UIFontWeightSemibold, MXDream.text), *t = MXLabel(note, 13, UIFontWeightRegular, MXDream.secondaryText);
         n.numberOfLines = t.numberOfLines = 1;
         for (UILabel *l in @[n, t]) { l.adjustsFontSizeToFitWidth = YES; l.minimumScaleFactor = 0.8; }
-        [self hold:Stack(@[icon, Stack(@[n, t], YES, 1)], NO, 11) top:9 side:9 bottom:9];
+        [self hold:Stack(@[picture, Stack(@[n, t], YES, 1)], NO, 11) top:9 side:9 bottom:9];
         self.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", name, note];
         self.accessibilityHint = @"Makes a playlist";
     }
@@ -844,8 +888,9 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action) {
 }
 - (void)show:(MXPick *)pick picked:(BOOL)picked several:(BOOL)several {
     _round.hidden = !pick.artist;
-    _square.hidden = pick.artist || !pick.videoId;
+    _square.hidden = pick.artist || (!pick.videoId && !pick.picture);
     if (pick.artist) [_round showArtist:pick.artist song:pick.videoId];
+    else if (pick.picture) [_square showLink:pick.picture];
     else if (pick.videoId) [_square showSong:pick.videoId];
     _title.text = pick.title;
     _note.text = pick.note;
@@ -860,7 +905,7 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action) {
 @interface MXPickPage () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
 @end
 @implementation MXPickPage {
-    NSArray<NSArray *> *_groups, *_shown;
+    NSArray<NSArray *> *_shown;
     NSMutableArray<MXPick *> *_picked;
     MXTableView *_table;
     UITextField *_field;
@@ -878,6 +923,37 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action) {
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
+
+- (void)setGroups:(NSArray<NSArray *> *)groups {
+    _groups = [groups copy];
+    if (!self.isViewLoaded) { _shown = _groups; return; }
+    [self typedMore];
+    [self showWaiting];
+}
+
+- (void)showWaiting {
+    if (_groups) { _table.backgroundView = nil; return; }
+    UIActivityIndicatorView *wheel = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    wheel.color = MXDream.secondaryText;
+    [wheel startAnimating];
+    _table.backgroundView = wheel;
+}
+
+- (void)say:(NSString *)text button:(NSString *)button then:(void (^)(void))then {
+    self.groups = @[];
+    UILabel *words = MXLabel(text, 16, UIFontWeightRegular, MXDream.secondaryText);
+    words.textAlignment = NSTextAlignmentCenter;
+    UIStackView *in = Stack(button ? @[words, MXButton(button, nil, NO, 44, then)] : @[words], YES, 16);
+    in.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *box = [UIView new];
+    [box addSubview:in];
+    [NSLayoutConstraint activateConstraints:@[
+        [in.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
+        [in.topAnchor constraintEqualToAnchor:box.topAnchor constant:90],
+        [in.widthAnchor constraintEqualToAnchor:box.widthAnchor constant:-80],
+    ]];
+    _table.backgroundView = box;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -904,6 +980,7 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action) {
     _table.dataSource = self;
     _table.delegate = self;
     [_table registerClass:[MXPickCell class] forCellReuseIdentifier:@"pick"];
+    [self showWaiting];
     for (UIView *v in @[top, _table]) { v.translatesAutoresizingMaskIntoConstraints = NO; [self.view addSubview:v]; }
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     _low = [_table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor];
