@@ -52,3 +52,19 @@ NSURL *YTMUWatchLink(NSString *videoId, NSString *listId) {
     if (listId.length) link = [link stringByAppendingFormat:@"&list=%@", listId];
     return [NSURL URLWithString:link];
 }
+
+NSString *YTMUSongInLink(NSString *text) {
+    for (NSString *word in [text ?: @"" componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]) {
+        if (![word containsString:@"/"]) continue;
+        NSURLComponents *link = [NSURLComponents componentsWithString:[word containsString:@"://"] ? word : [@"https://" stringByAppendingString:word]];
+        NSString *host = link.host.lowercaseString, *found = nil;
+        NSArray<NSString *> *path = [link.path componentsSeparatedByString:@"/"]; // the first is empty
+        if ([host isEqualToString:@"youtu.be"]) found = path.count > 1 ? path[1] : nil;
+        else if ([host isEqualToString:@"youtube.com"] || [host hasSuffix:@".youtube.com"]) {
+            if (path.count > 2 && [@[@"shorts", @"embed", @"live", @"v"] containsObject:path[1]]) found = path[2];
+            else for (NSURLQueryItem *item in link.queryItems) if ([item.name isEqualToString:@"v"]) found = item.value;
+        }
+        if (IsVideoId(found)) return found;
+    }
+    return nil;
+}

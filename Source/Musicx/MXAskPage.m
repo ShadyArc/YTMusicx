@@ -18,22 +18,6 @@ static const NSUInteger kShown = 5; // songs of an answer before "Show all"
 
 static UIColor *BoxColor(void) { return [UIColor colorWithRed:0.17 green:0.155 blue:0.18 alpha:1]; }
 
-// The page goes to black under the box.
-@interface MXFade : UIView
-@end
-@implementation MXFade
-+ (Class)layerClass { return [CAGradientLayer class]; }
-- (instancetype)initWithFrame:(CGRect)frame {
-    if ((self = [super initWithFrame:frame])) {
-        CAGradientLayer *g = (CAGradientLayer *)self.layer;
-        g.colors = @[(id)[MXDream.night colorWithAlphaComponent:0].CGColor, (id)[MXDream.night colorWithAlphaComponent:0.92].CGColor, (id)MXDream.night.CGColor];
-        g.locations = @[@0, @0.42, @1];
-        self.userInteractionEnabled = NO;
-    }
-    return self;
-}
-@end
-
 static MXTap *RoundButton(NSString *symbol, NSString *what, void (^tapped)(void)) {
     MXTap *t = [MXTap new];
     UIImageView *icon = [[UIImageView alloc] initWithImage:MXSymbol(symbol, 17, UIImageSymbolWeightSemibold)];
@@ -74,7 +58,7 @@ static MXTap *RoundButton(NSString *symbol, NSString *what, void (^tapped)(void)
             [mic.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
         ]];
     }
-    MXFade *fade = [MXFade new];
+    MXShade *fade = [MXShade new];
     for (UIView *v in @[fade, bar]) { v.translatesAutoresizingMaskIntoConstraints = NO; [page.view addSubview:v]; }
     NSLayoutConstraint *wide = [bar.widthAnchor constraintEqualToAnchor:page.view.safeAreaLayoutGuide.widthAnchor constant:-24];
     wide.priority = 999;
@@ -460,7 +444,7 @@ static MXTap *RoundButton(NSString *symbol, NSString *what, void (^tapped)(void)
 
 - (void)buildFoot {
     _foot = [UIView new];
-    MXFade *fade = [MXFade new];
+    MXShade *fade = [MXShade new];
     _box = [UIView new];
     _box.backgroundColor = BoxColor();
     _box.layer.cornerRadius = kBox / 2;

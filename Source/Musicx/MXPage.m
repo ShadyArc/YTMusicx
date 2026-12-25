@@ -1004,6 +1004,19 @@ static NSString *Folded(NSString *s) { return [s ?: @"" stringByFoldingWithOptio
 
 @end
 
+@implementation MXShade
++ (Class)layerClass { return [CAGradientLayer class]; }
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        CAGradientLayer *g = (CAGradientLayer *)self.layer;
+        g.colors = @[(id)[MXDream.night colorWithAlphaComponent:0].CGColor, (id)[MXDream.night colorWithAlphaComponent:0.92].CGColor, (id)MXDream.night.CGColor];
+        g.locations = @[@0, @0.42, @1];
+        self.userInteractionEnabled = NO;
+    }
+    return self;
+}
+@end
+
 void MXAsk(UIViewController *page, NSString *title, NSString *text, NSString *button, void (^then)(void)) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:text preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];

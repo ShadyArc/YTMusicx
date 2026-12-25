@@ -4112,11 +4112,11 @@ static UIBezierPath *SparklePath(CGPoint c, CGFloat r) {
 // The Musicx look: a night sky lit by glows in the playlist's mood colours,
 // a scatter of stars and sparkles placed from the title (so every playlist
 // gets its own), and the name in big rounded letters.
-+ (UIImage *)coverWithTitle:(NSString *)title query:(YTMUVibeQuery *)query {
++ (UIImage *)coverWithTitle:(NSString *)title query:(YTMUVibeQuery *)query variant:(NSUInteger)variant {
     const CGFloat size = 1000;
     title = title.length ? title : @"Your Mix";
     NSArray<UIColor *> *mood = [MXDream moodColorsForEnergy:query.energy valence:query.valence];
-    __block uint64_t s = (uint64_t)title.hash | 1;
+    __block uint64_t s = ((uint64_t)title.hash + variant * 0x9E3779B97F4A7C15ULL) | 1;
     CGFloat (^rnd)(void) = ^CGFloat {
         s = s * 6364136223846793005ULL + 1442695040888963407ULL;
         return (CGFloat)((s >> 11) & 0xFFFFF) / (CGFloat)0x100000;

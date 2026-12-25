@@ -130,5 +130,6 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 // from the request. Blocking.
 - (NSDictionary *)nameFor:(NSArray<YTMUPlaylistItem *> *)items;
 
-+ (UIImage *)coverWithTitle:(NSString *)title query:(YTMUVibeQuery *)query;
+// variant: another drawing for the same name.
++ (UIImage *)coverWithTitle:(NSString *)title query:(YTMUVibeQuery *)query variant:(NSUInteger)variant;
 @end

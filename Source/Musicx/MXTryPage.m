@@ -1,4 +1,5 @@
 #import "MXAITab.h"
+#import "MXChips.h"
 #import "MXDreamUI.h"
 #import "MXStudioViewController.h"
 #import "MXTalk.h"
@@ -140,34 +141,6 @@
     [self readIt];
 }
 
-static NSString *SymbolFor(NSString *kind) {
-    static NSDictionary<NSString *, NSString *> *of;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        of = @{@"length": @"clock", @"count": @"music.note.list", @"artist": @"person", @"like": @"waveform", @"parts": @"list.number", @"feel": @"smiley",
-               @"energy": @"bolt", @"speed": @"speedometer", @"music": @"guitars", @"about": @"quote.bubble", @"version": @"smallcircle.circle", @"voice": @"mic",
-               @"years": @"calendar", @"language": @"globe", @"known": @"star", @"limit": @"person.2", @"no": @"nosign", @"shape": @"chart.bar",
-               @"theirs": @"heart", @"new": @"sparkles", @"word": @"text.quote"};
-    });
-    return of[kind] ?: @"music.note";
-}
-
-- (UIView *)chipFor:(YTMUPoint *)p {
-    UIImageView *icon = [[UIImageView alloc] initWithImage:MXSymbol(SymbolFor(p.kind), 13, UIImageSymbolWeightMedium)];
-    icon.tintColor = MXDream.secondaryText;
-    icon.contentMode = UIViewContentModeCenter;
-    [icon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [icon setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *in = [[UIStackView alloc] initWithArrangedSubviews:@[icon, MXLabel(p.text, 14, UIFontWeightSemibold, MXDream.text)]];
-    in.spacing = 7;
-    in.alignment = UIStackViewAlignmentCenter;
-    UIView *chip = [UIView new];
-    chip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
-    chip.layer.cornerRadius = 8;
-    MXFill(in, chip, 9, 12, 9);
-    return chip;
-}
-
 - (void)fill {
     [self.stack addArrangedSubview:_card];
     __weak typeof(self) weakSelf = self;
@@ -195,7 +168,7 @@ static NSString *SymbolFor(NSString *kind) {
     for (YTMUReading *r in _readings) {
         [self.stack addArrangedSubview:MXSectionHead(r.name, nil, nil)];
         NSMutableArray<UIView *> *chips = [NSMutableArray array];
-        for (YTMUPoint *p in r.points) [chips addObject:[self chipFor:p]];
+        for (YTMUPoint *p in r.points) [chips addObject:MXQuietChip(p.text, MXChipSymbol(p.kind))];
         if (chips.count) [self.stack addArrangedSubview:MXInset([[MXFlow alloc] initWithViews:chips], 0, 16, 0)];
         NSString *note = r.problem ?: r.missed ? [NSString stringWithFormat:@"Missed “%@”", r.missed]
                        : chips.count ? @"Got all of it" : @"Nothing it can use. Try a feeling, a kind of music, an artist or a language.";

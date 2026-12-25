@@ -1,0 +1,156 @@
+#import "MXStudioViewController.h"
+#import "MXDreamUI.h"
+#import "MXListViews.h"
+#import "MXPage.h"
+#import "MXTalk.h"
+#import "MXTalkOver.h"
+#import "../AIPlaylist/YTMUAccount.h"
+#import "../AIPlaylist/YTMUChips.h"
+#import "../AIPlaylist/YTMUPlaylistEngine.h"
+
+// The studio in three files: MXStudioViewController (the request, making the playlist, playing it),
+// MXStudioChips (what's understood while typing) and MXStudioList (the playlist and every change to it).
+
+typedef NS_ENUM(NSInteger, MXStudioState) {
+    MXStudioStateCompose,
+    MXStudioStateDreaming,
+    MXStudioStateResult,
+};
+
+// Changes the list, off the main thread; gives the new one, or nil when nothing changed. said: what was
+// done, or why nothing was.
+typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, NSArray<YTMUPlaylistItem *> *items, NSString **said, YTMUProgress progress);
+
+// A list and all that's shown about it, taken together while the engine does nothing else: the screen
+// never reads the engine, which may be looking something up.
+@interface MXShownList : NSObject
++ (instancetype)of:(NSArray<YTMUPlaylistItem *> *)items in:(YTMUPlaylistEngine *)engine;
+@property (nonatomic, copy, readonly) NSArray<YTMUPlaylistItem *> *items;
+@property (nonatomic, copy, readonly) NSArray<YTMUListSection *> *sections;
+@property (nonatomic, copy, readonly) NSArray<YTMUListVersion *> *versions; // newest first
+@property (nonatomic, copy, readonly) YTMUVibeQuery *query;
+@property (nonatomic, copy, readonly) NSString *shortfall;
+@property (nonatomic, readonly) NSTimeInterval seconds;
+@property (nonatomic, readonly) NSUInteger mixes; // changes of song that can be beat to beat
+@property (nonatomic, readonly) BOOL canUndo, canRedo;
+@end
+
+@class MXBubble, MXOrbView;
+
+@interface MXStudioViewController ()
+// Always there
+@property (nonatomic, strong) MXDreamBackgroundView *background;
+@property (nonatomic, strong) UIView *topFade;
+@property (nonatomic, strong) CAGradientLayer *topFadeLayer;
+@property (nonatomic, strong) UIButton *accountButton;       // their profile picture, top right, like YouTube Music's
+@property (nonatomic, strong) UIImageView *accountPhotoView;
+@property (nonatomic, strong) MXGlassButton *leftButton, *undoButton, *redoButton;
+@property (nonatomic, strong) UILabel *topTitle;             // "Musicx AI", while typing
+// Compose
+@property (nonatomic, strong) UIScrollView *composer;
+@property (nonatomic, strong) UIView *promptGlow;
+@property (nonatomic, strong) MXGlassView *promptCard;
+@property (nonatomic, strong) UITextView *promptView;
+@property (nonatomic, strong) NSLayoutConstraint *promptHigh, *promptLow;
+@property (nonatomic, strong) UILabel *placeholderLabel, *recentHeader, *footerLabel;
+@property (nonatomic, strong) UIStackView *recentStack;
+@property (nonatomic, strong) UIStackView *composerStack, *headStack, *restStack; // over and under the prompt and its chips
+@property (nonatomic, strong) UIStackView *bubbleStack; // setup steps still missing
+@property (nonatomic, strong) UILabel *subtitleLabel;
+@property (nonatomic, strong) MXBubble *libraryBubble, *keyBubble;
+@property (nonatomic, strong) MXPillPicker *sourcePicker;
+@property (nonatomic, strong) UILabel *sourceCaption;
+@property (nonatomic, strong) MXTap *createButton, *micButton, *spareButton; // spare: "Surprise me", or "Clear"
+@property (nonatomic, strong) UILabel *createLabel, *spareLabel;
+@property (nonatomic, strong) UIImageView *micIcon, *spareIcon;
+// What's understood so far (MXStudioChips)
+@property (nonatomic) BOOL typing;                    // only the request and its chips are shown
+@property (nonatomic) BOOL choosing;                  // a chip was opened: that stays without the keyboard
+@property (nonatomic, strong) YTMUByHand *hand;       // what they changed on the chips; only on the main thread
+@property (nonatomic, strong) YTMUVibeQuery *reading; // what the words say, without that
+@property (nonatomic) NSUInteger readings;            // bumped with every letter
+@property (nonatomic, copy) NSString *chipsShown;
+@property (nonatomic, strong) UIStackView *chipStack, *chipHolder;
+@property (nonatomic, strong) UILabel *chipHead, *chipIdeas;
+@property (nonatomic, strong) UIControl *createPill;  // over the keyboard
+@property (nonatomic, strong) NSLayoutConstraint *pillBottom;
+// While they talk: into the prompt, or (talkOver) into the field under a playlist.
+@property (nonatomic, strong) MXTalkOver *talkOver;
+@property (nonatomic, strong) MXTalk *talk;
+@property (nonatomic, strong) UIView *talkView;  // the card that shows it
+@property (nonatomic, strong) UILabel *talkHint; // under the card on the prompt
+@property (nonatomic, strong) NSTimer *placeholderTimer;
+@property (nonatomic) NSUInteger placeholderIndex;
+// Dreaming
+@property (nonatomic, strong) UIView *dreaming;
+@property (nonatomic, strong) MXOrbView *orb;
+@property (nonatomic, strong) UILabel *dreamStatus, *dreamHint;
+@property (nonatomic, strong) MXProgressBar *progressBar;
+// Result (MXStudioList)
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UIView *changeBar;             // at the bottom: changes to tap, and the field
+@property (nonatomic, strong) UIStackView *quickRow;
+@property (nonatomic, strong) MXChangeField *changeField;
+@property (nonatomic, strong) MXTap *saveAct;
+@property (nonatomic, strong) NSLayoutConstraint *changeBottom;
+@property (nonatomic, strong) MXShownList *shown;
+@property (nonatomic, copy) NSSet<NSString *> *fresh;        // songs the last change brought or moved, a little lighter
+// State
+@property (nonatomic) MXStudioState state;
+@property (nonatomic) NSUInteger generation;   // bumped to drop work that's no longer wanted
+@property (nonatomic) CGFloat keyboardLift;
+@property (nonatomic) BOOL busy, loadingLibrary;
+@property (nonatomic) BOOL fromPlays; // made from a tile, not from words
+@property (nonatomic, strong) YTMUPlaylistEngine *engine;
+@property (nonatomic, strong) dispatch_queue_t engineQueue; // one thing after another
+@property (atomic, strong) YTMUPlaylistEngine *buildingEngine; // the one making a playlist right now, to stop it on cancel
+@property (nonatomic, copy) NSString *playlistTitle, *playlistDescription, *understoodBy;
+@property (nonatomic, copy) NSString *savedPlaylistId;       // once saved, Play uses it
+@property (nonatomic, copy) NSArray<NSString *> *savedIds;   // the songs as they were saved
+@property (nonatomic, strong) UIImage *cover;
+@property (nonatomic) NSUInteger coverVariant;
+@property (nonatomic, strong) YTMUAccountPlace *place; // the account all this is for
+@property (nonatomic) BOOL findingAccount;             // a playlist is waiting to know who's signed in
+
+- (NSArray<YTMUPlaylistItem *> *)items; // of the list that's shown
+- (void)fill:(UIView *)v;
+- (void)generate;
+- (void)promptChanged;
+- (void)scrollPromptIntoView;
+- (NSUInteger)selectedSources;
+- (void)playAll;
+- (void)playFrom:(NSUInteger)place;
+- (void)talkForChange;
+- (void)showError:(NSError *)error;
+- (void)reloadRecents;
+@end
+
+@interface MXStudioViewController (Chips) <UITextViewDelegate>
+- (UIView *)buildChips;       // under the prompt
+- (void)buildCreatePill;
+- (void)readSoon;             // the words changed
+- (void)readNow;
+- (void)startTyping;
+- (void)stopTyping;
+- (void)fitPrompt;
+@end
+
+@interface MXStudioViewController (List) <UITableViewDataSource, UITableViewDelegate>
+- (void)buildResult;
+- (void)show:(MXShownList *)list;
+- (void)rebuildHero;
+- (void)sizeHero;
+- (void)updateTableInsets;
+- (void)updateListButtons;
+- (BOOL)saved; // the list is in their library just as it is
+- (NSArray<NSString *> *)ids;
+// Makes a change, then shows it. then: whether anything changed and what was said, on the main thread.
+- (void)run:(MXListWork)work at:(NSString *)doing then:(void (^)(BOOL changed, NSString *said))then;
+- (void)change:(MXListWork)work; // that, and says so with Undo
+- (void)lookUp:(id (^)(YTMUPlaylistEngine *engine, NSArray<YTMUPlaylistItem *> *items))work then:(void (^)(id found))then; // changes nothing
+- (void)refineWith:(NSString *)text;
+- (void)undo;
+- (void)redo;
+- (void)rename;
+- (void)closeListPages; // what's open about the list goes
+@end

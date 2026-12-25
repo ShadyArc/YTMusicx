@@ -117,5 +117,9 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action);
 @property (nonatomic, copy) void (^onDone)(NSArray<MXPick *> *picks);
 @end
 
+// The page goes to black under what's at the bottom.
+@interface MXShade : UIView
+@end
+
 // A question before something that can't be undone.
 void MXAsk(UIViewController *page, NSString *title, NSString *text, NSString *button, void (^then)(void));

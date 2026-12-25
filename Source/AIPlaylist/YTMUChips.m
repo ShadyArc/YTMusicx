@@ -578,6 +578,40 @@ static NSString *Without(NSString *text, NSDictionary *settings) {
     return [[YTMUVibeQuery queryWithDictionary:d] with:new];
 }
 
++ (NSString *)alsoSay:(YTMUVibeQuery *)q {
+    // The kind of chip each is, so none says again what's there.
+    NSArray<NSArray<NSString *> *> *all = @[@[@"no", @"no remixes"], @[@"years", @"only 2020s"], @[@"voice", @"female vocals"], @[@"length", @"45 minutes"], @[@"limit", @"2 per artist"],
+                                            @[@"shape", @"build up slowly"], @[@"language", @"in English"], @[@"feel", @"happy"], @[@"music", @"pop"]];
+    NSArray<NSString *> *there = [[self in:q usual:q.count] valueForKey:@"kind"];
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSArray<NSString *> *one in all) {
+        BOOL said = [there containsObject:one[0]];
+        if ([one[0] isEqualToString:@"length"]) said = said || q.countSaid;
+        if ([one[0] isEqualToString:@"language"] || [one[0] isEqualToString:@"music"] || [one[0] isEqualToString:@"feel"]) said = said || [there containsObject:@"parts"];
+        if ([one[0] isEqualToString:@"shape"]) said = said || q.stages.count;
+        if (!said) [out addObject:one[1]];
+        if (out.count == 3) break;
+    }
+    return out.count ? [out componentsJoinedByString:@", "] : nil;
+}
+
++ (NSArray<NSArray<NSString *> *> *)quickChangesFor:(YTMUVibeQuery *)q songs:(NSUInteger)songs seconds:(NSTimeInterval)seconds {
+    double minutes = seconds / 60;
+    NSString *length = minutes < 25 ? @"30 min" : minutes < 54 ? @"1 hour" : minutes < 110 ? @"2 hours" : @"1 hour";
+    BOOL calm = q.energy >= 0 && q.energy < 0.45;
+    return @[calm ? @[@"Swap the loud ones", @"swap the loud ones"] : @[@"Swap the slow ones", @"swap the slow ones"], @[[@"Make it " stringByAppendingString:length], [@"make it " stringByAppendingString:length]],
+             @[@"More new songs", @"more new songs"], @[@"More upbeat", @"more upbeat"], @[@"Calmer", @"calmer"], @[@"Happier", @"happier"], @[@"Moodier", @"moodier"]];
+}
+
++ (NSString *)lineFor:(YTMUVibeQuery *)q songs:(NSUInteger)songs seconds:(NSTimeInterval)seconds {
+    NSMutableArray<NSString *> *out = [NSMutableArray arrayWithObject:songs == 1 ? @"1 song" : [NSString stringWithFormat:@"%lu songs", (unsigned long)songs]];
+    long minutes = lround(seconds / 60);
+    if (minutes >= 60) [out addObject:minutes % 60 ? [NSString stringWithFormat:@"%ld h %ld min", minutes / 60, minutes % 60] : [NSString stringWithFormat:@"%ld h", minutes / 60]];
+    else if (minutes) [out addObject:[NSString stringWithFormat:@"%ld min", minutes]];
+    for (YTMUChip *c in [self in:q usual:q.count]) if (![@[@"length", @"count"] containsObject:c.kind]) [out addObject:c.text];
+    return [out componentsJoinedByString:@" · "];
+}
+
 + (NSString *)whatChanged:(YTMUVibeQuery *)old to:(YTMUVibeQuery *)now {
     NSArray<YTMUChip *> *a = [self in:old usual:old.count], *b = [self in:now usual:old.count];
     if (old.countSaid) a = [self in:old usual:25];
@@ -614,6 +648,11 @@ static NSArray<NSString *> *UnitOf(NSString *key) {
 - (instancetype)init {
     if ((self = [super init])) [self clear];
     return self;
+}
+- (id)copyWithZone:(NSZone *)zone { // the lists in it are replaced, never changed
+    YTMUByHand *c = [[[self class] allocWithZone:zone] init];
+    [c->_values setDictionary:_values]; [c->_more setDictionary:_more]; [c->_less setDictionary:_less];
+    return c;
 }
 - (void)clear { _values = [NSMutableDictionary dictionary]; _more = [NSMutableDictionary dictionary]; _less = [NSMutableDictionary dictionary]; }
 - (BOOL)any { return _values.count || _more.count || _less.count; }
@@ -671,3 +710,11 @@ static NSArray<NSString *> *UnitOf(NSString *key) {
 }
 
 @end
+
+NSString *YTMUAgo(NSDate *then, NSDate *now) {
+    long s = (long)[now timeIntervalSinceDate:then];
+    if (s < 60) return @"Just now";
+    if (s < 3600) return [NSString stringWithFormat:@"%ld min ago", s / 60];
+    if (s < 86400) return [NSString stringWithFormat:@"%ld h ago", s / 3600];
+    return s < 2 * 86400 ? @"Yesterday" : [NSString stringWithFormat:@"%ld days ago", s / 86400];
+}

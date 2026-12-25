@@ -16,3 +16,6 @@ NSString *YTMUTemporaryListId(NSString *location);
 
 // A YouTube Music link to the song, in the list when there is one; nil for odd ids.
 NSURL *YTMUWatchLink(NSString *videoId, NSString *listId);
+
+// The song a link to YouTube or YouTube Music is to, also with words around it; nil when there's none.
+NSString *YTMUSongInLink(NSString *text);

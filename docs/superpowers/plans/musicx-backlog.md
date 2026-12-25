@@ -573,8 +573,8 @@ Similar songs next to each other in a playlist would raise that a lot.
 
 The owner picked all of this, in this order. Each part is pushed when it's done.
 
-1. **New look, pictures first.** A tappable mockup of the new screens was made and shown. Not to be
-   built until the owner says yes to the screens.
+1. **New look, pictures first.** A tappable mockup of the new screens was made and shown; 3 and 4 are
+   built to match it.
 2. **An order made for mixing (built 2026-12-24, not yet seen on a phone).**
    - A song's speed is measured by the beat finder on 20 seconds of its 30-second preview. On 12 real
      songs that was within 0.3 beats a minute of the full song's start and ending, but for songs that
@@ -592,9 +592,21 @@ The owner picked all of this, in this order. Each part is pushed when it's done.
    - **Shuffle:** the app shuffles its queue itself, on the phone (`YTQueueShuffleController`). What
      that class can do isn't known, so Musicx leaves it alone. The test log now lists the methods of
      the queue's classes, once; the next log decides whether a shuffled queue can be ordered safely.
-3. **Understanding normal talk** (section 3 above, its chips and its test set), with a model on the
-   phone if that's better; the owner allows models.
-4. **Full control of the list:** drag, add by search, lock, undo and redo, several at once.
+3. **Understanding normal talk, shown as chips (built 2026-12-25, not yet seen on a phone).**
+   - `YTMUChips` says what a request was read as, one chip for each thing, with what each can be changed
+     to. What's changed on a chip is kept apart from the words (`YTMUByHand`), so typing on doesn't lose
+     it, and it goes before what the words, the rules and the usual say.
+   - While typing only the phone reads (about 30 ms, off the main thread); an AI reads once, on Create.
+   - Screen: `MXStudioChips`, with the chips and their sheets in `MXChips`.
+4. **Full control of the list (built 2026-12-25, not yet seen on a phone).**
+   - The engine makes every change (`YTMUPlaylistEngine`: do, choose, add, move, pin, flow, change, remake,
+     moreLike, lessLike, without) and keeps the last 50 to undo, redo or go back to.
+   - All work on a list runs on one queue, one after another. The screen shows an `MXShownList`, taken
+     when a change is done, and never reads the engine itself.
+   - Screens: `MXStudioList` (the playlist, its sheets), `MXListEdit` (drag, several at once),
+     `MXAddSongs` (songs that fit, search, a link), and their parts in `MXListViews`.
+   - **To check on a phone:** the typing screen with the keyboard, dragging, the sheets on a small screen.
+   - Left for 6: "Save as a copy", "Make another like this", and saving changes into the same playlist.
 5. **More ways to start:** the playing song, a playlist, blends of artists, mixes in parts.
 6. **Keep going after saving:** reopen, change and update a playlist Musicx made. One it didn't make
    is never changed without asking first.

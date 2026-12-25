@@ -30,6 +30,10 @@
 // back in. Reads the request once for every word: not on the main thread.
 + (YTMUVibeQuery *)change:(YTMUVibeQuery *)query with:(NSDictionary *)settings;
 + (NSString *)whatChanged:(YTMUVibeQuery *)old to:(YTMUVibeQuery *)now; // "1 hour, without “Gym”"; nil when nothing shows
++ (NSString *)alsoSay:(YTMUVibeQuery *)query;                             // "no remixes, only 2020s, female vocals": what it doesn't say; nil when that's nothing
+// Under a finished list: @[@"Make it 1 hour", what that says], …; and what it is: "14 songs · 48 min · Gym".
++ (NSArray<NSArray<NSString *> *> *)quickChangesFor:(YTMUVibeQuery *)query songs:(NSUInteger)songs seconds:(NSTimeInterval)seconds;
++ (NSString *)lineFor:(YTMUVibeQuery *)query songs:(NSUInteger)songs seconds:(NSTimeInterval)seconds;
 @end
 
 @interface YTMUVibeQuery (Chips)
@@ -37,7 +41,7 @@
 @end
 
 // What they changed by hand while still typing. It holds until the words say something else about it.
-@interface YTMUByHand : NSObject
+@interface YTMUByHand : NSObject <NSCopying>
 @property (nonatomic, readonly) BOOL any;
 - (void)set:(NSDictionary *)settings reading:(YTMUVibeQuery *)read; // `read`: what the words say, without any of this
 - (YTMUVibeQuery *)on:(YTMUVibeQuery *)read;   // while typing: forgets what the words now say something else about
@@ -45,3 +49,5 @@
 - (NSString *)wordsOf:(NSString *)request; // without those of what they changed; reads it once for every word
 - (void)clear;
 @end
+
+NSString *YTMUAgo(NSDate *then, NSDate *now); // "2 min ago"
