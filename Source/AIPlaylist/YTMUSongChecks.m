@@ -151,7 +151,7 @@ YTMUFit YTMUCheckGenre(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL found, NSStri
         sound = MAX(sound, says);
         if (YTMUStoreSays(f.aiGenres, g) == YTMUSaysYes) return YTMUFitYes;
         for (NSString *w in YTMUGenreOwnWords(g))
-            if (w.length > 2 && [text containsString:[NSString stringWithFormat:@" %@ ", w]]) return YTMUFitYes; // named in its title or album
+            if (w.length > 2 && [text containsString:[NSString stringWithFormat:@" %@ ", w]]) found = YES; // named in its title: as good as a search for it
     }
     if (store == YTMUSaysYes) return YTMUFitYes;
     // It names its first few styles; further down its list says more: near the top it may well be this
@@ -176,6 +176,7 @@ YTMUFit YTMUCheckGenre(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL found, NSStri
     if (scene) {
         NSString *lang = YTMUSongLanguage(f, [NSString stringWithFormat:@"%@ %@", f.title ?: @"", f.artist ?: @""], nil, nil);
         BOOL could = store == YTMUSaysMaybe || store == YTMUSaysLikely || sound >= YTMUSaysMaybe;
+        if ([q.genres[0] isEqualToString:@"city pop"]) could = sound >= YTMUSaysLikely; // a kind of Japanese pop, not all of it
         if ([scene containsObject:lang ?: @""] && could) return YTMUFitYes;
         if (lang && ![scene containsObject:lang] && ![lang isEqualToString:@"en"]) { if (why) *why = @"of another genre"; return YTMUFitNo; }
         if (!found && store != YTMUSaysLikely) return could || store == YTMUSaysNothing ? YTMUFitIfChecked : YTMUFitNo;
@@ -246,12 +247,27 @@ YTMUFit YTMUCheckGenresLeftOut(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString *
     NSArray<NSString *> *heard = f.sound ? [f.sound genreWords] : @[];
     YTMUFit fit = YTMUFitYes;
     for (NSString *g in q.excludeGenres) {
+        // K-pop is what pop in Korean is, and nothing in English is: a song's language counts for these.
+        NSArray<NSString *> *scene = YTMUSceneLanguages(g);
+        // Songs asked for in just that language are in it, however their words were read.
+        BOOL home = scene && q.languages.count;
+        for (NSString *l in q.languages) home = home && [scene containsObject:l];
+        home = home || [scene containsObject:f.language ?: @""];
         YTMUSays store = YTMUStoreSays(f.genres, g), sound = YTMUSoundSays(heard, g);
         if (store == YTMUSaysYes || sound == YTMUSaysYes || YTMUStoreSays(f.aiGenres, g) == YTMUSaysYes) {
             if (why) *why = [@"really " stringByAppendingString:g];
             return YTMUFitNo;
         }
-        if (sound == YTMUSaysNothing && store != YTMUSaysNo) fit = YTMUFitUnchecked;
+        if (home && heard.count && YTMUSoundSays(@[heard[0]], g) == YTMUSaysMaybe) {
+            if (why) *why = [@"really " stringByAppendingString:g];
+            return YTMUFitNo;
+        }
+        if (sound != YTMUSaysNothing || store == YTMUSaysNo) continue;
+        // Nobody heard it. Filed under a wider name it may well be one; with nothing known it most likely isn't.
+        BOOL may = scene ? home || store == YTMUSaysLikely : store >= YTMUSaysMaybe;
+        if (scene && !may) continue;
+        fit = MAX(fit, home && store >= YTMUSaysMaybe ? YTMUFitIfChecked : YTMUFitUnchecked);
+        if (may && why) *why = [@"~not " stringByAppendingString:g];
     }
     return fit;
 }
@@ -265,7 +281,7 @@ YTMUFit YTMUCheckPopularity(YTMUSongFeatures *f, YTMUVibeQuery *q, NSInteger low
     if (hits ? f.rank >= high : f.rank <= low) return YTMUFitYes;
     if (why) *why = hits ? @"less known" : @"well known";
     if (hits) return f.rank > low ? YTMUFitClose : YTMUFitLoosened;
-    return f.rank < (low + high) / 2 ? YTMUFitClose : f.rank < high ? YTMUFitLoosened : YTMUFitNo;
+    return f.rank < (low + high) / 2 ? YTMUFitLoosened : YTMUFitNo; // "somewhat known" is seldom a find
 }
 
 #pragma mark - What it's about

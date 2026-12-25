@@ -15,6 +15,8 @@ typedef NS_ENUM(NSInteger, YTMULanguageSign) {
 FOUNDATION_EXPORT NSString *YTMUScriptLanguage(NSString *text);
 // Languages normally written in English letters.
 FOUNDATION_EXPORT BOOL YTMUWrittenInLatin(NSString *code);
+// Swedish and Norwegian, Spanish and Portuguese: one is easily taken for the other.
+FOUNDATION_EXPORT BOOL YTMULanguagesAlike(NSString *a, NSString *b);
 
 // A song's language from the best sign there is. `text`: its title and artist; `searched`: the language of the
 // search that found it; `byArtist`: what its artist sings in. All may be nil.

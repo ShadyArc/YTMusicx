@@ -8,6 +8,10 @@
 @property (nonatomic) double energy;        // what its place says by itself (a warm-up, a peak), -1 nothing
 @end
 
+// What a phrase says about songs: nothing a song can be checked for, only how they feel, or which
+// kind they are (a genre, language, artist, singer, year, new or known).
+typedef NS_ENUM(NSInteger, YTMUPhraseSays) { YTMUPhraseSaysNothing, YTMUPhraseSaysFeeling, YTMUPhraseSaysKind };
+
 // How a request wants the playlist put together, apart from what kind of songs: how long, in
 // which parts, how many by one artist, hits or hidden gems, what they're about. Works on
 // lowercase text with numbers as digits. Plain rules, tested on Linux.
@@ -24,7 +28,7 @@
 
 // `means`: whether a phrase names something a song can be checked for (a language, an artist, a
 // feeling…). "Half X, half Y" only counts when both sides do.
-+ (instancetype)partsOf:(NSString *)text means:(BOOL (^)(NSString *phrase))means;
++ (instancetype)partsOf:(NSString *)text means:(YTMUPhraseSays (^)(NSString *phrase))means;
 
 // "twenty five songs" -> "25 songs", "a dozen" -> "12".
 + (NSString *)digitized:(NSString *)text;

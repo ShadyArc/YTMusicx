@@ -543,6 +543,16 @@ static BOOL YTMUMarkedExplicit(id node, int depth) {
     return NO;
 }
 
+// "Artist • Album • 2014", an "up next" line: its last part is the album's year. With only two parts
+// "1989" can be the album itself.
+static NSInteger YTMUAlbumYear(NSDictionary *renderer) {
+    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+    YTMUCollectTexts(renderer[@"longBylineText"], texts, 0);
+    NSArray<NSString *> *parts = [[texts componentsJoinedByString:@""] componentsSeparatedByString:@"•"];
+    NSString *last = [parts.lastObject stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return parts.count >= 3 && [last rangeOfString:@"^(19|20)\\d\\d$" options:NSRegularExpressionSearch].location != NSNotFound ? last.integerValue : 0;
+}
+
 // Builds one track from a list-item renderer, title first then artist info.
 static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source) {
     NSString *videoId = YTMUFindVideoId(renderer, 0);
@@ -561,6 +571,10 @@ static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source
 
     NSMutableArray<NSString *> *clean = [NSMutableArray array];
     NSUInteger duration = 0;
+    NSInteger year = YTMUAlbumYear(renderer);
+    // The year is no part of the song's name.
+    NSString *shown = [NSString stringWithFormat:@"%ld", (long)year];
+    for (NSUInteger i = texts.count; year && i-- > 0;) if ([texts[i] rangeOfString:shown].location != NSNotFound) { [texts removeObjectAtIndex:i]; break; }
     NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
     for (NSString *raw in texts) {
         NSString *t = [raw stringByTrimmingCharactersInSet:ws];
@@ -583,6 +597,7 @@ static YTMUTrack *YTMUTrackFromRenderer(NSDictionary *renderer, NSString *source
     track.artist = clean.count > 1 ? [[clean subarrayWithRange:NSMakeRange(1, MIN(clean.count - 1, 3))] componentsJoinedByString:@" · "] : @"";
     track.source = source;
     track.duration = duration;
+    track.year = year;
     track.kind = YTMUKindOf(renderer, 0);
     track.markedExplicit = YTMUMarkedExplicit(renderer, 0);
     return track;
@@ -870,7 +885,7 @@ static NSString *YTMUCardIn(id node, NSString *phrase, int depth) {
     return all;
 }
 
-+ (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error {
++ (NSArray<YTMUTrack *> *)upNextFor:(NSString *)videoId error:(NSError **)error {
     if (videoId.length != 11) return @[];
     NSDictionary *json = [self post:@"next" body:@{@"videoId": videoId,
                                                    @"playlistId": [@"RDAMVM" stringByAppendingString:videoId],
@@ -878,6 +893,11 @@ static NSString *YTMUCardIn(id node, NSString *phrase, int depth) {
     if (!json) return nil;
     NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
     YTMUWalk(json, @"discovery", tracks, [NSMutableDictionary dictionary], [NSMutableArray array], 0);
+    return tracks;
+}
+
++ (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error {
+    NSMutableArray<YTMUTrack *> *tracks = [[self upNextFor:videoId error:error] mutableCopy];
     [tracks filterUsingPredicate:[NSPredicate predicateWithFormat:@"videoId != %@", videoId]];
     if (tracks.count > limit) [tracks removeObjectsInRange:NSMakeRange(limit, tracks.count - limit)];
     return tracks;

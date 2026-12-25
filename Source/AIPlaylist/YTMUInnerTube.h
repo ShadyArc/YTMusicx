@@ -12,6 +12,7 @@
 @property (nonatomic) NSUInteger replayRank;     // place in YouTube Music's Replay Mix (its most played lately), 0 = not in it
 @property (nonatomic) NSUInteger duration;       // length in seconds, 0 = unknown
 @property (nonatomic, copy) NSString *kind;      // "song" (the audio), "video" (a music video or upload), nil unknown
+@property (nonatomic) NSInteger year;            // of its album, when YouTube Music showed it ("up next" lists do); 0 unknown, not saved here
 @property (nonatomic) BOOL markedExplicit;           // YouTube Music shows an E next to it
 @property (nonatomic, copy) NSArray<NSString *> *otherCopies; // ids of copies merged into this one (YTMUSongCopies), not saved
 @property (nonatomic) NSUInteger likedRank;      // place in the liked songs, newest first (1 = liked last), 0 = not liked or order unknown
@@ -77,6 +78,9 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 // Their songs, each with its pickRank (its place in the mix it's highest in), as new finds.
 // Empty when there are none; kept for half an hour, for the account they were asked for.
 + (NSArray<YTMUTrack *> *)picksForYou;
+// What plays after a song: the song itself first, each with its album's year.
++ (NSArray<YTMUTrack *> *)upNextFor:(NSString *)videoId error:(NSError **)error;
+// The same without the song itself.
 + (NSArray<YTMUTrack *> *)radioForVideoId:(NSString *)videoId limit:(NSUInteger)limit error:(NSError **)error;
 
 // YouTube Music search, songs only. Used to find "songs like X" references and,

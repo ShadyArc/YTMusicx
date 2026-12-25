@@ -29,6 +29,7 @@ typedef NS_OPTIONS(NSUInteger, YTMUSearchKind) {
 @interface YTMUPlaylistItem ()
 @property (nonatomic) YTMUFit fit;
 @property (nonatomic, copy) NSString *searchLanguage; // came up searching in this language
+@property (nonatomic) BOOL searchedHigh;              // and not only far down, where other songs turn up too
 @property (nonatomic) BOOL fromEraSearch;             // came up searching for the years asked for
 @property (nonatomic) NSUInteger searchRank;          // best place in a search's results (1 = top), 0 = none
 @property (nonatomic, copy) NSString *artistKey;      // main artist, normalized
@@ -260,7 +261,7 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
 @property (nonatomic, copy) NSArray<NSString *> *preparedSeeds;
 // Searches and radio already done, so refinements only add what's new. Searches
 // made for their own songs only are made again for Everywhere, to keep the new finds.
-@property (nonatomic, strong) NSMutableSet<NSString *> *searched, *searchedEverywhere, *radioFetched;
+@property (nonatomic, strong) NSMutableSet<NSString *> *searched, *searchedEverywhere, *radioFetched, *yearsAsked;
 @property (nonatomic) BOOL picksFetched;
 // Language: artists seen in searches per language, and what each artist sings in.
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSCountedSet *> *searchArtistVotes;
@@ -299,6 +300,7 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
         _searched = [NSMutableSet set];
         _searchedEverywhere = [NSMutableSet set];
         _radioFetched = [NSMutableSet set];
+        _yearsAsked = [NSMutableSet set];
         _searchArtistVotes = [NSMutableDictionary dictionary];
         _offs = [NSMutableArray array];
         _typicalSeconds = 210;
@@ -370,6 +372,13 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
 
 #pragma mark - The rules of the request
 
+// "2016", "the 2000s", or "those years".
+static NSString *YearsName(YTMUVibeQuery *q) {
+    if (q.yearFrom && q.yearFrom == q.yearTo) return [NSString stringWithFormat:@"%ld", (long)q.yearFrom];
+    if (q.yearFrom % 10 == 0 && q.yearTo == q.yearFrom + 9) return [NSString stringWithFormat:@"the %lds", (long)q.yearFrom];
+    return @"those years";
+}
+
 // 1 = from the years asked for, -1 = known to be from other years, 0 = unknown
 // (or just outside, where release dates of reissues often differ).
 - (NSInteger)eraMatch:(YTMUPlaylistItem *)it {
@@ -377,14 +386,14 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
     if (!q.yearFrom && !q.yearTo) return 1;
     YTMUSongFeatures *f = it.features;
     // The AI knows when a song first came out; the metadata year can be a later reissue's.
-    NSInteger y = f.aiKnown && f.aiYear > 0 ? f.aiYear : f.year;
+    NSInteger y = f.aiKnown && f.aiYear > 0 ? f.aiYear : f.firstYear;
     if (y > 0) {
         NSInteger from = q.yearFrom, to = q.yearTo;
         if ((!from || y >= from) && (!to || y <= to)) return 1;
         if ((from && y == from - 1) || (to && y == to + 1)) return 0;
         return -1;
     }
-    return it.fromEraSearch ? 1 : 0;
+    return 0;
 }
 
 - (NSString *)namesOf:(YTMUPlaylistItem *)it {
@@ -506,7 +515,8 @@ static BOOL SaysSpeed(NSString *prompt) {
     // unknown song may still be taken after the sure ones.
     NSInteger era = [self eraMatch:it];
     if (era < 0) return YTMUFitNo;
-    if (era == 0) also(YTMUFitIfChecked, nil);
+    // With no year known, coming up in a search for those years says it may be: a few of those can stay.
+    if (era == 0) also(it.fromEraSearch && !f.firstYear ? YTMUFitUnchecked : YTMUFitIfChecked, [@"~from " stringByAppendingString:YearsName(q)]);
     if (q.languages.count) {
         YTMULanguageSign by;
         [self languageOf:it by:&by];
@@ -518,8 +528,13 @@ static BOOL SaysSpeed(NSString *prompt) {
         for (NSString *l in q.languages) latin = latin && YTMUWrittenInLatin(l);
         if (latin && words.length) {
             if (YTMULanguageMatch(words, NO, q.languages) > 0) m = 1;
-            else if (m > 0) also(YTMUFitLoosened, @"in another language");
-        } else if (latin && m > 0 && by <= YTMULanguageBySearch && ![q.languages containsObject:@"en"]) {
+            else if (m > 0) {
+                BOOL alike = NO;
+                for (NSString *l in q.languages) alike = alike || YTMULanguagesAlike(words, l);
+                if (!alike) return YTMUFitNo;
+                also(YTMUFitUnchecked, [@"~in " stringByAppendingString:[YTMUVibeInterpreter languageName:q.languages[0]].capitalizedString ?: @"it"]);
+            }
+        } else if (m > 0 && (latin ? by <= YTMULanguageBySearch : by == YTMULanguageBySearch && !it.searchedHigh) && ![q.languages containsObject:@"en"]) {
             NSString *name = [YTMUVibeInterpreter languageName:q.languages[0]].capitalizedString;
             also(YTMUFitUnchecked, name.length ? [@"~in " stringByAppendingString:name] : nil);
         }
@@ -555,9 +570,10 @@ static BOOL SaysSpeed(NSString *prompt) {
     fit = YTMUCheckThemes(f, it.track.title, q, [self item:it found:@"t:" anyOf:q.themes], &why);
     if (fit == YTMUFitNo) return fit;
     also(fit, why);
-    fit = YTMUCheckGenresLeftOut(f, q, NULL);
+    why = nil;
+    fit = YTMUCheckGenresLeftOut(f, q, &why);
     if (fit == YTMUFitNo) return fit;
-    also(fit, nil);
+    also(fit, why);
     // What only comes from the songs named ("like X") is a leaning, not a rule.
     YTMUFit most = self.seedItems.count && !self.saidGenres ? YTMUFitClose : YTMUFitNo;
     why = nil; fit = MIN(most, YTMUCheckGenre(f, q, [self item:it found:@"g:" anyOf:q.genres], &why));
@@ -1290,7 +1306,7 @@ static NSString *NameOfShare(NSDictionary *share) {
 // like ones named): then a new song joins only once the music model has heard it.
 - (BOOL)soundMatters {
     YTMUVibeQuery *q = self.asked;
-    return q.moods.count || q.genres.count || q.styles.count || q.energy >= 0 || q.valence >= 0 || q.maxEnergy >= 0 || q.minValence >= 0 ||
+    return q.moods.count || q.genres.count || q.styles.count || q.excludeGenres.count || q.energy >= 0 || q.valence >= 0 || q.maxEnergy >= 0 || q.minValence >= 0 ||
            q.favorites || self.seedItems.count;
 }
 
@@ -1406,6 +1422,31 @@ static NSString *NameOfShare(NSDictionary *share) {
         if (progress) progress([NSString stringWithFormat:@"Listening to %lu new songs…", (unsigned long)hear.count], b);
         dispatch_group_wait(listening, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((seconds + 2) * NSEC_PER_SEC)));
     }
+    [self lookUpYears];
+}
+
+// Years asked for, and songs no store knew one for: YouTube Music shows it in what plays after a song.
+- (void)lookUpYears {
+    NSMutableOrderedSet<NSString *> *ids = [NSMutableOrderedSet orderedSet];
+    NSUInteger each = MAX((NSUInteger)6, 24 / MAX((NSUInteger)1, self.parts.count));
+    BOOL asked = NO;
+    for (YTMUListPart *part in self.parts) {
+        [self enter:part];
+        if (!self.asked.yearFrom && !self.asked.yearTo) continue;
+        if (!asked) { [self score]; asked = YES; }
+        NSUInteger n = 0;
+        for (YTMUPlaylistItem *it in [self rankedUpTo:YTMUFitIfChecked]) {
+            if (n >= each) break;
+            NSString *vid = it.track.videoId;
+            if (it.features.firstYear || it.features.aiYear > 0 || !vid.length || [self.yearsAsked containsObject:vid]) continue;
+            [self.yearsAsked addObject:vid];
+            [ids addObject:vid];
+            n++;
+        }
+    }
+    if (!ids.count || self.cancelled) return;
+    for (id list in ParallelMap(ids.array, 6, 6, ^id(NSString *vid) { return [YTMUInnerTube upNextFor:vid error:nil]; }, nil))
+        if ([list isKindOfClass:[NSArray class]]) for (YTMUTrack *t in list) if (t.year) [[self itemFor:t].features noteAlbumYear:t.year];
 }
 
 #pragma mark - YouTube Music searches
@@ -1522,6 +1563,12 @@ static BOOL SoundsClassic(NSString *prompt) {
     for (NSString *l in [q.languages subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)(more ? 4 : 3), q.languages.count))]) {
         NSString *name = [YTMUVibeInterpreter languageName:l];
         if (!name) continue;
+        // "Korean but no k-pop": searches for the language alone mostly find what's left out.
+        BOOL sceneOut = NO;
+        for (NSString *g in q.excludeGenres) sceneOut = sceneOut || [YTMUSceneLanguages(g) containsObject:l];
+        if (sceneOut && !genre && everywhere)
+            for (NSString *g in more ? @[@"folk", @"hip hop", @"jazz", @"punk"] : @[@"indie", @"rock", @"r&b", @"rap"])
+                if (![q.excludeGenres containsObject:g]) add([NSString stringWithFormat:@"%@ %@ songs", name, g], YTMUSearchLanguage, l);
         for (NSString *era in eras) add([NSString stringWithFormat:@"%@ songs %@", name, era], YTMUSearchLanguage | YTMUSearchEra, l);
         if (classic) add([NSString stringWithFormat:@"classic %@ songs", name], YTMUSearchLanguage, l);
         if (genre) { tags = ofGenre; add([NSString stringWithFormat:@"%@ %@ songs", name, genre], YTMUSearchLanguage, l); tags = @[]; }
@@ -1667,9 +1714,10 @@ static BOOL SoundsClassic(NSString *prompt) {
             }
             YTMUPlaylistItem *it = [self itemFor:t];
             if (!it) continue;
+            [it.features noteAlbumYear:t.year];
             if (kind == YTMUSearchRadio) { if (![voted containsObject:it]) { [voted addObject:it]; it.radioVotes++; } continue; }
             if (kind == YTMUSearchPicks) { if (t.pickRank && (!it.pickRank || t.pickRank < it.pickRank)) it.pickRank = t.pickRank; continue; }
-            if ((kind & YTMUSearchLanguage) && lang.length) it.searchLanguage = lang;
+            if ((kind & YTMUSearchLanguage) && lang.length) { it.searchLanguage = lang; if (rank <= 25) it.searchedHigh = YES; }
             if (kind & YTMUSearchEra) it.fromEraSearch = YES;
             if (rank <= 20) [it.foundFor addObjectsFromArray:jobs[j][3]];
             if (!it.searchRank || rank < it.searchRank) it.searchRank = rank;
@@ -1690,6 +1738,7 @@ static BOOL SoundsClassic(NSString *prompt) {
     [self.searched removeAllObjects];
     [self.searchedEverywhere removeAllObjects];
     [self.radioFetched removeAllObjects];
+    [self.yearsAsked removeAllObjects];
     self.picksFetched = NO;
     [self.searchArtistVotes removeAllObjects];
     self.preparedSeeds = nil;
@@ -1793,12 +1842,18 @@ static BOOL SoundsClassic(NSString *prompt) {
     return self.wanted.count ? count : MAX((NSUInteger)2, count / 8);
 }
 
+// May not be what was asked for: "~" says it may not be the genre, language or years; "?" says nothing
+// could tell who sings, or whether it's clean. Not knowing the mood for sure is no reason to leave a song out.
+static BOOL Doubtful(NSString *off) {
+    return [off hasPrefix:@"~"] || ([off hasPrefix:@"?"] && ![off hasPrefix:@"?in the mood"]);
+}
+
 // The parts without enough songs that surely fit.
 - (NSArray<YTMUListPart *> *)partsLacking:(NSArray<YTMUPlaylistItem *> *)chosen {
     NSMutableArray *lacking = [NSMutableArray array];
     for (YTMUListPart *part in self.parts) {
         NSUInteger good = 0;
-        for (YTMUPlaylistItem *it in chosen) if (it.part == part.number && it.fit <= YTMUFitUnchecked && ![it.off hasPrefix:@"~"]) good++;
+        for (YTMUPlaylistItem *it in chosen) if (it.part == part.number && it.fit <= YTMUFitUnchecked && !Doubtful(it.off)) good++;
         if (good < part.songs) [lacking addObject:part];
     }
     return lacking;
@@ -1907,9 +1962,9 @@ typedef struct { YTMUFit fit; NSUInteger most; } YTMUStep;
     // Songs that are off are never more than a fifth: a shorter list that's right beats a full one that isn't.
     // With "only the slow ones" that goes for songs that are close, and none that are off.
     YTMUFit counts = self.query.onlyThat ? YTMUFitClose : YTMUFitLoosened;
-    NSUInteger loose = 0, doubtful = 0; // and those that only may be the genre, style or language, a third (or three)
-    BOOL (^doubt)(YTMUPlaylistItem *, const YTMUResult *) = ^BOOL(YTMUPlaylistItem *it, const YTMUResult *r) { return r->fit == YTMUFitUnchecked && r->off >= 0 && [self.offs[(NSUInteger)r->off] hasPrefix:@"~"]; };
-    for (YTMUPlaylistItem *it in mine) if (it.fit >= counts) loose++; else if (it.fit == YTMUFitUnchecked && [it.off hasPrefix:@"~"]) doubtful++;
+    NSUInteger loose = 0, doubtful = 0; // and those that only may be the genre, style, language or years (measured: half aren't), a fifth (or three)
+    BOOL (^doubt)(YTMUPlaylistItem *, const YTMUResult *) = ^BOOL(YTMUPlaylistItem *it, const YTMUResult *r) { return (r->fit == YTMUFitUnchecked || r->fit == YTMUFitLoosened) && r->off >= 0 && Doubtful(self.offs[(NSUInteger)r->off]); };
+    for (YTMUPlaylistItem *it in mine) { if (it.fit >= counts) loose++; if ((it.fit == YTMUFitUnchecked || it.fit == YTMUFitLoosened) && Doubtful(it.off)) doubtful++; }
     const int count = sizeof(steps) / sizeof(*steps);
     // A share asked for goes before a perfect fit, not before one that's off.
     int rounds = asked ? 2 : 1;
@@ -1922,7 +1977,8 @@ typedef struct { YTMUFit fit; NSUInteger most; } YTMUStep;
                 if (!r || r->fit > steps[s].fit || [self pick:pick has:it] || ![self canJoin:it hear:hear]) continue;
                 if (r->fit >= counts && (loose >= MIN(songs / 5, (mine.count - loose + 1) / 4) || (self.query.onlyThat && r->fit > YTMUFitClose))) continue;
                 BOOL unsure = doubt(it, r);
-                if (unsure && doubtful >= MAX((NSUInteger)3, (mine.count - doubtful + 1) / 2)) continue;
+                if (unsure && doubtful >= MAX((NSUInteger)3, (mine.count - doubtful) / 4)) continue;
+                if (unsure && r->fit == YTMUFitLoosened) continue; // only near it, with nothing else for it: measured, one in five is
                 // First pass keeps the mix of their songs and new finds; the second fills any gap.
                 if (pass == 0 && everywhere && !part.kind) {
                     if (it.discovery && (newTaken >= wantNew || (!asked && ![admitted containsObject:it]))) continue;

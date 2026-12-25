@@ -59,3 +59,22 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+------------------------------------------------------------------------------
+
+The language model (words.mxw)
+
+This is a converted copy of GTE-small, by Zehan Li, Xin Zhang, Yanzhao Zhang, Dingkun
+Long, Pengjun Xie and Meishan Zhang, Alibaba DAMO Academy:
+https://huggingface.co/thenlper/gte-small
+
+Paper: "Towards General Text Embeddings with Multi-stage Contrastive Learning", 2023,
+https://arxiv.org/abs/2308.03281
+
+Changes: converted into this tweak's own format by tools/wordmodel/export_words.py, with
+the weights rounded to 8-bit numbers, so the outputs differ slightly from the original
+model. A small part that reads energy and mood from a text was added; it was made by
+tools/wordmodel/train_feelings.py from this project's own list of phrases.
+
+It is published under the MIT License, whose terms are the ones above.

@@ -32,7 +32,10 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 @property (nonatomic) double bpm;                    // 0 = unknown
 @property (nonatomic) double gain;                   // loudness in dB, 0 = unknown
 @property (nonatomic) NSInteger explicitFlag;        // -1 unknown, 0 clean, 1 explicit
-@property (nonatomic) NSInteger year;                // 0 = unknown
+@property (nonatomic) NSInteger year;                // the store's, 0 = unknown
+@property (nonatomic) NSInteger albumYear;           // the earliest YouTube Music shows for it, 0 = unknown
+- (void)noteAlbumYear:(NSInteger)year;
+- (NSInteger)firstYear;                              // the earlier of the two: reissues and compilations come later
 @property (atomic, copy) NSArray<NSString *> *genres; // lowercased
 @property (atomic, copy) NSString *lyrics;        // short excerpt, may be nil
 @property (nonatomic) NSInteger instrumental;        // -1 unknown, 0 no, 1 yes

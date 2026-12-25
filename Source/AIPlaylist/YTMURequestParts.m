@@ -64,7 +64,7 @@ static NSString *Side(NSString *s) {
     return p;
 }
 
-static NSArray<YTMURequestPart *> *SharesIn(NSMutableString *t, BOOL (^means)(NSString *), NSInteger *count) {
+static NSArray<YTMURequestPart *> *SharesIn(NSMutableString *t, YTMUPhraseSays (^means)(NSString *), NSInteger *count) {
     NSString *some = @"(?:a\\s+few|some|a\\s+couple(?:\\s+of)?|a\\s+bit\\s+of|a\\s+little(?:\\s+bit\\s+of)?|a\\s+touch\\s+of|a\\s+sprinkle\\s+of|occasional)";
     NSString *part = @"((?<!first )(?<!second )(?<!last )half|\\d{1,3}\\s*(?:%|percent)|(?:a|1|one)\\s+(?:third|quarter|half)|(?:2|two)\\s+thirds|(?:3|three)\\s+quarters)";
     NSString *next = @"\\s*(?:,|;|\\band\\b|&|/|\\bthen\\b|\\bwith\\b)*\\s*(?:the\\s+other\\s+)?";
@@ -113,12 +113,15 @@ static NSArray<YTMURequestPart *> *SharesIn(NSMutableString *t, BOOL (^means)(NS
     m = FirstMatch([NSString stringWithFormat:@"\\b(?:mostly|mainly|primarily|largely|majority)\\s+(.+?)\\s*(?:\\bwith\\b|\\band\\b|,|\\bplus\\b|\\bbut\\b)*\\s*\\b%@\\s+(.+?)%@", some, kStop], t);
     if (m && (found = checked(m, @[Part(Side(Group(m, 1, t)), 0.75), Part(Side(Group(m, 2, t)), 0.25)]))) return found;
     // "10 X songs and 5 Y songs"
-    NSString *numbered = @"\\b(\\d{1,2})\\s+((?:(?!\\d)[^\\s,;]+\\s+){0,4}?)(?:songs?|tracks?|ones|bangers|hits)?(?=\\s*(?:,|;|\\band\\b|&|\\bplus\\b|$|\\bthen\\b))";
+    NSString *numbered = @"\\b(\\d{1,2})\\s+((?:(?!\\d)[^\\s,;]+\\s+){0,4}?)(?:songs?|tracks?|ones|bangers|hits)?(?=\\s*(?:,|;|\\band\\b|&|\\bplus\\b|$|\\bthen\\b|\\d{1,2}\\s+\\p{L}))";
     NSArray<NSTextCheckingResult *> *all = AllMatches(numbered, t);
     if (all.count >= 2) {
         NSMutableArray *parts = [NSMutableArray array];
         NSInteger sum = 0;
         for (NSTextCheckingResult *n in all) { YTMURequestPart *p = Part(Side(Group(n, 2, t)), Group(n, 1, t).integerValue); sum += (NSInteger)p.share; [parts addObject:p]; }
+        // "30 songs, 10 english 10 tamil 10 hindi": the first is all of them.
+        YTMURequestPart *first = parts.firstObject;
+        if (!first.text.length && (NSInteger)first.share == sum - (NSInteger)first.share && parts.count > 2) { sum -= (NSInteger)first.share; [parts removeObjectAtIndex:0]; }
         BOOL ok = sum > 0 && sum <= 100;
         for (YTMURequestPart *p in parts) { p.share /= MAX(1, sum); if (!p.text.length || !means(p.text)) ok = NO; }
         if (ok) {
@@ -129,7 +132,9 @@ static NSArray<YTMURequestPart *> *SharesIn(NSMutableString *t, BOOL (^means)(NS
     }
     // "tamil songs with a few hindi ones"
     m = FirstMatch([NSString stringWithFormat:@"(\\S+(?:\\s+(?:songs?|music|stuff))?)\\s*(?:,\\s*)?\\bwith\\s+%@\\s+(.+?)(?:\\s+ones)?%@", some, kStop], t);
-    if (m && (found = checked(m, @[Part(Side(Group(m, 1, t)), 0.75), Part(Side(Group(m, 2, t)), 0.25)]))) return found;
+    // "Cleaning with some old r&b" is r&b for cleaning, not a mix of the two.
+    if (m && means(Side(Group(m, 1, t))) == means(Side(Group(m, 2, t)))
+        && (found = checked(m, @[Part(Side(Group(m, 1, t)), 0.75), Part(Side(Group(m, 2, t)), 0.25)]))) return found;
     return @[];
 }
 
@@ -161,7 +166,7 @@ static Place PlaceOf(NSString *clause, NSString **what) {
     return PlaceNone;
 }
 
-static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, BOOL (^means)(NSString *)) {
+static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, YTMUPhraseSays (^means)(NSString *)) {
     // Clauses, and whether each one follows another in time ("then", "followed by").
     NSString *split = @"([,;:!?]|\\.(?=\\s|$))|\\b(?:and\\s+)?(then|after\\s+that|afterwards|followed\\s+by|before(?=\\s+(?:cooling|winding|slowing|calming|ending|finishing)))\\b"
                       @"|\\band\\s+(?=(?:slowly\\s+|gradually\\s+)?(?:end|finish|cool|wind|slow\\s+(?:it\\s+)?down|calm\\s+(?:it\\s+)?down|build|clos|ramp|peak|work\\w*\\s+up|get(?:s|ting)?\\s))"
@@ -275,7 +280,7 @@ static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, BOOL (^means)(NS
     return MinutesIn([self digitized:text].lowercaseString, [NSMutableArray array]);
 }
 
-+ (instancetype)partsOf:(NSString *)text means:(BOOL (^)(NSString *))means {
++ (instancetype)partsOf:(NSString *)text means:(YTMUPhraseSays (^)(NSString *))means {
     YTMURequestParts *p = [YTMURequestParts new];
     NSMutableString *t = [text ?: @"" mutableCopy];
     p.popularity = @""; p.themes = @[]; p.shares = @[]; p.stages = @[];
@@ -283,6 +288,8 @@ static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, BOOL (^means)(NS
     // How many by one artist: "no more than one per artist", "every song by a different artist".
     NSString *perArtist = @"(?:\\b(?:only|just|max(?:imum)?(?:\\s+of)?|at\\s+most|(?:no|not)\\s+more\\s+than|up\\s+to|limit(?:\\s+(?:of|to))?)\\s+)?\\b(\\d{1,2}|one|an?|a\\s+single)\\s*(?:songs?|tracks?)?\\s*(?:max\\s+)?(?:per|(?:for|from|by|of)\\s+(?:each|every)|/)\\s*(?:artist|singer|band)s?(?:\\s+(?:max|only|please))?\\b";
     NSTextCheckingResult *m = FirstMatch(perArtist, t);
+    // "One song each from my favourite artists".
+    if (!m) m = FirstMatch(@"\\b(?:(?:only|just)\\s+)?(\\d{1,2}|one|a\\s+single)\\s*(?:songs?|tracks?)?\\s+each\\b(?=.*\\b(?:artists?|singers?|bands?|rappers?|zq[a-z]{2}))", t);
     if (m) { p.perArtist = MAX(1, Group(m, 1, t).integerValue); Blank(t, m.range); }
     else if (BlankAll(t, @"\\b(?:no|without|don'?t|do\\s+not|never|not|avoid)\\s+(?:any\\s+)?(?:repeat(?:ing|ed|s)?|double|duplicate|the\\s+same|same)\\s+(?:of\\s+)?(?:the\\s+same\\s+|same\\s+)?(?:artists?|singers?|bands?)(?:\\s+(?:twice|again|more\\s+than\\s+once))?\\b"
                          @"|\\b(?:all|each|every(?:\\s+(?:song|track|one))?)\\s+(?:songs?\\s+|one\\s+)?(?:is\\s+|are\\s+|should\\s+be\\s+)?(?:by\\s+|from\\s+)?(?:a\\s+)?different\\s+(?:artists?|singers?|bands?)\\b|\\bdifferent\\s+(?:artist|singer)\\s+(?:each|every)(?:\\s+(?:time|song))?\\b")) p.perArtist = 1;
@@ -296,7 +303,7 @@ static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, BOOL (^means)(NS
 
     // Hits or hidden gems. "My top songs" are theirs, not hits.
     ReplaceAll(t, @"\\b(?:every(?:one|body)|we(?:\\s+all)?|all\\s+of\\s+us|people)\\s+(?:can|could|will|would)?\\s*sing(?:\\s+along)?(?:\\s+to)?\\b", ^NSString *(NSTextCheckingResult *a, NSString *src) { return @"iconic singalong"; });
-    if (BlankAll(t, @"\\b(?:underrated|under\\s?-?the\\s?-?radar|hidden\\s+gems?|(?:that\\s+)?(?:nobody|no\\s*one|not\\s+many(?:\\s+people)?|few\\s+people|barely\\s+anyone)\\s+(?:really\\s+)?(?:knows?|heard|listens?)(?:\\s+(?:of|about|to))?|deep\\s?-?cuts?|(?:lesser|less|little)\\s?-?\\s?(?:known|popular|famous)|obscure|b\\s?-?sides?|slept\\s?-?on|underground|(?:not|nothing|no|non)\\s?-?\\s?(?:too\\s+|so\\s+|the\\s+|that\\s+|very\\s+|overly\\s+)?(?:popular|mainstream|famous|well\\s?-?known|overplayed|basic)(?:\\s+(?:ones|songs|stuff|hits))?|niche|undiscovered)\\b"
+    if (BlankAll(t, @"\\b(?:underrated|under\\s?-?the\\s?-?radar|hidden\\s+gems?|(?:that\\s+)?(?:nobody|no\\s*one|not\\s+many(?:\\s+people)?|few\\s+people|barely\\s+anyone)\\s+(?:really\\s+)?(?:knows?|heard|listens?|remembers?|talks?|plays?)(?:\\s+(?:of|about|to))?|deep\\s?-?cuts?|(?:lesser|less|little)\\s?-?\\s?(?:known|popular|famous)|obscure|b\\s?-?sides?|slept\\s?-?on|underground|(?:not|nothing|no|non)\\s?-?\\s?(?:too\\s+|so\\s+|the\\s+|that\\s+|very\\s+|overly\\s+)?(?:popular|mainstream|famous|well\\s?-?known|overplayed|basic)(?:\\s+(?:ones|songs|stuff|hits))?|niche|undiscovered)\\b"
                     @"|\\bunknown(?=\\s+(?:artists?|songs?|bands?|singers?|stuff|tracks?))")) p.popularity = @"hidden";
     else if (!Matches(t, @"\\bmy\\s+(?:all[- ]time\\s+)?(?:top|biggest|most)\\b")
              && BlankAll(t, @"\\b(?:the\\s+)?(?:biggest|greatest|smash|chart|number\\s+(?:one|1)|#1)\\s+(?:\\w+\\s+)?hits?\\b|\\b(?:super\\s+)?(?:popular|famous|well\\s?-?known|mainstream|iconic|viral|trending)\\b|\\b(?:that\\s+)?(?:every(?:one|body)(?:'?s)?|we\\s+all|all\\s+of\\s+us)\\s+(?:knows?|sings?|loves?|can\\s+sing(?:\\s+along(?:\\s+to)?)?|heard|will\\s+know)\\b|\\bcrowd\\s?-?pleasers?\\b|\\bchart\\s?-?toppers?\\b|\\bmost\\s+streamed\\b|\\bbillboard(?:\\s+hot\\s+100)?\\b|\\btop\\s+charts?\\b|\\bhits\\b(?!\\s+(?:different|hard|me))"))
@@ -320,7 +327,7 @@ static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, BOOL (^means)(NS
 
     // What the songs are about. The words stay: "about missing someone" says how it feels too.
     NSMutableArray *themes = [NSMutableArray array];
-    for (NSTextCheckingResult *a in AllMatches([@"\\b(?:songs?|music|tracks?|lyrics|something|anything|stuff|ones?|playlist|raps?|ballads?)\\s+(?:that\\s+(?:are|is|talks?|sings?)\\s+|talking\\s+|all\\s+|which\\s+are\\s+)*about\\s+(?:my\\s+|the\\s+|being\\s+|how\\s+)?(.+?)" stringByAppendingString:kStop], t)) {
+    for (NSTextCheckingResult *a in AllMatches([@"\\b(?:songs?|music|tracks?|lyrics|something|anything|stuff|ones?|playlist|raps?|ballads?)\\s+(?:that\\s+(?:are|is|talks?|sings?)\\s+|talking\\s+|all\\s+|which\\s+are\\s+)*(?:about|(?:that\\s+|which\\s+)?(?:mention(?:s|ing)?|referenc(?:es?|ing)|name-?drop(?:s|ping)?))\\s+(?:my\\s+|the\\s+|being\\s+|how\\s+)?(.+?)" stringByAppendingString:kStop], t)) {
         NSArray *words = [Squash(Group(a, 1, t)) componentsSeparatedByString:@" "];
         NSString *theme = [[words subarrayWithRange:NSMakeRange(0, MIN(4u, words.count))] componentsJoinedByString:@" "];
         if (theme.length && ![themes containsObject:theme]) [themes addObject:theme];

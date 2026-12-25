@@ -6,6 +6,7 @@
 #import "YTMURequestParts.h"
 #import "YTMUTextMatching.h"
 #import "YTMUVocabulary.h"
+#import "YTMUWordModel.h"
 
 @implementation YTMURefinement
 @end
@@ -379,8 +380,8 @@ static BOOL HasLanguageCue(NSString *t) {
 
 static BOOL ApplyVocals(YTMUVibeQuery *q, NSString *t) {
     if (Matches(t, @"\\binstrumentals?\\b|\\bno\\s+(?:vocals|lyrics|singing|words)\\b|\\bwithout\\s+(?:vocals|lyrics|singing|words)\\b|\\bwordless\\b")) { q.vocals = @"instrumental"; return YES; }
-    if (Matches(t, @"\\b(?:female|women'?s?|woman|girls?|lady|ladies)\\s+(?:vocals?|vocalists?|singers?|voices?|artists?|rappers?|singing|led|fronted|bands?|groups?)\\b|\\bsung\\s+by\\s+(?:women|a\\s+woman|girls|females?)\\b|\\bdivas?\\b")) { q.vocals = @"female"; return YES; }
-    if (Matches(t, @"\\b(?:male|men'?s?|man|guys?|boys?)\\s+(?:vocals?|vocalists?|singers?|voices?|artists?|rappers?|singing|bands?|groups?)\\b|\\bsung\\s+by\\s+(?:men|a\\s+man|guys|males?)\\b")) { q.vocals = @"male"; return YES; }
+    if (Matches(t, @"\\b(?:female|women'?s?|woman|girls?|lady|ladies)\\s+(?:vocals?|vocalists?|singers?|voices?|artists?|rappers?|singing|led|fronted|bands?|groups?)\\b|\\b(?:sung\\s+)?by\\s+(?:only\\s+)?(?:women|an?\\s+(?:woman|girl|lady|female)|girls(?!\\s+(?:aloud|generation))|ladies|females?)\\b|\\bdivas?\\b")) { q.vocals = @"female"; return YES; }
+    if (Matches(t, @"\\b(?:male|men'?s?|man|guys?|boys?)\\s+(?:vocals?|vocalists?|singers?|voices?|artists?|rappers?|singing|bands?|groups?)\\b|\\b(?:sung\\s+)?by\\s+(?:only\\s+)?(?:men|an?\\s+(?:man|guy|male|dude)|guys|dudes|males?)\\b")) { q.vocals = @"male"; return YES; }
     return NO;
 }
 
@@ -420,7 +421,7 @@ static BOOL ApplyClean(YTMUVibeQuery *q, NSString *t) {
 }
 
 static BOOL ApplyArc(YTMUVibeQuery *q, NSString *t) {
-    if (Matches(t, @"\\bbuild(?:s|ing)?\\s+up\\b|\\bcrescendo\\b|\\bget(?:s|ting)?\\s+(?:more\\s+)?(?:hyped|hyper|faster|louder|more\\s+intense|crazier)\\b|\\bramps?\\s+(?:it\\s+)?up\\b|\\b(?:slowly|gradually)\\s+(?:faster|build\\w*|speed\\w*|pick\\w*)")) q.arc = @"build";
+    if (Matches(t, @"\\bbuild(?:s|ing)?\\s+up\\b|\\bcrescendo\\b|\\b(?<!to )(?<!me )(?<!us )get(?:s|ting)?\\s+(?:more\\s+)?(?:hyped|hyper|faster|louder|more\\s+intense|crazier)\\b|\\bramps?\\s+(?:it\\s+)?up\\b|\\b(?:slowly|gradually)\\s+(?:faster|build\\w*|speed\\w*|pick\\w*)")) q.arc = @"build";
     else if (Matches(t, @"\\bwinds\\s+down\\b|\\bcools\\s+(?:down|off)\\b|\\bcomes\\s+down\\b|\\bgets?\\s+(?:calmer|slower|softer|quieter|sleepier)\\b|\\b(?:slowly|gradually)\\s+(?:calm\\w*|slow\\w*|wind\\w*|fad\\w*)")) q.arc = @"winddown";
     else if (Matches(t, @"\\bslow\\s+start\\b|\\b(?:with|has|have|and)\\s+a\\s+peak\\b|\\bjourney\\s+(?:through|from|of)\\b|\\bstory\\s+arc\\b|\\brise\\s+and\\s+fall\\b")) q.arc = @"peak";
     else return NO;
@@ -436,7 +437,7 @@ static BOOL WantsNewMusic(NSString *t) {
 // Nothing but songs new to them.
 static BOOL OnlyNew(NSString *t) {
     return Matches(t, @"\\b(?:only|just|all|nothing\\s+but|completely|entirely|purely|100%)\\s+(?:brand\\s+)?new\\s+(?:music|songs|stuff|artists|finds|tracks|ones|to\\s+me)\\b"
-                      @"|\\b(?:songs?|music|stuff|tracks?|artists?|bands|singers|ones|anything|something|bangers|hits)\\s+(?:that\\s+|which\\s+)?i(?:'?ve|\\s+have)?\\s+(?:probably\\s+)?(?:haven'?t|not|never|don'?t|do\\s+not)\\s+(?:ever\\s+)?(?:heard|know|listened|discovered)(?!\\s+(?:in|for|lately))"
+                      @"|\\b(?:songs?|music|stuff|things|tracks?|tunes|albums?|artists?|bands|singers|ones|anything|something|bangers|hits)\\s+(?:that\\s+|which\\s+)?i(?:'?ve|\\s+have)?\\s+(?:probably\\s+)?(?:haven'?t|not|never|don'?t|do\\s+not)\\s+(?:ever\\s+)?(?:heard|know|listened|discovered)(?!\\s+(?:in|for|lately))"
                       @"|\\bnever\\s+heard\\s+(?:of|before)\\b|\\bunheard\\b|\\bnot\\s+in\\s+my\\s+(?:library|history|likes|liked)|\\boutside\\s+(?:of\\s+)?my\\b"
                       @"|\\b(?:nothing|not\\s+anything|no\\s+songs?)\\s+(?:that\\s+)?i\\s+(?:already\\s+)?(?:know|have|like|heard)\\b|^\\s*(?:help\\s+me\\s+)?(?:discover|explore|find\\s+me)\\s+(?:some\\s+)?new\\b|\\bsomething\\s+new\\b");
 }
@@ -516,7 +517,7 @@ static void RefineSources(YTMUVibeQuery *q, NSString *t, NSMutableArray<NSString
 static NSString *CleanPhrase(NSString *phrase) {
     NSString *p = Squash(phrase.lowercaseString);
     NSString *lead = @"^(?:in\\s+the\\s+mood\\s+for|a\\s+fan\\s+of|really\\s+into|into|feeling|too\\s+much|so\\s+much|much|many|any|all(?:\\s+of)?|every|each|the|those|these|that|this|of|some|songs?\\s+(?:by|from)|tracks?\\s+(?:by|from)|music\\s+(?:by|from)|stuff\\s+(?:by|from)|anything\\s+(?:by|from)|by|more)\\s+";
-    NSString *trail = @"\\s+(?:songs?|tracks?|music|stuff|ones|please|at\\s+all|anymore|any\\s+more|again|in\\s+(?:it|there|here|this|the\\s+(?:playlist|list|mix))|from\\s+(?:it|here|there|the\\s+(?:playlist|list|mix)|this(?:\\s+(?:playlist|list|mix))?|my\\s+(?:playlist|list|mix)))$";
+    NSString *trail = @"\\s+(?:songs?|tracks?|music|stuff|ones|please|at\\s+all|anymore|any\\s+more|again|(?:them|him|her|it)sel(?:f|ves)|in\\s+(?:it|there|here|this|the\\s+(?:playlist|list|mix))|from\\s+(?:it|here|there|the\\s+(?:playlist|list|mix)|this(?:\\s+(?:playlist|list|mix))?|my\\s+(?:playlist|list|mix)))$";
     for (int i = 0; i < 5; i++) {
         NSString *was = p;
         p = [p stringByReplacingOccurrencesOfString:lead withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, p.length)];
@@ -626,7 +627,7 @@ static NSString *ApplyKnownNegation(YTMUVibeQuery *q, NSString *phrase) {
         return [@"no " stringByAppendingString:[[styles valueForKey:@"name"] componentsJoinedByString:@", no "]];
     }
     NSArray<NSString *> *genres = [YTMUVocabulary genresAskedIn:phrase rest:&left];
-    NSString *lang = LanguageIn(phrase);
+    NSString *lang = LanguageIn(left); // "k-pop" is a genre here, not all that's Korean
     // "mumble rap" is one kind of rap, not all of it.
     NSString *kind = NormName(left);
     BOOL oneKind = genres.count && !lang && kind.length && !IsPlainPhrase(kind);
@@ -652,7 +653,7 @@ static NSString *ApplyKnownNegation(YTMUVibeQuery *q, NSString *phrase) {
         }
     }
     if (lang) {
-        for (NSString *l in LanguagesIn(phrase)) { q.excludeLanguages = Add(q.excludeLanguages, l); q.languages = Remove(q.languages, l); }
+        for (NSString *l in LanguagesIn(left)) { q.excludeLanguages = Add(q.excludeLanguages, l); q.languages = Remove(q.languages, l); }
         return [@"no " stringByAppendingString:([YTMUVocabulary.languageNames[lang] capitalizedString] ?: lang)];
     }
     if (genres.count) {
@@ -1022,6 +1023,50 @@ static BOOL ReadFeelings(YTMUVibeQuery *q, NSString *text) {
     return YES;
 }
 
+// The words nothing else read: "20 arabic songs for a hookah lounge" leaves "hookah lounge". Nil when
+// none that could mean something are left.
+static NSString *UnreadIn(NSString *text) {
+    NSString *left = nil;
+    [YTMUVocabulary stylesAskedIn:WithoutNames(text) rest:&left];
+    [YTMUVocabulary genresAskedIn:left rest:&left];
+    NSMutableString *t = [left mutableCopy];
+    BlankAll(t, [NSString stringWithFormat:@"\\b(?:%@)\\b", [YTMUVocabulary.languages.allKeys componentsJoinedByString:@"|"]]);
+    BlankAll(t, @"\\b(?:(?:early|mid|late)[\\s-]+)?(?:19|20)?\\d0'?s\\b|\\b(?:old[\\s-]?school|golden\\s+(?:era|age|oldies)|oldies|throwbacks?|retro|vintage|(?:this|last)\\s+(?:year|month|week|decade)|fresh)\\b|\\b(?:19|20)\\d\\d\\b|\\b\\d+(?:\\s*%|\\s*(?:bpm|minutes?|mins?|hours?|hrs?|songs?|tracks?))?(?![\\p{L}\\p{N}])");
+    BlankAll(t, @"\\b(?:(?:fe)?male|wom[ae]n'?s?|m[ae]n'?s?|girls?|boys?|guys?|lad(?:y|ies))\\s+(?:vocal\\w*|singers?|voices?|artists?|rappers?|bands?|groups?)\\b|\\b(?:remix\\w*|covers?|acoustic|live|unplugged|instrumentals?|vocals?|singers?|lyrics|explicit|clean|versions?|sped[\\s-]*up|slowed|reverb|nightcore|karaoke)\\b");
+    // What the songs are about, and who else listens, isn't how they feel.
+    BlankAll(t, @"\\b(?:songs?|rap|music|tracks?|lyrics|ones|tunes|stuff|something|anything)?\\s*(?:that\\s+(?:are|is)\\s+|talking\\s+|singing\\s+)?about\\s+(?:the\\s+|my\\s+|a\\s+|an\\s+|being\\s+|having\\s+|getting\\s+)?[\\p{L}'-]+");
+    BlankAll(t, @"\\b(?:for\\s+|with\\s+)?my\\s+(?:dad|mom|mum|mother|father|parents?|grand\\w+|brothers?|sisters?|sons?|daughters?|kids?|uncles?|aunt\\w*|cousins?|friends?|boss|wife|husband|girlfriend|boyfriend|family)(?:\\s+(?:would|will|might|really|and|likes?|loves?|enjoys?|are|is|in|the|car|listens?|to))*(?![\\p{L}'])");
+    // What only holds a request together goes from both ends.
+    static NSString *const kHolds =
+        @"(?:a|an|the|and|or|but|so|to|of|in|on|at|by|with|for|from|as|is|are|it|its|it's|that|that's|this|these|those|which|some|any|all|only|just|no|not|really|very|super|more|most|lots?|bit|few|half|"
+        @"i|i'm|im|i'll|i've|me|my|we|us|our|you|your|be|am|want|need|like|love|get|got|give|make|making|create|build|play|playing|put|listen|listening|hear|let's|lets|can|could|would|please|hey|ok|okay|yo|"
+        @"songs?|music|playlists?|mix(?:es)?|tracks?|tunes?|jams?|albums?|artists?|bands?|singers?|hits?|bests?|top|popular|famous|favou?rites?|favs?|new|newest|old|older|latest|recent|good|great|nice|something|anything|stuff|things?|"
+        @"kind|sort|type|style|vibes?|vibey|mood|feels?|feeling|sounds?|sounding|while|when|whenever|during|where|there|there's|if|before|after|about|per|one|two|same|different|other|don't|dont|do|didn't|haven't|havent|heard|know|knew|ever)";
+    NSString *phrase = Squash(t), *before = nil;
+    while (![before isEqualToString:phrase]) {
+        before = phrase;
+        phrase = [phrase stringByReplacingOccurrencesOfString:[NSString stringWithFormat:@"^[^\\p{L}\\p{N}]+|^%@(?![\\p{L}\\p{N}'])|(?<![\\p{L}\\p{N}'])%@$|[^\\p{L}\\p{N}]+$", kHolds, kHolds]
+                                                   withString:@"" options:NSRegularExpressionSearch range:NSMakeRange(0, phrase.length)];
+    }
+    return Matches(phrase, @"\\p{L}{3}") ? phrase : nil;
+}
+
+// What the language model makes of words the list of feelings doesn't have, with a word for it.
+static BOOL ReadUnknownFeeling(YTMUVibeQuery *q, NSString *text) {
+    NSString *phrase = UnreadIn(text);
+    double e, v;
+    if (!phrase || ![YTMUWordModel feelingOf:phrase energy:&e valence:&v]) return NO;
+    q.energy = e;
+    q.valence = v;
+    NSString *word = v >= 0 && v < 0.35 ? (e > 0.7 ? @"angry" : e > 0.45 ? @"dark" : @"sad") : e > 0.7 ? (v > 0.7 ? @"upbeat" : @"energetic")
+                   : e >= 0 && e < 0.45 ? (v > 0.62 ? @"cozy" : @"calm") : v > 0.62 ? @"feel-good" : nil;
+    NSMutableArray *moods = [NSMutableArray array];
+    if ([phrase componentsSeparatedByString:@" "].count <= 3) [moods addObject:phrase];
+    if (word) [moods addObject:word];
+    q.moods = Union(q.moods, moods);
+    return YES;
+}
+
 // 1 for songs new to them, -1 for songs they know, 0 when a phrase says neither.
 static NSInteger NewOrKnown(NSString *phrase) {
     NSString *p = Squash(phrase);
@@ -1065,6 +1110,12 @@ static NSDictionary *PartWish(NSString *text, NSDictionary<NSString *, NSString 
     if (known < 0) out[@"known"] = @YES;
     out[@"text"] = Squash([YTMUArtistNames text:text withNames:names]);
     return out;
+}
+
+static YTMUPhraseSays SaysOf(NSDictionary *wish) {
+    if (!wish) return YTMUPhraseSaysNothing;
+    for (NSString *k in @[@"genres", @"styles", @"languages", @"artists", @"vocals", @"year_from", @"year_to", @"new", @"known"]) if (wish[k]) return YTMUPhraseSaysKind;
+    return YTMUPhraseSaysFeeling;
 }
 
 static NSArray<NSDictionary *> *PartWishes(NSArray<YTMURequestPart *> *parts, NSDictionary<NSString *, NSString *> *names) {
@@ -1115,7 +1166,7 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
     q.favorites = MeansFavorites(t);
 
     // How the playlist is put together.
-    YTMURequestParts *parts = [YTMURequestParts partsOf:t means:^BOOL(NSString *phrase) { return PartWish(phrase, names) != nil; }];
+    YTMURequestParts *parts = [YTMURequestParts partsOf:t means:^YTMUPhraseSays(NSString *phrase) { return SaysOf(PartWish(phrase, names)); }];
     q.perArtist = parts.perArtist;
     q.popularity = q.favorites ? @"" : parts.popularity;
     q.forgotten = parts.forgotten;
@@ -1152,6 +1203,12 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
         // "Warm up mix", "cool down music": the whole of it is that part.
         if (q.energy < 0 && Matches(positive, @"\\bwarm(?:ing)?[\\s-]?up\\b")) q.energy = 0.5;
         if (q.energy < 0 && Matches(positive, @"\\b(?:wind(?:ing)?|cool(?:ing)?|calm(?:ing)?)(?:\\s+me)?[\\s-]?(?:down|off)\\b")) { q.energy = 0.25; q.moods = Add(q.moods, @"relaxed"); }
+    }
+    BOOL felt = q.moods.count || q.energy >= 0 || q.valence >= 0 || q.maxEnergy >= 0 || q.minValence >= 0 || q.minTempo || q.maxTempo;
+    for (NSDictionary *p in q.shares) felt = felt || p[@"energy"] || p[@"valence"] || p[@"moods"];
+    if (!felt && !q.stages.count) {
+        // In a mix, what it's for comes after the last share.
+        if (!ReadUnknownFeeling(q, positive) && q.shares.count) ReadUnknownFeeling(q, parts.shares.lastObject.text);
     }
     ApplyClean(q, t);
     for (YTMUFeelingWord *f in YTMUVocabulary.feelings)

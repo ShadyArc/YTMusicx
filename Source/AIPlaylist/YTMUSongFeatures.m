@@ -163,6 +163,14 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
     return self;
 }
 
+- (void)noteAlbumYear:(NSInteger)year {
+    if (year > 0 && (!self.albumYear || year < self.albumYear)) self.albumYear = year;
+}
+
+- (NSInteger)firstYear {
+    return self.year > 0 && self.albumYear > 0 ? MIN(self.year, self.albumYear) : MAX(self.year, self.albumYear);
+}
+
 - (NSString *)searchableText {
     return [[NSString stringWithFormat:@"%@ %@ %@", self.title ?: @"", self.artist ?: @"", [self.genres componentsJoinedByString:@" "]] lowercaseString];
 }
@@ -175,6 +183,7 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
         @"md": @(self.metadataDone), @"dd": @(self.detailsDone), @"ly": @(self.lyricsDone), @"gd": @(self.genderDone)} mutableCopy];
     if (self.deezerId) d[@"dz"] = self.deezerId;
     if (self.duration) d[@"dur"] = @(self.duration);
+    if (self.albumYear) d[@"yy"] = @(self.albumYear);
     if (self.version.length) d[@"ver"] = self.version;
     if (self.rank) d[@"rk"] = @(self.rank);
     if (self.isrc) d[@"isrc"] = self.isrc;
@@ -208,6 +217,7 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
     f.deezerId = [d[@"dz"] isKindOfClass:[NSString class]] ? d[@"dz"] : nil;
     // Added later: missing in songs saved by earlier builds.
     f.duration = [d[@"dur"] isKindOfClass:[NSNumber class]] && [d[@"dur"] integerValue] > 0 ? [d[@"dur"] unsignedIntegerValue] : 0;
+    f.albumYear = [d[@"yy"] isKindOfClass:[NSNumber class]] ? [d[@"yy"] integerValue] : 0;
     f.version = [d[@"ver"] isKindOfClass:[NSString class]] ? d[@"ver"] : nil; // nil: read again from the title
     f.rank = [d[@"rk"] isKindOfClass:[NSNumber class]] ? [d[@"rk"] integerValue] : 0;
     f.isrc = [d[@"isrc"] isKindOfClass:[NSString class]] ? d[@"isrc"] : nil;
