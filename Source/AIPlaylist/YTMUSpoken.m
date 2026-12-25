@@ -108,6 +108,34 @@
     [out addObjectsFromArray:words];
     return out.array;
 }
+
+static NSString *LanguageOf(NSString *locale) { return [locale componentsSeparatedByString:@"-"].firstObject.lowercaseString ?: @""; }
+
++ (NSString *)localeFor:(NSString *)chosen of:(NSArray<NSString *> *)locales phone:(NSArray<NSString *> *)preferred region:(NSString *)region {
+    // Where Apple has no accent of the place's own: the nearest one.
+    NSDictionary *near = @{@"LK": @"IN", @"PK": @"IN", @"BD": @"IN", @"NP": @"IN", @"MV": @"IN", @"MY": @"SG"};
+    NSDictionary *usual = @{@"en": @"en-US", @"es": @"es-ES", @"fr": @"fr-FR", @"de": @"de-DE", @"pt": @"pt-BR", @"zh": @"zh-CN", @"ar": @"ar-SA", @"it": @"it-IT", @"nl": @"nl-NL"};
+    NSMutableArray<NSString *> *wanted = [NSMutableArray array];
+    if (chosen.length) {
+        for (NSString *p in preferred) if ([LanguageOf(p) isEqualToString:chosen]) [wanted addObject:p]; // as their phone has it
+        [wanted addObject:chosen];
+    }
+    [wanted addObjectsFromArray:preferred ?: @[]];
+    for (NSString *w in wanted) {
+        NSString *language = LanguageOf(w);
+        NSMutableArray *tries = [NSMutableArray arrayWithObjects:w, [NSString stringWithFormat:@"%@-%@", language, near[region ?: @""] ?: region], nil];
+        if (usual[language]) [tries addObject:usual[language]];
+        for (NSString *t in tries) if ([locales containsObject:t]) return t;
+        for (NSString *l in [locales sortedArrayUsingSelector:@selector(compare:)]) if ([LanguageOf(l) isEqualToString:language]) return l;
+    }
+    return @"en-US";
+}
+
++ (NSArray<NSString *> *)languagesOf:(NSArray<NSString *> *)locales {
+    NSMutableSet<NSString *> *all = [NSMutableSet set];
+    for (NSString *l in locales) [all addObject:LanguageOf(l)];
+    return [all.allObjects sortedArrayUsingSelector:@selector(compare:)];
+}
 @end
 
 // How long a silence means they're done: longer in the middle of a sentence.

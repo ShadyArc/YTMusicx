@@ -11,6 +11,12 @@ static NSString *const MXSoundListenOffKey = @"soundListenOff"; // the music mod
 static NSString *const MXStudioSourceKey = @"studioSource";     // the studio's "Made from" choice
 static NSString *const MXWelcomeShownKey = @"welcomeShown";     // the welcome with the two setup steps
 static NSString *const MXSmoothChangesOffKey = @"smoothChangesOff"; // songs fading into each other
+static NSString *const MXMixLengthKey = @"mixLength";           // 0 normal, 1 short, 2 long
+static NSString *const MXNeverMixKey = @"neverMix";             // always a short fade
+static NSString *const MXKeepSilenceKey = @"keepSilence";       // silence between songs isn't cut
+static NSString *const MXLookKey = @"look";                     // where the colour comes from: "song", a colour's name, or nothing for the picture
+static NSString *const MXTalkLanguageKey = @"talkLanguage";     // "ta"; nothing for the phone's
+static NSString *const MXCreateWhenDoneKey = @"createWhenDone"; // the playlist is made as soon as they stop talking
 // Posted after a Musicx setting changes.
 static NSString *const MXPrefsChangedNotification = @"MusicxPrefsChanged";
 
@@ -48,5 +54,16 @@ static inline NSInteger MXPrefInteger(NSString *key, NSInteger fallback) {
 static inline void MXSetPrefInteger(NSString *key, NSInteger value) {
     NSMutableDictionary *prefs = [MXPrefs() mutableCopy];
     prefs[key] = @(value);
+    [[NSUserDefaults standardUserDefaults] setObject:prefs forKey:MXPrefsDomain];
+}
+
+static inline NSString *MXPrefString(NSString *key) {
+    id v = MXPrefs()[key];
+    return [v isKindOfClass:[NSString class]] ? v : nil;
+}
+
+static inline void MXSetPrefString(NSString *key, NSString *value) {
+    NSMutableDictionary *prefs = [MXPrefs() mutableCopy];
+    if (value) prefs[key] = value; else [prefs removeObjectForKey:key];
     [[NSUserDefaults standardUserDefaults] setObject:prefs forKey:MXPrefsDomain];
 }

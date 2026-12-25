@@ -46,6 +46,7 @@
 @property (nonatomic) BOOL favorites;
 
 @property (nonatomic) NSUInteger count;              // songs wanted, 1...100
+@property (nonatomic) BOOL countSaid;                // ...in the request, not just how many it usually is
 @property (nonatomic) NSInteger minutes;             // length asked for ("45 min"), 0 = by count
 @property (nonatomic, copy) NSString *arc;           // "steady", "build", "peak", "winddown"
 @property (nonatomic) double discovery;              // share of songs from outside the library, 0...1 (only with YTMULibrarySourceEverywhere)
@@ -66,6 +67,8 @@
 @property (nonatomic, copy) NSArray<NSString *> *themes; // what the songs are about: "summer"
 @property (nonatomic) BOOL forgotten;                // songs they haven't played for long
 @property (nonatomic, copy) NSArray<NSString *> *versions; // only these recordings: "remix", "live", "sped up"… (as YTMUSongFeatures.version)
+@property (nonatomic) BOOL anyVersion;               // new songs may be remixes and live versions too
+@property (nonatomic) BOOL plainOrder;               // not ordered for mixing
 
 // The settings a part can change.
 @property (class, nonatomic, readonly) NSArray<NSString *> *partKeys;

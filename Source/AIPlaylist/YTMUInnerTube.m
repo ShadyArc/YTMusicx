@@ -938,11 +938,11 @@ static BOOL gSongsFilterRejected = NO;
 }
 
 + (NSString *)createPlaylistWithTitle:(NSString *)title description:(NSString *)description
-                             videoIds:(NSArray<NSString *> *)videoIds error:(NSError **)error {
+                             videoIds:(NSArray<NSString *> *)videoIds privacy:(NSString *)privacy error:(NSError **)error {
     NSDictionary *json = [self post:@"playlist/create" body:@{
         @"title": title ?: @"AI Playlist",
         @"description": description ?: @"",
-        @"privacyStatus": @"PRIVATE",
+        @"privacyStatus": [@[@"UNLISTED", @"PUBLIC"] containsObject:privacy ?: @""] ? privacy : @"PRIVATE",
         @"videoIds": videoIds ?: @[]
     } error:error];
     NSString *playlistId = json[@"playlistId"];

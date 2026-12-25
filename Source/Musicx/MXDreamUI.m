@@ -4,6 +4,8 @@
 #import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUAccountPage.h"
 #import "../AIPlaylist/YTMUScreenCheck.h"
+#import "MXPlayer.h"
+#import "MXPrefs.h"
 #import "MXProbe.h"
 
 NSString *const MXThemeDidChangeNotification = @"MXThemeDidChangeNotification";
@@ -103,9 +105,22 @@ static NSDictionary *SavedLook(YTMUAccountPlace *place) {
     return place.name.length && [d[@"from"] isEqual:@"account menu"] ? nil : d;
 }
 
+// Where the colour comes from, as chosen in Your Musicx: the same for every account on this phone.
+static NSString *Look(void) { return MXPrefString(MXLookKey) ?: @"picture"; }
+static BOOL LookIsSong(void) { return [Look() isEqualToString:@"song"]; }
+
+// The cover of the song playing, when the colour is its.
+static NSString *sCoverOf;     // the song it was looked up for
+static YTMURGB sCoverColor;
+static BOOL sCoverKnown, sCoverColorful;
+static NSInteger sBackgrounds; // Musicx pages there are: without one, no cover is fetched
+
 static YTMUTheme CurrentTheme(void) {
     if (!sThemeLoaded) {
         sThemeLoaded = YES;
+        if (LookIsSong() && sCoverKnown) return sTheme = YTMUThemeFrom(sCoverColor, sCoverColorful);
+        for (NSDictionary *p in YTMUPickedColours())
+            if ([p[@"name"] isEqualToString:Look()]) return sTheme = YTMUThemeFrom(YTMUColourFromHex([p[@"hex"] unsignedIntValue]), YES);
         NSDictionary *d = SavedLook(Place());
         YTMURGB c = {[d[@"r"] floatValue], [d[@"g"] floatValue], [d[@"b"] floatValue]};
         sTheme = YTMUThemeFrom(c, d && [d[@"colorful"] boolValue]);
@@ -302,10 +317,42 @@ static void UseAccountPicture(UIImage *image, YTMURGB c, BOOL colorful, NSTimeIn
     [place setSetting:@{@"r": @(c.r), @"g": @(c.g), @"b": @(c.b), @"colorful": @(colorful), @"at": @(now), @"from": from ?: @""}
                   for:kAccountColorKey];
     if (place != Place()) return; // another account is signed in by now: kept for when it's back
-    sTheme = YTMUThemeFrom(c, colorful);
-    sThemeLoaded = YES;
+    sThemeLoaded = NO;
     sAccountPhoto = image;
     [[NSNotificationCenter defaultCenter] postNotificationName:MXThemeDidChangeNotification object:nil];
+}
+
++ (NSString *)look { return Look(); }
+
++ (void)setLook:(NSString *)look {
+    MXSetPrefString(MXLookKey, [look isEqualToString:@"picture"] ? nil : look);
+    sThemeLoaded = NO;
+    [[NSNotificationCenter defaultCenter] postNotificationName:MXThemeDidChangeNotification object:nil];
+    [self followSong];
+}
+
+// The colour stays as it is until the new song's is there; one that can't be had is tried again with the next song.
++ (void)followSong {
+    NSString *song = [MXPlayer playingId];
+    if (!LookIsSong() || sBackgrounds <= 0 || !song.length || [song isEqualToString:sCoverOf]) return;
+    sCoverOf = song;
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://i.ytimg.com/vi/%@/mqdefault.jpg", song]];
+    if (!url) return;
+    [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        UIImage *image = data ? [UIImage imageWithData:data] : nil;
+        YTMURGB c = {0, 0, 0};
+        BOOL colorful = image && PictureColor(image, &c);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![sCoverOf isEqualToString:song]) return; // on to another one
+            if (!image) { sCoverOf = nil; return; }
+            sCoverColor = c;
+            sCoverColorful = colorful;
+            sCoverKnown = YES;
+            if (!LookIsSong()) return;
+            sThemeLoaded = NO;
+            [[NSNotificationCenter defaultCenter] postNotificationName:MXThemeDidChangeNotification object:nil];
+        });
+    }] resume];
 }
 
 + (void)accountChanged {
@@ -551,12 +598,15 @@ static void Describe(CALayer *layer, int depth, NSMutableArray<NSString *> *out)
         [self.layer addSublayer:_wash];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(themeChanged)
                                                      name:MXThemeDidChangeNotification object:nil];
+        sBackgrounds++;
         [MXDream refreshAccountColor];
+        [MXDream followSong];
     }
     return self;
 }
 
 - (void)dealloc {
+    sBackgrounds--;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
@@ -786,6 +836,13 @@ static void Describe(CALayer *layer, int depth, NSMutableArray<NSString *> *out)
 
 + (instancetype)circleWithSymbol:(NSString *)symbol size:(CGFloat)size {
     return [[self alloc] initWithTitle:nil symbol:symbol height:size blurred:YES];
+}
+
+- (NSString *)title { return _label.text; }
+- (void)setTitle:(NSString *)title {
+    if ([title isEqualToString:_label.text]) return;
+    _label.text = title;
+    self.accessibilityLabel = title;
 }
 
 - (void)setSymbol:(NSString *)symbol {

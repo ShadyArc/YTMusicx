@@ -1,9 +1,11 @@
 #import "MXAskPage.h"
 #import "MXAskHands.h"
+#import "MXBackups.h"
 #import "MXDreamUI.h"
 #import "MXLibraryTab.h"
 #import "MXListeningTab.h"
 #import "MXSettingsController.h"
+#import "MXSettingsTab.h"
 #import "MXStudioViewController.h"
 #import "MXTalk.h"
 #import "MXTalkOver.h"
@@ -400,6 +402,7 @@ static MXTap *RoundButton(NSString *symbol, NSString *what, void (^tapped)(void)
         })];
     }
     if (back) [buttons addObject:MXButton(a.done.count > 1 ? @"Undo all" : @"Undo", @"arrow.uturn.backward", NO, 40, ^{ [weakSelf act:^(YTMUAsk *ask) { [a undoAll]; }]; })];
+    if (a.open.length) [buttons addObject:[self buttonFor:a.open]];
     if (a.make.length) {
         [buttons addObject:MXButton(@"Make the playlist", @"music.note.list", YES, 40, ^{ [MXStudioViewController makeFor:a.make from:weakSelf]; })];
     } else if (songs.count > 1) {
@@ -416,6 +419,20 @@ static MXTap *RoundButton(NSString *symbol, NSString *what, void (^tapped)(void)
     card.layer.cornerCurve = kCACornerCurveContinuous;
     MXFill(in, card, 6, 0, 6);
     return MXInset(card, 0, 16, 4);
+}
+
+// Something that goes on elsewhere: a file to save or pick, a list to look at.
+- (UIControl *)buttonFor:(NSString *)what {
+    __weak typeof(self) weakSelf = self;
+    BOOL space = [what isEqualToString:YTMUAskSpace], back = [what isEqualToString:YTMUAskBringBack];
+    return MXButton(space ? @"See what it's for" : back ? @"Pick the backup" : @"Back up or bring back", space ? nil : @"archivebox", YES, 40, ^{
+        MXAskPage *me = weakSelf;
+        if (!me) return;
+        [me.view endEditing:YES];
+        if (space) [MXSettingsTab spaceSheetFrom:me changed:nil];
+        else if (back) [MXBackups bringBackFrom:me];
+        else [MXSettingsTab backupSheetFrom:me changed:nil];
+    });
 }
 
 // Where it can be seen; back leads here again.

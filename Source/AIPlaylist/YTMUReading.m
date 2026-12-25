@@ -80,8 +80,9 @@ static NSString *Missed(NSString *text) {
     phone->_name = @"Your phone";
     phone->_query = Read(meant);
     if (![meant isEqualToString:said]) phone->_query.typed = said;
-    phone->_points = [own arrayByAddingObjectsFromArray:[phone->_query points]];
     phone->_missed = Missed(meant);
+    [rules.usual fill:phone->_query];
+    phone->_points = [own arrayByAddingObjectsFromArray:[phone->_query points]];
     if (![YTMUAIClient isConfigured]) return @[phone];
 
     YTMUReading *ai = [self new];
@@ -96,6 +97,7 @@ static NSString *Missed(NSString *text) {
     }
     [YTMUVibeInterpreter applyKnownArtistsTo:q];
     q.typed = phone->_query.typed;
+    [rules.usual fill:q];
     ai->_query = q;
     ai->_points = [own arrayByAddingObjectsFromArray:[q points]];
     // Without a word more than the phone got, it missed the same ones.

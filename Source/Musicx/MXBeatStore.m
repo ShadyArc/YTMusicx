@@ -88,4 +88,11 @@ static NSString *KeyFor(MXSongEdge edge) { return edge == MXSongStart ? @"s" : @
     }
 }
 
+- (void)clear {
+    @synchronized (_writing) {
+        @synchronized (self) { [_songs removeAllObjects]; }
+        [[NSFileManager defaultManager] removeItemAtPath:_path error:nil];
+    }
+}
+
 @end

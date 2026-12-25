@@ -1,5 +1,6 @@
 #import "MXTalk.h"
 #import "MXPlayer.h"
+#import "MXPrefs.h"
 #import "MXProbe.h"
 #import "../AIPlaylist/YTMUSpoken.h"
 #import "../AIPlaylist/YTMUArtistNames.h"
@@ -33,23 +34,34 @@
     return YES;
 }
 
-// The phone's language, else English. Its region's own accent when Apple has it.
+static NSString *Dashed(NSLocale *l) { return [l.localeIdentifier stringByReplacingOccurrencesOfString:@"_" withString:@"-"]; }
+
++ (NSArray<NSString *> *)languages {
+    static NSArray<NSString *> *all;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray<NSString *> *ids = [NSMutableArray array];
+        for (NSLocale *l in [SFSpeechRecognizer supportedLocales]) [ids addObject:Dashed(l)];
+        all = [YTMUSpoken languagesOf:ids];
+    });
+    return all;
+}
+
++ (NSString *)language { return MXPrefString(MXTalkLanguageKey) ?: @""; }
++ (void)setLanguage:(NSString *)language { MXSetPrefString(MXTalkLanguageKey, language.length ? language : nil); }
+
++ (NSString *)nameOf:(NSString *)language {
+    if (!language.length) return @"Your phone's language";
+    NSString *name = [[NSLocale localeWithLocaleIdentifier:@"en_US"] displayNameForKey:NSLocaleLanguageCode value:language];
+    return name.length ? name : language;
+}
+
+// The one chosen in Your Musicx, else the phone's, else English. In the accent of where they are when Apple has it.
 + (SFSpeechRecognizer *)recognizer {
     NSMutableDictionary<NSString *, NSLocale *> *has = [NSMutableDictionary dictionary];
-    for (NSLocale *l in [SFSpeechRecognizer supportedLocales]) has[[l.localeIdentifier stringByReplacingOccurrencesOfString:@"_" withString:@"-"]] = l;
-    // Where Apple has no accent of the place's own: the nearest one.
-    NSDictionary *near = @{@"LK": @"IN", @"PK": @"IN", @"BD": @"IN", @"NP": @"IN", @"MV": @"IN", @"MY": @"SG"};
-    NSDictionary *usual = @{@"en": @"en-US", @"es": @"es-ES", @"fr": @"fr-FR", @"de": @"de-DE", @"pt": @"pt-BR", @"zh": @"zh-CN", @"ar": @"ar-SA", @"it": @"it-IT", @"nl": @"nl-NL"};
-    NSString *region = [NSLocale currentLocale].countryCode ?: @"";
-    for (NSString *wanted in [NSLocale preferredLanguages]) {
-        NSString *language = [wanted componentsSeparatedByString:@"-"].firstObject;
-        NSMutableArray *tries = [NSMutableArray arrayWithObjects:wanted, [NSString stringWithFormat:@"%@-%@", language, near[region] ?: region], nil];
-        if (usual[language]) [tries addObject:usual[language]];
-        for (NSString *id_ in tries) if (has[id_]) return [[SFSpeechRecognizer alloc] initWithLocale:has[id_]];
-        for (NSString *id_ in [has.allKeys sortedArrayUsingSelector:@selector(compare:)])
-            if ([[id_ componentsSeparatedByString:@"-"].firstObject isEqualToString:language]) return [[SFSpeechRecognizer alloc] initWithLocale:has[id_]];
-    }
-    return [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:@"en-US"]];
+    for (NSLocale *l in [SFSpeechRecognizer supportedLocales]) has[Dashed(l)] = l;
+    NSString *locale = [YTMUSpoken localeFor:self.language of:has.allKeys phone:[NSLocale preferredLanguages] region:[NSLocale currentLocale].countryCode];
+    return [[SFSpeechRecognizer alloc] initWithLocale:has[locale] ?: [NSLocale localeWithLocaleIdentifier:@"en-US"]];
 }
 
 - (BOOL)listening { return _engine != nil; }

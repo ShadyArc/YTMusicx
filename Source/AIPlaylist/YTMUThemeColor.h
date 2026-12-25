@@ -20,3 +20,7 @@ YTMUTheme YTMUThemeFrom(YTMURGB color, BOOL colorful);
 void YTMUToHSV(YTMURGB c, float *h, float *s, float *v); // h 0...1
 YTMURGB YTMUFromHSV(float h, float s, float v);
 double YTMULuminance(YTMURGB c); // relative luminance, 0 (black) ... 1 (white)
+
+// The colours to pick from: @{@"name": @"Blue", @"hex": @0x...}. Each makes a theme of its own.
+NSArray<NSDictionary *> *YTMUPickedColours(void);
+YTMURGB YTMUColourFromHex(unsigned hex);

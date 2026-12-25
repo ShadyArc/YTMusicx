@@ -2,6 +2,7 @@
 #import "MXDreamUI.h"
 #import "MXFormSheet.h"
 #import "MXKeyFlow.h"
+#import "MXKeyPage.h"
 #import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUAccountPage.h"
 #import "../AIPlaylist/YTMUAIClient.h"
@@ -245,11 +246,8 @@ void MXTeachWord(UIViewController *page, YTMUOwnWord *word, void (^saved)(void))
                                      @[YTMUAIProviderClaude, @"Claude", @"Paid, with your own key"],
                                      @[YTMUAIProviderDevice, @"Phone only", @"Private. Understands less"]]) {
         BOOL on = [current isEqualToString:o[0]];
-        MXRow *row = [[MXRow alloc] initWithSymbol:on ? @"largecircle.fill.circle" : @"circle" title:o[1] note:o[2]];
-        for (UIView *v in row.subviews.firstObject.subviews) if (on && v.isAccessibilityElement) v.accessibilityTraits |= UIAccessibilityTraitSelected;
         NSString *provider = o[0];
-        row.onTap = ^{ [weakSelf use:provider]; };
-        [_stack addArrangedSubview:row];
+        [_stack addArrangedSubview:MXRadio(o[1], o[2], on, ^{ [weakSelf use:provider]; })];
     }
     if (![YTMUAIClient isConfigured]) return;
     BOOL gemini = [current isEqualToString:YTMUAIProviderGemini];
@@ -264,9 +262,15 @@ void MXTeachWord(UIViewController *page, YTMUOwnWord *word, void (^saved)(void))
 }
 
 - (void)use:(NSString *)provider {
-    if (!HasKey(provider)) { [MXKeyFlow askForKey:provider from:_page text:nil]; return; }
+    if (!HasKey(provider)) { [self addKey:provider]; return; }
     [YTMUAIClient setProvider:provider];
     [_page rebuild];
+}
+
+// The free one with the steps to it.
+- (void)addKey:(NSString *)provider {
+    if ([provider isEqualToString:YTMUAIProviderGemini]) [_page.navigationController pushViewController:[MXKeyPage new] animated:YES];
+    else [MXKeyFlow askForKey:provider from:_page text:nil];
 }
 
 - (void)pickModel {
@@ -349,6 +353,7 @@ void MXTeachWord(UIViewController *page, YTMUOwnWord *word, void (^saved)(void))
 
 - (void)openKey:(NSString *)provider {
     BOOL gemini = [provider isEqualToString:YTMUAIProviderGemini], saved = HasKey(provider);
+    if (gemini && !saved) { [self addKey:provider]; return; }
     MXPage *page = _page;
     __weak MXPage *weakPage = page;
     NSString *title = [NameOf(provider) stringByAppendingString:@" key"], *text;
@@ -360,15 +365,13 @@ void MXTeachWord(UIViewController *page, YTMUOwnWord *word, void (^saved)(void))
         text = used ? [NSString stringWithFormat:@"Your key works. Musicx uses %@.", [YTMUAIClient modelName]] : @"Your key is added.";
         if (today > 0) text = [text stringByAppendingFormat:@" %@ today.", YTMUCounted((NSUInteger)today, @"request", @"requests")];
         if (!gemini) text = [text stringByAppendingString:@" Anthropic charges your account for what Musicx asks."];
-    } else text = gemini ? @"Free, with a Google account. No card needed. The key is checked before it is saved."
-                         : @"Paid: Anthropic charges your account for what Musicx asks. The key is checked before it is saved.";
+    } else text = @"Paid: Anthropic charges your account for what Musicx asks. The key is checked before it is saved.";
     MXSheet *sheet = [[MXSheet alloc] initWithTitle:title text:text];
     __weak MXSheet *weakSheet = sheet;
     if (!saved) {
         [sheet addView:MXInset(MXButton(@"Paste my key", @"doc.on.clipboard", YES, 50, ^{
             [weakSheet closeThen:^{ [MXKeyFlow askForKey:provider from:weakPage text:nil]; }];
         }), 8, 16, 6)];
-        if (gemini) [sheet add:@"How to get a key" note:@"Opens Google AI Studio. Sign in, tap Get API key, copy it" symbol:@"safari" then:^{ [MXKeyFlow openKeyPage]; }];
         [sheet showFrom:page];
         return;
     }

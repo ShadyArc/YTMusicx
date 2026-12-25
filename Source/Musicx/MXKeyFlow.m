@@ -1,5 +1,6 @@
 #import "MXKeyFlow.h"
 #import "MXDreamUI.h"
+#import "MXKeyPage.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 
 NSString *const MXKeyFlowChangedNotification = @"MXKeyFlowChanged";
@@ -52,18 +53,10 @@ static NSString *SavedKey(NSString *provider) {
 }
 
 + (void)offerGeminiKeyFrom:(UIViewController *)host {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Add a free Gemini key"
-        message:@"Needed for good results: it lets Musicx AI understand requests the way you'd say them, and know your songs.\n\n"
-                @"Get one free at aistudio.google.com: sign in with Google, tap Get API key, and copy it. Then come back and paste it."
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Get a free key" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [self openKeyPage];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Paste a key" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [self askForKey:YTMUAIProviderGemini from:host text:nil];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    [self present:sheet from:host];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[MXKeyPage new]];
+    nav.modalPresentationStyle = UIModalPresentationFullScreen;
+    nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [self present:nav from:host];
 }
 
 + (void)askForStandInKey:(NSString *)provider from:(UIViewController *)host {

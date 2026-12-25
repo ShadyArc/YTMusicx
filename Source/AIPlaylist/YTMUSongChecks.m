@@ -370,7 +370,7 @@ YTMUFit YTMUCheckVersion(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL theirs, NSS
         if (why) *why = [@"not " stringByAppendingString:q.versions.firstObject];
         return YTMUFitNo;
     }
-    if (!version.length || theirs) return YTMUFitYes;
+    if (!version.length || theirs || q.anyVersion) return YTMUFitYes;
     // Asked for in another way: an acoustic version for "acoustic songs", a piano one for no singing.
     if ([q.vocals isEqualToString:@"instrumental"] && Matches(version, @"\\b(?:instrumental|piano|orchestral|lofi)\\b")) return YTMUFitYes;
     for (NSString *g in q.genres) {

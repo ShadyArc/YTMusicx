@@ -16,4 +16,5 @@ typedef struct {
 + (instancetype)shared;
 - (BOOL)heard:(MXHeard *)out edge:(MXSongEdge)edge of:(NSString *)videoId;
 - (void)keep:(MXHeard)heard edge:(MXSongEdge)edge of:(NSString *)videoId; // writes to disk: not on the main thread
+- (void)clear; // all of it; heard again as songs are played
 @end

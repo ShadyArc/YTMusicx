@@ -98,3 +98,9 @@ YTMUTheme YTMUThemeFrom(YTMURGB color, BOOL colorful) {
         ControlColor(h, s),
     };
 }
+
+NSArray<NSDictionary *> *YTMUPickedColours(void) {
+    return @[@{@"name": @"Red", @"hex": @0xE53935}, @{@"name": @"Orange", @"hex": @0xF4811F}, @{@"name": @"Yellow", @"hex": @0xE8C21A}, @{@"name": @"Green", @"hex": @0x43A047},
+             @{@"name": @"Teal", @"hex": @0x12A594}, @{@"name": @"Blue", @"hex": @0x2F7DE1}, @{@"name": @"Purple", @"hex": @0x8250DF}, @{@"name": @"Pink", @"hex": @0xE0439A}];
+}
+YTMURGB YTMUColourFromHex(unsigned hex) { return (YTMURGB){(hex >> 16 & 255) / 255.f, (hex >> 8 & 255) / 255.f, (hex & 255) / 255.f}; }

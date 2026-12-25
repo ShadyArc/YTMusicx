@@ -236,6 +236,10 @@ static BOOL LetsGo(UIView *view) { return ![view isKindOfClass:[UISwitch class]]
 
 #pragma mark - Rows
 
+@interface MXRow ()
+- (void)showChosen:(BOOL)on;
+@end
+
 @implementation MXRow {
     UIView *_picture;
     UIStackView *_texts, *_line;
@@ -317,9 +321,21 @@ static BOOL LetsGo(UIView *view) { return ![view isKindOfClass:[UISwitch class]]
     _picture.tintColor = [UIColor systemRedColor];
 }
 
+- (void)showChosen:(BOOL)on {
+    if (on) _texts.accessibilityTraits |= UIAccessibilityTraitSelected;
+    _picture.tintColor = on ? MXDream.text : MXDream.tertiaryText;
+}
+
 - (void)setHighlighted:(BOOL)highlighted { [super setHighlighted:highlighted && self.onTap]; }
 
 @end
+
+MXRow *MXRadio(NSString *title, NSString *note, BOOL on, void (^tapped)(void)) {
+    MXRow *row = [[MXRow alloc] initWithSymbol:on ? @"largecircle.fill.circle" : @"circle" title:title note:note];
+    [row showChosen:on];
+    row.onTap = tapped;
+    return row;
+}
 
 MXTap *MXDots(NSString *what, void (^tapped)(void)) {
     MXTap *dots = [MXTap new];

@@ -23,7 +23,9 @@
 extern "C" {
 #endif
 
-#define MX_MIX_BARS 4            // about 8 seconds
+#define MX_MIX_SECONDS 8.0
+#define MX_MIX_BARS 4            // for that; another length gets the whole bars nearest to it...
+#define MX_MIX_FEWEST 2          // ...from this many
 #define MX_MIX_LONGEST 10.5      // four slow bars last longer than this: three
 #define MX_MIX_SPEED 0.06        // the old song's speed is changed by at most this share
 #define MX_MIX_STEADY 0.85       // mx_song_beats.steady and .tight from which its beat can be relied on
@@ -68,6 +70,12 @@ typedef struct {
     int exact;                  // the next song's start can be set to an exact moment
     int taken;                  // our player has the old song already...
     double made;                // ...and its sound is made up to here
+    // what was chosen; all 0: as the owner picked by ear
+    double mix_seconds;         // about how long a mix is; 0: MX_MIX_SECONDS
+    int no_mix;                 // 1: not these two songs, 2: never
+    int no_echo;                // these two don't go beat to beat either
+    int alone;                  // nothing at all for these two
+    int keep_silence;           // silence at the end is played; so a song that has some gets no short fade
 } mx_change_facts;
 
 typedef struct {

@@ -1665,6 +1665,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
             if (!text.length) { [MXToast show:@"I didn't hear anything" in:s.view]; return; }
             [MXDream success];
             [s setPrompt:[YTMUSpoken adding:text to:typed]];
+            if (MXPrefBool(MXCreateWhenDoneKey)) [s generate];
         });
     };
     [talk startWithArtists:[MXTalkOver artists]];
@@ -1790,6 +1791,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
                     YTMUVibeQuery *read = [YTMUVibeInterpreter interpret:start.words sources:q.sources usedAI:&ai];
                     if (ai && read.similarArtists.count) q.similarArtists = read.similarArtists;
                 }
+                [[YTMUUsual shared] fill:q];
                 query = q;
                 return;
             }
@@ -2235,7 +2237,8 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error = nil;
-        NSString *playlistId = [YTMUInnerTube createPlaylistWithTitle:title description:description videoIds:ids error:&error];
+        NSString *playlistId = [YTMUInnerTube createPlaylistWithTitle:title description:description videoIds:ids
+                                                               privacy:[(YTMUUsual *)[place personal:[YTMUUsual class]] privacy] error:&error];
         dispatch_async(dispatch_get_main_queue(), ^{
             button.loading = NO;
             BOOL current = self.generation == token;

@@ -44,6 +44,7 @@ extern NSString *const YTMUListenLogDidRecordNotification;
 // One per account: each has its own listens (listens.json in its place).
 @interface YTMUListenLog : NSObject <YTMUPersonal>
 + (instancetype)shared; // of the account signed in
+- (void)save; // now, not a little later
 
 // The user can turn listening tracking off in Musicx Settings, for the whole phone. Off: nothing is
 // recorded, and what was recorded is still used until cleared.

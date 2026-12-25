@@ -28,8 +28,8 @@ NSArray<NSNumber *> *YTMUAccountSections(YTMUAccountTab tab, YTMUAccountHas has)
             [out addObject:@(YTMUAccountSectionLibrary)];
             break;
         case YTMUAccountTabSettings:
-            [out addObjectsFromArray:@[@(YTMUAccountSectionPlayback), @(YTMUAccountSectionHome),
-                                       @(YTMUAccountSectionRecents), @(YTMUAccountSectionTest)]];
+            [out addObjectsFromArray:@[@(YTMUAccountSectionPlaying), @(YTMUAccountSectionNewPlaylists), @(YTMUAccountSectionTalking),
+                                       @(YTMUAccountSectionLook), @(YTMUAccountSectionData), @(YTMUAccountSectionHelp)]];
             break;
         default:
             break;

@@ -87,10 +87,11 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 // for "Everywhere" playlists, songs beyond the library.
 + (NSArray<YTMUTrack *> *)searchSongs:(NSString *)query limit:(NSUInteger)limit error:(NSError **)error;
 
-// Returns the new playlist's ID.
+// Returns the new playlist's ID. `privacy`: PRIVATE, UNLISTED or PUBLIC (YTMUUsual); nil is private.
 + (NSString *)createPlaylistWithTitle:(NSString *)title
                           description:(NSString *)description
                              videoIds:(NSArray<NSString *> *)videoIds
+                              privacy:(NSString *)privacy
                                 error:(NSError **)error;
 
 + (BOOL)deletePlaylist:(NSString *)playlistId error:(NSError **)error;

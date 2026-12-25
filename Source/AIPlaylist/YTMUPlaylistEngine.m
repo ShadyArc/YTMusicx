@@ -2304,7 +2304,7 @@ static NSString *Lasting(double seconds) {
         }
         if (lacking.count) [notes addObject:[NSString stringWithFormat:@"Found only %@ for this mix.%@", [lacking componentsJoinedByString:@" and "], look]];
         else if ([self artistLimit] > 0) [notes addObject:[NSString stringWithFormat:@"Only %@: that's %@ from every artist that fits%@.%@", Songs(got), [self artistLimit] == 1 ? @"one" : [NSString stringWithFormat:@"%ld", (long)[self artistLimit]],
-                                                           q.perArtist > 0 ? @"" : @", the most you told it to always remember", look]];
+                                                           q.perArtist > 0 ? @"" : [self.rules.usual perArtist] == [self artistLimit] ? @", the most you set for new playlists" : @", the most you told it to always remember", look]];
         else if (q.minutes > 0) [notes addObject:[NSString stringWithFormat:@"Only %@ (%@) %@.%@", Songs(got), Lasting(seconds), !exact ? (got == 1 ? @"comes close" : @"fit or come close") : got == 1 ? @"fits everything you asked for" : @"fit everything you asked for", look]];
         else if (everywhere) [notes addObject:[NSString stringWithFormat:@"Only %@ %@.", Songs(got), !exact ? (got == 1 ? @"comes close" : @"fit or come close") : got == 1 ? @"fits everything you asked for" : @"fit everything you asked for"]];
         else [notes addObject:[NSString stringWithFormat:@"Only %@ in %@ %@ this.%@", Songs(got), where, got == 1 ? @"fits" : @"fit", look]];
@@ -2464,6 +2464,7 @@ static const double kBlend = 0.5; // the chance from which a change counts as a 
     }
     if (self.query.energy >= 0) base = (base + self.query.energy) / 2;
 
+    double mixing = self.ruled.plainOrder ? 0 : 1;
     double *follow = calloc(n * n, sizeof(double)), *place = calloc(n * n, sizeof(double)), *alike = calloc(n * n, sizeof(double));
     int *artist = calloc(n, sizeof(int)), *order = calloc(n, sizeof(int));
     BOOL ready = follow && place && alike && artist && order;
@@ -2486,7 +2487,7 @@ static const double kBlend = 0.5; // the chance from which a change counts as a 
                 if (a == b) continue;
                 YTMUSongFeatures *g = items[b].features;
                 double v = alike[a * n + b];
-                double cost = kMixWeight * (1 - YTMUMixChance(f, g)) + KeyCost(f, g) + fabs(YTMUEnergyOf(g) - YTMUEnergyOf(f));
+                double cost = mixing * (kMixWeight * (1 - YTMUMixChance(f, g)) + KeyCost(f, g)) + fabs(YTMUEnergyOf(g) - YTMUEnergyOf(f));
                 cost += kSoundWeight * (isnan(v) || most <= least ? 0.5 : 1 - (v - least) / (most - least));
                 if (fabs(YTMUValenceOf(g) - YTMUValenceOf(f)) > 0.4) cost += 0.3;
                 if (items[a].part == items[b].part && self.query.shares.count > 1) cost += kTurnWeight; // the kinds asked for take turns
@@ -2500,7 +2501,7 @@ static const double kBlend = 0.5; // the chance from which a change counts as a 
                 place[a * n + p] = 2.0 * fabs(YTMUEnergyOf(f) - target) - (p < 3 && !last ? 0.6 - 0.2 * p : 0) * strong;
             }
             if (known) place[a * n] += [self knows:items[a]] ? -0.4 * MIN(2.0, [self tasteOf:items[a].track]) : 100;
-            if (last) place[a * n] += SameArtist(last, items[a]) ? 100 : kMixWeight * (1 - YTMUMixChance(last.features, f)) + KeyCost(last.features, f);
+            if (last) place[a * n] += SameArtist(last, items[a]) ? 100 : mixing * (kMixWeight * (1 - YTMUMixChance(last.features, f)) + KeyCost(last.features, f));
         }
         ready = mx_order((int)n, follow, place, artist, order) == 0;
     }
@@ -2520,7 +2521,7 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
 // Where two neighbours can't be mixed, one makes way for a song that can and was nearly chosen
 // itself. Never one in `kept`, nor in a list of their favourites: that's what those are.
 - (NSArray<YTMUPlaylistItem *> *)mended:(NSArray<YTMUPlaylistItem *> *)items keeping:(NSArray<YTMUPlaylistItem *> *)kept {
-    if (items.count < 3 || self.query.favorites) return items;
+    if (items.count < 3 || self.query.favorites || self.ruled.plainOrder) return items;
     NSMutableArray<YTMUPlaylistItem *> *list = [items mutableCopy];
     NSMutableSet<NSString *> *used = [NSMutableSet set];
     NSCountedSet<NSString *> *byArtist = [NSCountedSet set];
@@ -2591,9 +2592,9 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
 }
 
 // Measures the real speed of songs it isn't known of, for the order: heard in their previews,
-// for `seconds` at most (the library's analysis does the rest in time).
+// for `seconds` at most (the library's analysis does the rest in time). Not when the order isn't for mixing.
 - (void)measureSpeeds:(NSArray<YTMUPlaylistItem *> *)items seconds:(NSTimeInterval)seconds progress:(YTMUProgress)progress from:(double)a to:(double)b {
-    if (![YTMUFeatureStore canListen]) return;
+    if (![YTMUFeatureStore canListen] || self.ruled.plainOrder) return;
     NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
     for (YTMUPlaylistItem *it in items) if (!it.features.speedDone) [tracks addObject:it.track];
     [self lookUp:tracks lookups:YTMULookupSpeed seconds:seconds text:@"Checking which songs mix well" progress:progress from:a to:b];

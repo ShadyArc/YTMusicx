@@ -15,7 +15,7 @@
 //
 // What the change sounds like is planned in MusicModel/mx_change.h, from the beats of both
 // songs (MXBeatStore) when they were heard before: an 8-second mix on the beat when their
-// speeds match, a short fade when they don't. In a mix the next song's first seconds play on a
+// speeds match, a short fade when they don't; or as chosen in Your Musicx (YTMUSongChanges). In a mix the next song's first seconds play on a
 // player of our own too (MXOpening), with the bass held back. Silence you can't hear at the end
 // of a song is cut. Albums played in order and videos are left as they are. Off in Your Musicx
 // (Settings).
@@ -23,6 +23,9 @@
 
 + (BOOL)isEnabled;
 + (void)setEnabled:(BOOL)enabled;
+// Goes to just before the end of the song playing, to hear how it changes. nil, or why it can't.
+// Main thread.
++ (NSString *)hearNext;
 
 // Called from the hooks in SmoothChanges.x. Safe from any thread unless marked.
 + (BOOL)isOurs:(id)object; // our own renderers and synchronizers, which the hooks leave alone

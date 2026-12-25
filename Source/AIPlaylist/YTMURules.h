@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "YTMUAccount.h"
 #import "YTMUSongFeatures.h"
+#import "YTMUUsual.h"
 #import "YTMUVibeQuery.h"
 
 // What someone wants remembered for every new playlist ("no songs over 6 minutes"), and what their own
@@ -19,6 +20,7 @@
 
 @interface YTMURules : NSObject <YTMUPersonal>
 + (instancetype)shared; // of the account signed in
+@property (nonatomic, readonly) YTMUUsual *usual; // how their new playlists start out
 
 @property (nonatomic, copy, readonly) NSArray<YTMURule *> *rules; // in the order added
 // nil when it's remembered, else why it can't be. What the phone can't read an AI may, with a key:

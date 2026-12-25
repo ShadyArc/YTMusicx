@@ -641,4 +641,17 @@ Four parts, in this order, each pushed when its checks pass.
    - Not understood yet, and said so: "is this song Tamil", "play the song I played most this week",
      "which songs did I add last month".
    - **To check on a phone:** all of the new pages, the keyboard and the microphone on them.
-4. **Settings:** how songs change, defaults for new playlists, colour, backup, space used.
+4. **Settings (built 2026-12-25, not yet seen on a phone).**
+   - `YTMUSongChanges`: how long, on the beat or not, silence, the last few changes, and pairs that
+     sounded wrong. The planner (`mx_change`) takes them as facts, so it stays testable by itself.
+   - `YTMUUsual`: how new playlists start out, per account. A request goes before the rules, the
+     rules before this.
+   - `YTMUBackup` makes and reads the file; `MXBackups` is the pickers, the share sheet and the
+     weekly one. One brought back is put aside first and takes its place in `+load`, before
+     anything has read the old files; each step can be interrupted.
+   - The weekly backup goes to a folder the owner picks, not the app's own, which iOS deletes with
+     the app.
+   - `MXSettingsTab`, `MXChangesPage`, `MXNewPlaylistsPage`, `MXKeyPage`, and the first steps in
+     the new look.
+   - **To check on a phone:** whether iOS's file and folder pickers open in a sideloaded app, a
+     backup brought back after closing the app, the colour following the songs, and every new page.

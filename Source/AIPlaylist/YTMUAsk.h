@@ -25,6 +25,7 @@ extern NSString *const YTMUAskTaste, *const YTMUAskListening, *const YTMUAskLibr
 @property (nonatomic, copy, readonly) NSString *title;              // for a playlist of them
 @property (nonatomic, copy, readonly) NSArray<NSString *> *artists; // it's about these
 @property (nonatomic, copy, readonly) NSString *make;               // a playlist they asked for: the request
+@property (nonatomic, copy, readonly) NSString *open;               // something to open for them: YTMUAskBackup…
 // What can't be undone waits for a yes: "Forget what you played today?", "Forget".
 @property (nonatomic, copy, readonly) NSString *sure, *sureButton;
 - (void)goAhead; // does it; `done` and `text` then say so
@@ -32,10 +33,19 @@ extern NSString *const YTMUAskTaste, *const YTMUAskListening, *const YTMUAskLibr
 @end
 
 // What only the app itself can do.
-extern NSString *const YTMUAskSongChanges, *const YTMUAskTopButton, *const YTMUAskAnalysis, *const YTMUAskAutoAnalyze;
+extern NSString *const YTMUAskSongChanges, *const YTMUAskTopButton, *const YTMUAskAnalysis, *const YTMUAskAutoAnalyze,
+    *const YTMUAskOnTheBeat, *const YTMUAskCutSilence, *const YTMUAskCreateWhenDone; // on or off
+extern NSString *const YTMUAskMixLength;     // @0 normal, @1 short, @2 long (YTMUMixLength)
+extern NSString *const YTMUAskColour;        // "picture", "song" or a colour's name (YTMUPickedColours)
+extern NSString *const YTMUAskTalkLanguage;  // "ta", or "" for the phone's
+extern NSString *const YTMUAskBackup, *const YTMUAskBringBack, *const YTMUAskSpace; // to open
 @protocol YTMUAskHands <NSObject>
 - (BOOL)isOn:(NSString *)what;
 - (void)set:(NSString *)what on:(BOOL)on;
+- (id)choiceOf:(NSString *)what;
+- (void)choose:(id)choice for:(NSString *)what;
+- (NSArray<NSString *> *)talkLanguages; // iOS can listen in
+- (NSString *)spaceNote;    // "Musicx uses 52 MB"
 - (void)fix:(NSString *)what of:(YTMUTrack *)song to:(id)value; // a detail of a song (YTMUSongFixes.h)
 - (YTMUTrack *)playing;     // "this song"; nil when nothing is
 - (NSString *)analysisNote; // how far their library is

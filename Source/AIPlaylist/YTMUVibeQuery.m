@@ -45,7 +45,8 @@
              @"discovery": @(self.discovery), @"sources": @(self.sources), @"favorites": @(self.favorites),
              @"minutes": @(self.minutes), @"shares": self.shares ?: @[], @"stages": self.stages ?: @[], @"per_artist": @(self.perArtist),
              @"max_seconds": @(self.maxSeconds), @"min_seconds": @(self.minSeconds), @"start_known": @(self.startKnown), @"typed": self.typed ?: @"",
-             @"popularity": self.popularity ?: @"", @"themes": self.themes ?: @[], @"forgotten": @(self.forgotten), @"versions": self.versions ?: @[], @"new_asked": @(self.newAsked)};
+             @"popularity": self.popularity ?: @"", @"themes": self.themes ?: @[], @"forgotten": @(self.forgotten), @"versions": self.versions ?: @[], @"new_asked": @(self.newAsked),
+             @"count_said": @(self.countSaid), @"any_version": @(self.anyVersion), @"plain_order": @(self.plainOrder)};
 }
 
 static NSArray *StrArr(id v) {
@@ -156,6 +157,9 @@ static NSArray<NSDictionary *> *Parts(id v) {
     q.forgotten = Num(d[@"forgotten"], 0) > 0;
     q.versions = StrArr(d[@"versions"]);
     q.newAsked = Num(d[@"new_asked"], 0) > 0;
+    q.countSaid = Num(d[@"count_said"], 0) > 0;
+    q.anyVersion = Num(d[@"any_version"], 0) > 0;
+    q.plainOrder = Num(d[@"plain_order"], 0) > 0;
     NSUInteger sources = (NSUInteger)Num(d[@"sources"], YTMULibrarySourceBoth);
     if (!(sources & YTMULibrarySourceBoth)) sources |= YTMULibrarySourceBoth; // there's always some library to start from
     q.sources = sources;

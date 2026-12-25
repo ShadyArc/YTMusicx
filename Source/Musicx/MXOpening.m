@@ -5,7 +5,7 @@
 #import "MXSmoothChanges.h"
 #import "../AIPlaylist/MusicModel/mx_sweep.h"
 
-static const double kMostKept = 15;      // seconds of the song taken in before it starts
+static const double kMostKept = 20;      // seconds of the song taken in before it starts
 static const double kPastTheRise = 2.0;  // decoded past the end of the filter: time to move the sound over
 static const int kGainStep = 32;         // frames between two points of its rising volume
 static const double kLargestGap = 0.02;  // buffers further apart than this don't belong together

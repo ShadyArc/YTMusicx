@@ -9,6 +9,8 @@
 #import "AIPlaylist/YTMUInnerTube.h"
 #import "AIPlaylist/YTMUAccount.h"
 #import "AIPlaylist/YTMUVibeInterpreter.h"
+#import "AIPlaylist/YTMUSongChanges.h"
+#import "Musicx/MXBackups.h"
 
 // Musicx's two ways in, kept apart from YTMusicUltimate:
 //  - "Musicx Settings" in the account menu (tap your profile picture)
@@ -272,14 +274,12 @@ static void MXTryWelcome(void) {
         return;
     }
     gWelcomeTrying = NO;
-    MXWelcomeController *welcome = [MXWelcomeController new];
-    welcome.modalPresentationStyle = UIModalPresentationFullScreen;
-    welcome.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
-    [root presentViewController:welcome animated:YES completion:nil];
+    [root presentViewController:[MXWelcomeController screen] animated:YES completion:nil];
     MXSetPrefBool(MXWelcomeShownKey, YES);
 }
 
 static void MXAppBecameActive(void) {
+    [MXBackups appIsActive];
     // Carries on analyzing the library if it was started and the switch for it is on.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [[YTMULibrary shared] resumeIfWanted];
@@ -300,6 +300,7 @@ static void MXAppBecameActive(void) {
     [[NSNotificationCenter defaultCenter] addObserverForName:YTMUAccountDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         [YTMUVibeInterpreter learnArtistsFrom:@[]];
         [MXDream accountChanged];
+        [[YTMUSongChanges shared] forgetLast];
     }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *note) { MXAppBecameActive(); }];

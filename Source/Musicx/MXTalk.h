@@ -18,4 +18,9 @@
 
 // This build was allowed to listen (tools/ipa/allow-talking.py). iOS closes an app that asks without it.
 + (BOOL)allowedInThisBuild;
+
+// The language it listens in, as chosen in Your Musicx: "ta", or "" for the phone's.
+@property (class, nonatomic, copy) NSString *language;
++ (NSArray<NSString *> *)languages;            // iOS can listen in
++ (NSString *)nameOf:(NSString *)language;     // "Tamil", "Your phone's language"
 @end

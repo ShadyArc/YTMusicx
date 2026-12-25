@@ -4,16 +4,13 @@
 #import "MXKeyFlow.h"
 #import "MXLibraryTab.h"
 #import "MXListeningTab.h"
-#import "MXPrefs.h"
+#import "MXSettingsTab.h"
 #import "MXStudioViewController.h"
 #import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMUListenLog.h"
-#import "../AIPlaylist/YTMUTasteMemory.h"
 #import "../AIPlaylist/YTMULibrary.h"
 #import "../AIPlaylist/YTMUAccountPage.h"
-#import "MXProbe.h"
-#import "MXSmoothChanges.h"
 
 static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked at, while the app runs
 
@@ -22,6 +19,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
 @property (nonatomic, strong) MXListeningTab *listening;
 @property (nonatomic, strong) MXLibraryTab *library;
 @property (nonatomic, strong) MXAITab *ai;
+@property (nonatomic, strong) MXSettingsTab *settings;
 @property (nonatomic) NSUInteger realListens;
 // The header: your picture, the summary and the tabs. Made once.
 @property (nonatomic, strong) UIView *header;
@@ -60,6 +58,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
     self.listening.changed = ^{ if (weakSelf.tab == YTMUAccountTabListening) [weakSelf rebuild]; };
     self.library = [[MXLibraryTab alloc] initWithPage:self];
     self.ai = [[MXAITab alloc] initWithPage:self];
+    self.settings = [[MXSettingsTab alloc] initWithPage:self];
     self.header = [self buildHeader];
     [super viewDidLoad];
 
@@ -111,10 +110,10 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
         switch ((YTMUAccountSection)section.integerValue) {
             case YTMUAccountSectionAI: [self.ai fill:self.stack]; break;
             case YTMUAccountSectionLibrary: [self.library fill:self.stack]; break;
-            case YTMUAccountSectionPlayback: [self fillPlayback]; break;
-            case YTMUAccountSectionHome: [self fillHome]; break;
-            case YTMUAccountSectionRecents: [self fillRecents]; break;
-            case YTMUAccountSectionTest: [self fillTest]; break;
+            case YTMUAccountSectionPlaying: case YTMUAccountSectionNewPlaylists: case YTMUAccountSectionTalking:
+            case YTMUAccountSectionLook: case YTMUAccountSectionData: case YTMUAccountSectionHelp:
+                [self.settings fill:self.stack section:section.integerValue];
+                break;
             default: [self.listening fill:self.stack section:section.integerValue]; break;
         }
     }
@@ -250,77 +249,6 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
     if (!self.viewIfLoaded.window) return;
     [self showSummary];
     if (self.tab == YTMUAccountTabLibrary) [self.library progress];
-}
-
-#pragma mark - Lines
-
-- (MXRow *)line:(NSString *)symbol title:(NSString *)title note:(NSString *)note tap:(void (^)(void))tap {
-    MXRow *row = [[MXRow alloc] initWithSymbol:symbol title:title note:note];
-    [row showArrow];
-    row.onTap = tap;
-    [self.stack addArrangedSubview:row];
-    return row;
-}
-
-- (void)line:(NSString *)symbol title:(NSString *)title note:(NSString *)note on:(BOOL)on toggled:(SEL)toggled {
-    MXRow *row = [[MXRow alloc] initWithSymbol:symbol title:title note:note];
-    row.end = MXSwitch(on, self, toggled);
-    [self.stack addArrangedSubview:row];
-}
-
-// A paragraph under what it's about.
-- (void)say:(NSString *)text color:(UIColor *)color {
-    [self.stack addArrangedSubview:MXInset(MXLabel(text, 13, UIFontWeightRegular, color), 6, 20, 4)];
-}
-
-- (void)head:(NSString *)title { [self.stack addArrangedSubview:MXSectionHead(title, nil, nil)]; }
-
-#pragma mark - Settings
-
-- (void)fillPlayback {
-    [self head:@"Playback"];
-    [self line:@"waveform" title:@"Smooth song changes" note:@"On the beat, about 8 seconds" on:[MXSmoothChanges isEnabled] toggled:@selector(smoothChangesSwitched:)];
-    [self say:@"Songs with a steady beat and about the same speed are mixed on the beat. The others get a short fade, and silence at the end of a song is cut. Albums played in order and videos play as they are.\n\nTo find the beat of a next song you haven't played here yet, about 0.5 MB of it is downloaded, on Wi-Fi or mobile data, also in Low Data Mode."
-        color:MXDream.secondaryText];
-}
-
-- (void)fillHome {
-    [self head:@"Home screen"];
-    [self line:@"sparkles" title:@"✨ button in the top bar" note:@"Next to cast and search. Opens Musicx AI" on:!MXPrefBool(MXHideTopButtonKey) toggled:@selector(topButtonSwitched:)];
-}
-
-- (void)fillRecents {
-    [self head:@"Musicx AI"];
-    __weak typeof(self) weakSelf = self;
-    [[self line:@"trash" title:@"Clear recent requests" note:nil tap:^{
-        YTMUAccountPlace *place = [YTMUAccount shared].place; // the one asked about, also after a switch
-        MXAsk(weakSelf, YTMUClearRecentsTitle([YTMUAccount shared].known), @"The Recent list in Musicx AI is cleared. Playlists you saved stay in your library.", @"Clear", ^{
-            [(YTMUTasteMemory *)[place personal:[YTMUTasteMemory class]] reset];
-            [MXToast show:@"Recent requests cleared" in:weakSelf.view];
-        });
-    }] makeRed];
-}
-
-- (void)fillTest {
-    [self head:@"Test"];
-    BOOL any = [[NSFileManager defaultManager] fileExistsAtPath:MXProbeLogPath()];
-    MXRow *row = [self line:@"square.and.arrow.up" title:@"Share test log" note:any ? nil : @"Nothing yet" tap:nil];
-    __weak typeof(self) weakSelf = self;
-    __weak MXRow *weakRow = row;
-    row.onTap = ^{ [weakSelf shareTestLogFrom:weakRow]; };
-    [self say:@"Temporary. Notes the songs you play (title and artist, unless “Learn from how I listen” is off or you listen privately), how YouTube Music gets their audio, how song changes went, the beats Musicx heard, and where it looked for your picture. It holds no links or account details, and stays on your phone until you share it."
-        color:MXDream.secondaryText];
-}
-
-- (void)topButtonSwitched:(UISwitch *)sw { MXSetPrefBool(MXHideTopButtonKey, !sw.on); }
-- (void)smoothChangesSwitched:(UISwitch *)sw { [MXSmoothChanges setEnabled:sw.on]; }
-
-- (void)shareTestLogFrom:(UIView *)row {
-    NSString *path = MXProbeLogPath();
-    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return;
-    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = row ?: self.view;
-    [self presentViewController:share animated:YES completion:nil];
 }
 
 @end

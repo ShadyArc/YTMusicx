@@ -56,6 +56,7 @@ UITextField *MXSearchField(NSString *hint);                                     
 - (void)makeRed;
 - (void)setNote:(NSString *)note;
 @end
+MXRow *MXRadio(NSString *title, NSString *note, BOOL on, void (^tapped)(void)); // one of a few on a page, one of them on
 // White for the main thing to do, grey for the rest.
 UIControl *MXButton(NSString *title, NSString *symbol, BOOL main, CGFloat height, void (^tapped)(void));
 MXTap *MXDots(NSString *what, void (^tapped)(void)); // the ⋮ of a song

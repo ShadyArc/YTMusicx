@@ -1,7 +1,7 @@
-#import <UIKit/UIKit.h>
+#import "MXPage.h"
 
-// The welcome shown once on first start: the two steps Musicx AI needs for good
-// results (analyzing the library and adding a free AI key), each doable right
-// there. Presented full screen; "Done" or "Not now" closes it.
-@interface MXWelcomeController : UIViewController
+// The first steps, shown once on first start and again from Your Musicx: getting to know their
+// music, and adding a free AI key. Both can wait.
+@interface MXWelcomeController : MXPage
++ (UIViewController *)screen; // full screen, ready to present
 @end

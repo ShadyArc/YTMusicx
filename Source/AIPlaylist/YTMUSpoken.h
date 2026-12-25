@@ -19,6 +19,11 @@
 
 // Words to listen for: their artists, most played first, then music words. 100 at most.
 + (NSArray<NSString *> *)hintsWithArtists:(NSArray<NSString *> *)artists;
+
+// The one of Apple's languages ("en-IN") to listen in: the language chosen ("ta"; "" for the phone's own),
+// in the accent of where they are when there is one.
++ (NSString *)localeFor:(NSString *)chosen of:(NSArray<NSString *> *)locales phone:(NSArray<NSString *> *)preferred region:(NSString *)region;
++ (NSArray<NSString *> *)languagesOf:(NSArray<NSString *> *)locales; // each once
 @end
 
 // When they've finished talking. Times in seconds, from any clock.

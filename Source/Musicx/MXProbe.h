@@ -12,6 +12,7 @@ void MXProbeAccountClasses(void);
 void MXProbeKeepName(NSString *videoId, NSString *title, NSString *artist);
 // “Title” by Artist; nil when it isn't known.
 NSString *MXProbeNameOf(NSString *videoId);
+NSString *MXProbeTitleOf(NSString *videoId); // only its title
 // Whether the title on the lock screen is this song's. It can be the song before's for a
 // moment, so its length must fit (0: not said) and it must have changed since the song came
 // on (`before`), or the song must have played for a while (`waited`, seconds).

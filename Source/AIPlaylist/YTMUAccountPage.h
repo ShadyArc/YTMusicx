@@ -19,10 +19,12 @@ typedef NS_ENUM(NSInteger, YTMUAccountSection) {
     YTMUAccountSectionLearns,         // your taste, listen privately, what counts, forget something
     YTMUAccountSectionAI,             // the AI in use, what it remembers, which one, the keys
     YTMUAccountSectionLibrary,        // analysis progress and its switches
-    YTMUAccountSectionPlayback,       // smooth song changes
-    YTMUAccountSectionHome,           // the ✨ button in the top bar
-    YTMUAccountSectionRecents,        // clear recent requests
-    YTMUAccountSectionTest,           // share test log
+    YTMUAccountSectionPlaying,        // how songs change
+    YTMUAccountSectionNewPlaylists,   // how they start out
+    YTMUAccountSectionTalking,        // the language, create right away
+    YTMUAccountSectionLook,           // the colour, the ✨ button in the top bar
+    YTMUAccountSectionData,           // back up, space used, clear recent requests
+    YTMUAccountSectionHelp,           // the first steps again, share the test log
     YTMUAccountSectionCount
 };
 

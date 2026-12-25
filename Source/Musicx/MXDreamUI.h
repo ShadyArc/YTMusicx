@@ -19,6 +19,9 @@ extern NSString *const MXThemeDidChangeNotification; // the account colour arriv
 // Fetches the profile picture and its colour in the background, at most twice a
 // day; posts MXThemeDidChangeNotification when it has it.
 + (void)refreshAccountColor;
+// Where the colour comes from: "picture", "song" (the one playing), or the name of a colour (YTMUPickedColours).
+@property (class, nonatomic, copy) NSString *look;
++ (void)followSong; // another song is playing: its colour, when that's what was chosen. Main thread
 // Another account, or nobody, is signed in: its own picture and colour, or neutral until they're found.
 + (void)accountChanged;
 // YouTube Music's account menu opened: its picture is read from it, a moment later.
@@ -73,6 +76,7 @@ extern NSString *const MXThemeDidChangeNotification; // the account colour arriv
 @interface MXGlassButton : UIControl
 - (instancetype)initWithTitle:(NSString *)title symbol:(NSString *)symbol height:(CGFloat)height;
 + (instancetype)circleWithSymbol:(NSString *)symbol size:(CGFloat)size;
+@property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *symbol;
 @property (nonatomic, copy) NSString *payload; // what a chip does
 @property (nonatomic) BOOL selectedLook;       // brighter fill and a pink edge

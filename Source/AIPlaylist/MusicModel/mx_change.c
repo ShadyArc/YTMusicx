@@ -53,6 +53,13 @@ static int in_time(const mx_change_facts *f, double go, double touched) {
     return fmin(go, touched) - MX_TAKE_SECONDS >= latest;
 }
 
+// How many of the next song's bars a mix takes when there's room for it.
+static int bars_for(const mx_change_facts *f) {
+    double bar = 4 * f->next->period;
+    if (!(f->mix_seconds > 0) || f->mix_seconds == MX_MIX_SECONDS) return MX_MIX_BARS * bar > MX_MIX_LONGEST ? MX_MIX_BARS - 1 : MX_MIX_BARS;
+    return (int)fmax(MX_MIX_FEWEST, round(f->mix_seconds / bar - 1e-6));
+}
+
 // The mix over `bars` bars of the next song, ending at the old one's own time `last`.
 static mx_change mix_for(const mx_change_facts *f, double speed, double last, int bars) {
     const mx_song_beats *old = f->old, *next = f->next;
@@ -105,7 +112,10 @@ mx_change mx_change_plan(const mx_change_facts *f) {
     c.speed = 1;
     c.early = INFINITY;
     if (!f || !isfinite(f->now) || !(f->song_end >= SHORTEST_SONG) || !isfinite(f->song_end)) return c;
+    if (f->alone && !f->taken) return c; // once our player has the old song, a short fade is the least
     double sound = f->sound_end > 0 && f->sound_end < f->song_end ? f->sound_end : f->song_end;
+
+    int silence = f->keep_silence && f->song_end - sound >= SHORTEST_CUT; // ...and it's played
 
     if (!(f->started >= sound - COLD_SECONDS)) {
         double last = sound, early = INFINITY, stops = NAN; // where only an echo is left, on a bar line
@@ -124,11 +134,11 @@ mx_change mx_change_plan(const mx_change_facts *f) {
             if (f->loud_end > 0 && f->loud_end < last && sound - f->loud_end <= MX_MOST_CUT) last = f->loud_end;
         }
 
-        if ((cut || isfinite(stops)) && f->exact && f->song_end >= SHORTEST_MIXED && can_mix(f->old)) early = (cut ? last : stops) - MX_TAKE_EARLY;
-        if (cut && isfinite(early) && can_mix(f->next)) {
+        if ((cut || isfinite(stops)) && f->exact && f->song_end >= SHORTEST_MIXED && can_mix(f->old) && !(cut && f->no_mix > 1))
+            early = (cut ? last : stops) - MX_TAKE_EARLY - fmax(0, f->mix_seconds - MX_MIX_SECONDS);
+        if (cut && isfinite(early) && !f->no_mix && !f->alone && can_mix(f->next)) {
             double speed = speed_for(f->old, f->next);
-            int bars = MX_MIX_BARS * 4 * f->next->period > MX_MIX_LONGEST ? MX_MIX_BARS - 1 : MX_MIX_BARS;
-            for (; fabs(speed - 1) <= MX_MIX_SPEED && bars >= 2; bars--) {
+            for (int bars = bars_for(f); fabs(speed - 1) <= MX_MIX_SPEED && bars >= MX_MIX_FEWEST; bars--) {
                 mx_change mix = mix_for(f, speed, last, bars);
                 mix.early = early;
                 if (in_time(f, mix.go, speed != 1 ? mix.ease : mix.land)) return mix;
@@ -138,19 +148,19 @@ mx_change mx_change_plan(const mx_change_facts *f) {
         c.kind = MX_CHANGE_SHORT;
         c.early = early;
         c.beat = has_beat(f->old) ? f->old->period : PLAIN_BEAT;
-        c.echo = !cut && isfinite(early) && can_mix(f->next);
+        c.echo = !cut && isfinite(early) && !f->no_echo && can_mix(f->next);
         c.length = MX_ECHO_SECONDS;
         short_entry(&c, f->next, f->exact);
         if (c.echo && short_from(&c, f, stops, last)) return c;
         c.echo = 0;
         c.length = MX_TRAIL_SECONDS;
         short_entry(&c, f->next, f->exact);
-        if (short_from(&c, f, last, sound + 0.5)) return c;
+        if (!silence && short_from(&c, f, last, sound + 0.5)) return c;
         memset(&c, 0, sizeof c);
         c.speed = 1;
         c.early = INFINITY;
     }
-    if (f->song_end - sound >= SHORTEST_CUT && f->now < f->song_end - SHORTEST_CUT) {
+    if (!silence && f->song_end - sound >= SHORTEST_CUT && f->now < f->song_end - SHORTEST_CUT) {
         c.kind = MX_CHANGE_JUMP;
         c.go = c.take = sound;
     }

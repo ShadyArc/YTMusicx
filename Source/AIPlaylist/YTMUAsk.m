@@ -6,6 +6,8 @@
 #import "YTMUListening.h"
 #import "YTMURequestParts.h"
 #import "YTMURules.h"
+#import "YTMUSongChanges.h"
+#import "YTMUThemeColor.h"
 #import "YTMUSongFixes.h"
 #import "YTMUStart.h"
 #import "YTMUTaste.h"
@@ -14,7 +16,10 @@
 #import "YTMUVocabulary.h"
 
 NSString *const YTMUAskTaste = @"taste", *const YTMUAskListening = @"listening", *const YTMUAskLibrary = @"library", *const YTMUAskAI = @"ai", *const YTMUAskSettings = @"settings";
-NSString *const YTMUAskSongChanges = @"song changes", *const YTMUAskTopButton = @"top button", *const YTMUAskAnalysis = @"analysis", *const YTMUAskAutoAnalyze = @"auto analyze";
+NSString *const YTMUAskSongChanges = @"song changes", *const YTMUAskTopButton = @"top button", *const YTMUAskAnalysis = @"analysis", *const YTMUAskAutoAnalyze = @"auto analyze",
+    *const YTMUAskOnTheBeat = @"on the beat", *const YTMUAskCutSilence = @"cut silence", *const YTMUAskCreateWhenDone = @"create when done",
+    *const YTMUAskMixLength = @"mix length", *const YTMUAskColour = @"colour", *const YTMUAskTalkLanguage = @"talk language",
+    *const YTMUAskBackup = @"backup", *const YTMUAskBringBack = @"bring back", *const YTMUAskSpace = @"space";
 
 static const NSUInteger kMostSongs = 100; // with an answer
 
@@ -34,7 +39,7 @@ static const NSUInteger kMostSongs = 100; // with an answer
 
 @interface YTMUAskAnswer ()
 @property (nonatomic, copy, readwrite) NSArray<YTMUAskDone *> *done;
-@property (nonatomic, copy, readwrite) NSString *text, *title, *make, *sure, *sureButton;
+@property (nonatomic, copy, readwrite) NSString *text, *title, *make, *open, *sure, *sureButton;
 @property (nonatomic, copy, readwrite) NSArray<YTMUTrack *> *songs;
 @property (nonatomic, copy, readwrite) NSArray<NSString *> *notes, *artists;
 @property (nonatomic, copy) YTMUAskDone *(^act)(void);
@@ -303,8 +308,8 @@ static BOOL Asks(NSString *t) {
 - (BOOL)take:(NSString *)piece {
     NSString *t = Bare(Plain(piece));
     if (!t.length) return YES;
-    if (Asks(t)) return [self nowPlaying:t] || [self state:t] || [self theAI:t] || [self counted:t] || [self listened:t];
-    return [self teach:t] || [self notYet:t] || [self privately:t] || [self setting:t] || [self theAI:t] || [self forget:t] || [self counted:t] || [self listened:t] ||
+    if (Asks(t)) return [self nowPlaying:t] || [self space:t] || [self state:t] || [self theAI:t] || [self counted:t] || [self listened:t];
+    return [self teach:t] || [self privately:t] || [self choice:t] || [self setting:t] || [self theAI:t] || [self forget:t] || [self counted:t] || [self listened:t] ||
            [self allow:t] || [self never:t] || [self lean:t] || [self remember:t] || [self correct:t] || [self play:t] || [self just:t];
 }
 
@@ -315,7 +320,9 @@ static BOOL Asks(NSString *t) {
         @"never play <artist, song, kind of music, language or version>\nplay <that> again\nless <artist, kind of music, language or feeling>\nmore <the same>\n"
         @"always remember <a rule for every playlist, such as: no songs over 6 minutes>\nstop remembering <that rule>\n<word> means <what they mean by it>\nforget the word <word>\n"
         @"listen privately until tomorrow morning\nlisten privately for <n> hours\nstop listening privately\nturn off learning\nturn on learning\n"
-        @"turn off song changes\nturn on song changes\nhide the Musicx button\nshow the Musicx button\npause the analysis\ncontinue the analysis\n"
+        @"turn off song changes\nturn on song changes\nmake song changes <short, normal or long>\nalways use a short fade\nmix songs on the beat\ncut silence between songs\ndon't cut the silence between songs\n"
+        @"use the song's colour\nuse my picture's colour\nmake Musicx <red, orange, yellow, green, teal, blue, purple or pink>\nlisten to me in <language>\nmake the playlist as soon as I stop talking\ndon't make the playlist when I stop talking\n"
+        @"new playlists should have <n> songs\nnew playlists should have <n>% new songs\nmake my new playlists <public, private or unlisted>\nallow remixes in new playlists\nmake a backup\nbring back my backup\nhow much space does Musicx use\nhide the Musicx button\nshow the Musicx button\npause the analysis\ncontinue the analysis\n"
         @"use Gemini\nuse Claude\nuse only my phone\nlet Claude take over\nlet Gemini take over\nlet my phone take over\ndon't send my songs to the AI\nsend my songs to the AI\ndon't let the AI name my playlists\nlet the AI name my playlists\n"
         @"forget what I played today\nforget what I played yesterday\nforget the last <n> hours\nforget that I listened to <artist or song>\nforget everything you know about my listening\n"
         @"<song> is <language>\n<song> is sung by a <woman or man>\n<song> came out in <year>\n<song> is <number> bpm\n"
@@ -355,6 +362,7 @@ static BOOL Known(YTMUVibeQuery *q) {
 
 - (BOOL)isPlaylist:(NSString *)text {
     NSString *t = Plain(text);
+    if (Matches(t, @"^(?:make|set|keep|let|have|give)\\s+(?:(?:my|new|all|the)\\s+)+playlists\\b|\\bby\\s+default$|\\bper\\s+playlist\\b|\\bi(?:'m)?\\s+(?:stop|finish|done|talk)(?:\\s+(?:talking|speaking))?$")) return NO;
     if (Matches(t, @"\\bsongs?\\s+chang|\\b(?:every|all)\\s+(?:my\\s+|new\\s+)*playlists?\\b")) return NO;
     if (Matches(t, @"^(?:make|create|build|generate|give\\s+me|get\\s+me)\\b.*\\b(?:playlist|mix|songs?|music|tracks?|tunes?|something)\\b")) return !Matches(t, @"\\b(?:my|the)\\s+(?:songs?|music)\\s+(?:less|more)\\b");
     if (Matches(t, @"^(?:surprise\\s+me|(?:just\\s+)?play(?:\\s+me)?\\s+(?:something|anything|some\\s+(?:music|songs?)|music))$")) return YES;
@@ -607,17 +615,9 @@ static NSString *Unquoted(NSString *what) {
 #pragma mark - Settings
 
 // Asked for, and on its way in a later version: said, never pretended.
-- (BOOL)notYet:(NSString *)t {
-    NSString *what = Matches(t, @"\\b(?:back(?:ing)?\\s*up|backup|restore|export)\\b") ? @"Backing up"
-        : Matches(t, @"\\b(?:colou?rs?|theme)\\b.*\\b(?:song|cover|picture|album|musicx|app|page)\\b|\\b(?:song|cover|album)(?:'s)?\\s+colou?rs?\\b") ? @"Picking the colour"
-        : Matches(t, @"\\b(?:short(?:er)?|long(?:er)?|\\d+\\s*(?:s|sec|seconds?))\\b.*\\b(?:song\\s+changes?|cross\\s*-?fades?|transitions?|mix(?:es|ing)?)\\b|\\b(?:song\\s+changes?|cross\\s*-?fades?|transitions?)\\b.*\\b(?:short(?:er)?|long(?:er)?|faster|slower|quicker|\\d+\\s*(?:s|sec|seconds?))\\b|\\bsongs?\\s+chang\\w*\\s+(?:faster|slower|quicker|sooner|later)\\b") ? @"Choosing how long song changes take"
-        : Matches(t, @"\\b(?:(?:every|all|my|the|new)\\s+)+playlists?\\b.*\\b(?:longer|shorter|long|hours?|minutes?|songs|public|private)\\b|^always\\s+(?:make\\s+|pick\\s+|give\\s+me\\s+)?\\d+\\s+songs?$") ? @"Setting how long new playlists are"
-        : nil;
-    if (!what || [self isPlaylist:t]) return NO;
-    return [self say:[what stringByAppendingString:@" isn't in Musicx yet."]];
-}
 
 - (BOOL)privately:(NSString *)t {
+    if (Matches(t, @"\\bplaylists?\\b")) return NO; // "make my playlists private": who sees them
     BOOL named = Matches(t, @"\\b(?:privately|private(?:\\s+(?:listening|session|mode))?|incognito)\\b");
     BOOL now = Matches(t, @"^(?:don'?t|do\\s+not|stop)\\s+(?:learn|count|remember|record|track|sav)(?:ing|e)?\\b.*\\b(?:next|tonight|for|until|till|(?:from|what)\\s+(?:it|this|that|them|i)|this\\s+(?:session|evening|morning|afternoon))\\b") && !Matches(t, @"\\bhow\\s+i\\b|\\bthis\\s+(?:song|track|artist|one)\\b");
     if ((!named && !now) || Matches(t, @"^(?:what|which|how|who)\\b")) return NO;
@@ -649,6 +649,171 @@ static NSString *Unquoted(NSString *what) {
     [YTMUListenLog listenPrivatelyUntil:until];
     NSString *note = YTMUPrivateNote(until, at);
     return [self did:[@"Listening privately" stringByAppendingString:[note hasPrefix:@"On "] ? [note substringFromIndex:2] : @""] on:YTMUAskListening undo:back];
+}
+
+#pragma mark - What they choose in Settings
+
+- (YTMUUsual *)usual { return self.rules.usual; }
+
+static NSString *LengthName(NSInteger length) {
+    return [NSString stringWithFormat:@"%@, about %ld seconds", length == YTMUMixShort ? @"short" : length == YTMUMixLong ? @"long" : @"normal", (long)[YTMUSongChanges secondsOf:length]];
+}
+
+- (BOOL)choice:(NSString *)t {
+    if (Matches(t, @"^(?:what|which|how|who|why|is|are)\\b")) return NO;
+    return [self changes:t] || [self colour:t] || [self talking:t] || [self backup:t] || [self newPlaylists:t];
+}
+
+- (BOOL)choose:(id)to for:(NSString *)what say:(NSString *)say {
+    id<YTMUAskHands> hands = self.hands;
+    id was = [hands choiceOf:what];
+    if ([was isEqual:to]) return [self say:[say stringByAppendingString:@" already."]];
+    [hands choose:to for:what];
+    return [self did:say on:YTMUAskSettings undo:^{ [hands choose:was for:what]; }];
+}
+- (BOOL)turn:(NSString *)what on:(BOOL)on say:(NSString *)say {
+    id<YTMUAskHands> hands = self.hands;
+    if ([hands isOn:what] == on) return [self say:[say stringByAppendingString:@" already."]];
+    [hands set:what on:on];
+    return [self did:say on:YTMUAskSettings undo:^{ [hands set:what on:!on]; }];
+}
+
+// How long they take, on the beat or not, the silence between.
+- (BOOL)changes:(NSString *)t {
+    BOOL no = Matches(t, @"\\b(?:don'?t|do\\s+not|never|stop|no|without|not)\\b");
+    BOOL changed = NO;
+    if (Matches(t, @"\\b(?:always|only|just)\\s+(?:use\\s+|have\\s+|do\\s+)?(?:an?\\s+)?(?:short|simple|soft|normal|plain)\\s+fad(?:e|es|ing)\\b")) changed = [self turn:YTMUAskOnTheBeat on:NO say:@"Song changes: always a short fade"];
+    else if (Matches(t, @"\\bon\\s+(?:the\\s+)?beat\\b") && Matches(t, @"\\b(?:mix|blend|match|songs?|changes?|transitions?)")) changed = [self turn:YTMUAskOnTheBeat on:!no say:no ? @"Song changes: always a short fade" : @"Song changes: on the beat when two songs match"];
+    else if (Matches(t, @"\\bsilen(?:ce|t)\\b|\\bgaps?\\b") && Matches(t, @"\\b(?:between|at\\s+the\\s+end|songs?)\\b") && Matches(t, @"\\b(?:cut|keep|skip|leave|remove|play)\\b")) {
+        BOOL cut = Matches(t, @"\\b(?:cut|skip|remove)\\b") != no;
+        changed = [self turn:YTMUAskCutSilence on:cut say:cut ? @"Silence between songs: cut" : @"Silence between songs: kept"];
+    } else if (Matches(t, @"\\bsongs?\\s+chang\\w*|\\bcross\\s*-?fad(?:e|es|ing)\\b|\\btransitions?\\b|\\bmix(?:es|ing)?\\b")) {
+        NSInteger was = [[self.hands choiceOf:YTMUAskMixLength] integerValue], place = was == YTMUMixShort ? 0 : was == YTMUMixLong ? 2 : 1, to = -1;
+        NSInteger seconds = Group(FirstMatch(@"\\b(\\d{1,2})\\s*-?\\s*(?:s|secs?|seconds?)\\b", t), 1, t).integerValue;
+        if (seconds) to = seconds <= 6 ? 0 : seconds < 10 ? 1 : 2;
+        else if (Matches(t, @"\\b(?:shorter|quicker|faster)\\b|\\btoo\\s+(?:long|slow)\\b")) to = place - 1;
+        else if (Matches(t, @"\\b(?:longer|slower)\\b|\\btoo\\s+(?:short|quick|fast)\\b")) to = place + 1;
+        else if (Matches(t, @"\\bshort\\b")) to = 0;
+        else if (Matches(t, @"\\blong\\b")) to = 2;
+        else if (Matches(t, @"\\bnormal(?:\\s+length)?\\b") && Matches(t, @"\\b(?:make|set|length|long)\\b")) to = 1;
+        else return NO;
+        if ([self isPlaylist:t]) return NO;
+        if (to < 0 || to > 2) return [self say:to < 0 ? @"Song changes are as short as they go, about 5 seconds. “Always a short fade” is shorter still." : @"Song changes are as long as they go, about 12 seconds."];
+        NSInteger length = to == 0 ? YTMUMixShort : to == 2 ? YTMUMixLong : YTMUMixNormal;
+        changed = [self choose:@(length) for:YTMUAskMixLength say:[@"Song changes: " stringByAppendingString:LengthName(length)]];
+        if (![self.hands isOn:YTMUAskOnTheBeat] && self.answer.done.count) [self say:@"That's for changes on the beat, which are off now."];
+    } else return NO;
+    if (self.answer.done.count && ![self.hands isOn:YTMUAskSongChanges]) [self say:@"Smooth song changes are off, so you won't hear it until you turn them on."];
+    return changed;
+}
+
+- (BOOL)colour:(NSString *)t {
+    NSString *to = nil;
+    BOOL about = Matches(t, @"\\b(?:colou?rs?|theme)\\b");
+    for (NSDictionary *c in YTMUPickedColours()) if (Matches(t, [NSString stringWithFormat:@"\\b%@\\b", c[@"name"]])) to = c[@"name"];
+    if (to && !about && !Matches(t, @"^(?:make|turn|paint)\\s+(?:it|musicx|this|the\\s+app|everything|(?:the|these|this)\\s+pages?)\\s+\\S+$")) return NO;
+    if (!to && about && Matches(t, @"\\b(?:song|cover|album|track|playing|music)(?:'?s)?\\b") && !Matches(t, @"\\b(?:don'?t|do\\s+not|stop|not)\\b")) to = @"song";
+    else if (!to && about && Matches(t, @"\\b(?:picture|photo|profile|account|avatar|normal|default|before)\\b")) to = @"picture";
+    if (!to) {
+        if (!about || !Matches(t, @"^(?:make|use|change|set|pick|choose|turn|give|i\\s+(?:want|like))\\b")) return NO;
+        NSArray *names = [[YTMUPickedColours() valueForKey:@"name"] valueForKey:@"lowercaseString"];
+        return [self say:[NSString stringWithFormat:@"The colour can come from your picture or from the song playing, or be %@ or %@.", [[names subarrayWithRange:NSMakeRange(0, names.count - 1)] componentsJoinedByString:@", "], names.lastObject]];
+    }
+    return [self choose:to for:YTMUAskColour say:[to isEqualToString:@"song"] ? @"Colour: from the song playing" : [to isEqualToString:@"picture"] ? @"Colour: from your picture" : [@"Colour: " stringByAppendingString:to.lowercaseString]];
+}
+
+- (BOOL)talking:(NSString *)t {
+    if (Matches(t, @"\\b(?:when|after|once|soon\\s+as|if)\\s+i(?:'m)?\\s+(?:stop|finish|am\\s+done|done|talk)(?:\\s+talking|\\s+speaking)?\\b") && Matches(t, @"\\b(?:make|making|create|creating|start|build)\\b")) {
+        BOOL on = !Matches(t, @"\\b(?:don'?t|do\\s+not|never|stop\\s+(?:making|creating))\\b");
+        return [self turn:YTMUAskCreateWhenDone on:on say:on ? @"Makes the playlist as soon as you stop talking" : @"Your words wait in the box when you stop talking"];
+    }
+    if (!Matches(t, @"\\b(?:talk|talking|speak|speaking|listen|hear|microphone|mic|voice)\\b") || Matches(t, @"\\b(?:songs?|music|privately)\\b")) return NO;
+    if (Matches(t, @"\\bphone'?s?\\s+(?:own\\s+)?language\\b")) return [self choose:@"" for:YTMUAskTalkLanguage say:@"Listens in your phone's language"];
+    NSString *name = Group(FirstMatch(@"\\b(?:in|to|speak|is)\\s+(\\p{L}+)(?:\\s+(?:when\\s+i\\b.*|to\\s+you|here|now|instead))?$", t), 1, t).lowercaseString, *code = nil;
+    if (!name) return NO;
+    code = [YTMUVocabulary languages][name];
+    // One it doesn't know from songs: by its English name.
+    NSLocale *english = [NSLocale localeWithLocaleIdentifier:@"en_US"];
+    if (!code) for (NSString *c in [NSLocale ISOLanguageCodes]) if (c.length == 2 && [[english displayNameForKey:NSLocaleLanguageCode value:c].lowercaseString isEqualToString:name]) { code = c; break; }
+    if (!code) return NO;
+    NSString *said = [english displayNameForKey:NSLocaleLanguageCode value:code] ?: Capital(name);
+    if (![[self.hands talkLanguages] containsObject:code]) return [self say:[NSString stringWithFormat:@"Your phone can't listen in %@. You can still type in it.", said]];
+    return [self choose:code for:YTMUAskTalkLanguage say:[@"Listens in " stringByAppendingString:said]];
+}
+
+- (BOOL)backup:(NSString *)t {
+    BOOL back = Matches(t, @"^(?:restore|import|load)\\b.*\\b(?:backup|data|everything)\\b|\\b(?:bring|get|put|take)\\s+back\\s+.*\\bback\\s*-?up\\b|\\b(?:bring|get|put)\\s+.*\\bback\\s*-?up\\s+back\\b|^restore$");
+    if (!back && !Matches(t, @"\\bback(?:ing)?\\s*-?\\s*up\\b|^export\\b")) return NO;
+    self.answer.open = back ? YTMUAskBringBack : YTMUAskBackup;
+    return [self say:back ? @"Pick the backup file, and Musicx puts it all back." : @"One file with everything Musicx knows, without your AI keys. You choose where it goes, once or every week."];
+}
+
+- (BOOL)space:(NSString *)t {
+    if (!Matches(t, @"^how\\s+(?:much|big)\\b.*\\b(?:space|storage|memory|mb|room)\\b|^how\\s+big\\s+is\\s+musicx\\b")) return NO;
+    self.answer.open = YTMUAskSpace;
+    return [self say:[self.hands spaceNote]];
+}
+
+// About every new playlist, not one to make now.
+static BOOL AboutAll(NSString *t) {
+    return Matches(t, @"\\b(?:(?:my|new|all|the|future)\\s+)+playlists\\b|^playlists\\b|\\b(?:per|every|each|any)\\s+(?:new\\s+)?playlist\\b|\\bby\\s+default$|^(?:always|from\\s+now\\s+on)\\b|^order\\s+playlists\\b|\\bplaylists\\s+(?:for|to)\\s+mix");
+}
+
+- (BOOL)newPlaylists:(NSString *)t {
+    if (!AboutAll(t)) return NO;
+    YTMUUsual *u = self.usual;
+    BOOL no = Matches(t, @"\\b(?:don'?t|do\\s+not|stop|never|not)\\b");
+    // Who can see them.
+    NSInteger who = Matches(t, @"\\b(?:unlisted|(?:with|has|have|gets?)\\s+(?:the|a)\\s+link)\\b") ? YTMUWithLink : Matches(t, @"\\bprivate\\b|\\bonly\\s+(?:me|i)\\b|\\bjust\\s+(?:for\\s+)?me\\b") ? YTMUOnlyMe
+        : Matches(t, @"\\bpublic\\b|\\b(?:every(?:one|body)|anyone|people)\\b.*\\bsee\\b") ? (no ? YTMUOnlyMe : YTMUEveryone) : -1;
+    if (who >= 0) {
+        NSString *say = who == YTMUEveryone ? @"New playlists: everyone can see them" : who == YTMUWithLink ? @"New playlists: anyone with the link can see them" : @"New playlists: only you can see them";
+        YTMUWhoSees was = u.whoSees;
+        if (was == who) return [self say:[say stringByAppendingString:@" already."]];
+        u.whoSees = who;
+        [self say:@"The ones you have stay as they are."];
+        return [self did:say on:YTMUAskSettings undo:^{ u.whoSees = was; }];
+    }
+    // In an order that mixes.
+    if (Matches(t, @"\\b(?:order|sort|arrange)\\b") && Matches(t, @"\\bmix(?:es|ing)?\\b|\\bflow\\b|\\bbeat\\b")) {
+        if (u.plainOrder == no) return [self say:no ? @"They already aren't." : @"They already are."];
+        u.plainOrder = no;
+        return [self did:no ? @"New playlists: not ordered for mixing" : @"New playlists: ordered to mix well" on:YTMUAskSettings undo:^{ u.plainOrder = !no; }];
+    }
+    // Remixes and live versions.
+    if (Matches(t, @"^(?:allow|include|let|add)\\b") && Matches(t, @"\\b(?:remix(?:es)?|live|versions?|covers?)\\b")) {
+        if (self.taste.never.count) { // what they never wanted, first
+            YTMUAskAnswer *so = self.answer;
+            NSUInteger had = so.done.count;
+            NSString *text = so.text;
+            [self allow:Without(t, @"\\s+(?:in|to|for)\\s+(?:my\\s+|new\\s+|all\\s+|the\\s+|every\\s+)*playlists?$")];
+            if (so.done.count > had) return YES;
+            so.text = text;
+        }
+        if (u.anyVersion) return [self say:@"New playlists already may have remixes and live versions."];
+        u.anyVersion = YES;
+        return [self did:@"New playlists: remixes and live versions too" on:YTMUAskSettings undo:^{ u.anyVersion = NO; }];
+    }
+    // How many are new to them.
+    if (Matches(t, @"\\bnew\\s+(?:songs?|music|ones|to\\s+me)\\b|\\bsongs?\\s+(?:that\\s+are\\s+)?new\\s+to\\s+me\\b")) {
+        double was = u.newShare, to = Group(FirstMatch(@"\\b(\\d{1,3})\\s*(?:%|percent)", t), 1, t).doubleValue / 100;
+        if (to <= 0 && Matches(t, @"\\bhalf\\b")) to = 0.5;
+        if (to <= 0 && Matches(t, @"\\bmore\\b")) to = was + 0.2;
+        if (to <= 0 && Matches(t, @"\\b(?:less|fewer)\\b")) to = was - 0.2;
+        if (to <= 0 && Matches(t, @"\\b(?:only|all|just)\\s+new\\b")) to = 1;
+        if (to <= 0) return NO;
+        u.newShare = lround(to * 100) / 100.0;
+        if (fabs(u.newShare - was) < 0.005) { u.newShare = was; return [self say:[NSString stringWithFormat:@"New playlists: %.0f%% new to you already.", was * 100]]; }
+        return [self did:[NSString stringWithFormat:@"New playlists: %.0f%% new to you", u.newShare * 100] on:YTMUAskSettings undo:^{ u.newShare = was; }];
+    }
+    // How many songs. Not "at most 2 songs by one artist": that's a rule.
+    NSInteger n = Group(FirstMatch(@"\\b(\\d{1,3})\\s+(?:songs?|tracks?)\\b", t), 1, t).integerValue;
+    if (!n || (Matches(t, @"\\b(?:by|artists?|from|no\\s+more|at\\s+(?:most|least)|max\\w*)\\b") && !Matches(t, @"\\bfrom\\s+now\\s+on\\b|\\bby\\s+default\\b"))) return NO;
+    NSInteger was = u.songs;
+    u.songs = n;
+    if (u.songs == was) return [self say:[NSString stringWithFormat:@"New playlists: %ld songs already.", (long)was]];
+    if (u.songs != n) [self say:u.songs < n ? @"100 is the most." : @"5 is the fewest."];
+    return [self did:[NSString stringWithFormat:@"New playlists: %ld songs", (long)u.songs] on:YTMUAskSettings undo:^{ u.songs = was; }];
 }
 
 // The switch some words are about.

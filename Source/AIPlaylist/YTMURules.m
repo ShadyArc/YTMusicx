@@ -56,6 +56,8 @@ static NSString *Tidied(NSString *s) {
     return self;
 }
 
+- (YTMUUsual *)usual { return [self.place personal:[YTMUUsual class]]; }
+
 #pragma mark - Kept
 
 - (NSString *)path { return [self.place pathFor:@"rules.json"]; }
@@ -299,6 +301,7 @@ static NSString *Pattern(NSString *word) {
     NSString *meant = [self meant:request];
     YTMUVibeQuery *q = [YTMUVibeInterpreter interpret:meant sources:sources usedAI:usedAI];
     if (![meant isEqualToString:request ?: @""]) q.typed = request;
+    [self.usual fill:q];
     return q;
 }
 
@@ -323,8 +326,8 @@ static BOOL Applies(YTMURule *r, YTMUVibeQuery *q) {
 static BOOL NamesMusic(YTMUVibeQuery *q) { return q.artists.count || q.seeds.count || q.favorites || q.forgotten; }
 
 - (YTMUVibeQuery *)followedBy:(YTMUVibeQuery *)query {
+    if (!query) return nil;
     NSArray<YTMURule *> *rules = self.rules;
-    if (!rules.count || !query) return query;
     YTMUVibeQuery *q = [query copy];
     BOOL open = !NamesMusic(query), sizes = query.maxSeconds || query.minSeconds;
     for (YTMURule *r in rules) {
@@ -348,6 +351,7 @@ static BOOL NamesMusic(YTMUVibeQuery *q) { return q.artists.count || q.seeds.cou
         if (a.themes.count && !query.themes.count) q.themes = a.themes;
         if (a.popularity.length && !query.popularity.length) q.popularity = a.popularity;
     }
+    [self.usual rule:q asked:query];
     return q;
 }
 

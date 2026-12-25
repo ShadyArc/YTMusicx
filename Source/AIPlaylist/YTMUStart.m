@@ -110,7 +110,7 @@ static NSUInteger Forgotten(NSArray<YTMUTrack *> *library, NSTimeInterval now) {
 - (YTMUVibeQuery *)query {
     YTMUVibeQuery *q = [YTMUVibeQuery defaultQuery];
     q.prompt = q.vibeText = @"";
-    if (self.songs) { q.count = self.songs.count; return q; }
+    if (self.songs) { q.count = self.songs.count; q.countSaid = YES; return q; }
     if (self.kind == YTMUStartForgotten) { q.prompt = @"songs I loved but haven't played for long"; q.forgotten = YES; return q; }
     NSString *artist = self.artists.firstObject;
     q.sources = YTMULibrarySourceBoth | YTMULibrarySourceEverywhere;

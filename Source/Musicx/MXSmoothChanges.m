@@ -17,6 +17,7 @@
 #import "../AIPlaylist/MusicModel/mx_change.h"
 #import "../AIPlaylist/MusicModel/mx_fade.h"
 #import "../AIPlaylist/YTMUListenLog.h"
+#import "../AIPlaylist/YTMUSongChanges.h"
 
 static const double kKeepSeconds = 55;     // how much of a song's end is kept
 static const double kMeasureSeconds = 20;  // how much of it is measured for silence
@@ -48,6 +49,8 @@ static const double kSameAgain = 0.25;     // the same song from its start for t
 static const double kOwnStop = 0.5;        // stopped while held and started again sooner than this: YouTube did it, not you
 static const double kStartShows = 0.05;    // a held start shows once YouTube's clock is this close to it
 static const double kAfterPause = 0.5;     // everything has to be back in place this long after a pause
+static const double kHearFrom = 35;        // "hear it now" goes this long before a song's end...
+static const double kHearUnknown = 45;     // ...or this long when its ending has to be heard first
 static const double kStepSeconds = 0.02;   // fade steps
 static const NSUInteger kMaxKept = 4000;   // buffers: about 80 s of opus
 static const int kMaxNotes = 1500;         // lines in the test log
@@ -199,6 +202,7 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     NSMapTable *_segments;       // renderer -> MXSegment loaded since YouTube was told to go on (weak keys)
     __weak AVSampleBufferRenderSynchronizer *_inSync; // the next song's
     NSString *_expectedId, *_incomingId; // the next song: as planned, as it is
+    NSString *_whyShort;         // why it's a short fade, in a few words for the screen; nil: no reason to give
     double _expectedHeard;       // how much of the planned one's start was heard, in seconds
 
     // YouTube's start of the next song, set to the moment it's due
@@ -295,6 +299,25 @@ static double LeadFrom(NSArray *latencies) {
     if (enabled) return;
     [[MXBeatListener shared] forget];
     dispatch_async(dispatch_get_main_queue(), ^{ [[self shared] finish:@"turned off"]; });
+}
+
++ (NSString *)hearNext { return [self isEnabled] ? [[self shared] hearNext] : @"Turn on smooth song changes first."; }
+
+- (NSString *)hearNext {
+    YTPlayerViewController *player;
+    double to;
+    @synchronized (self) {
+        player = _player;
+        if (!player || !_videoId || !isfinite(_songEnd)) return @"Play a song first, with another one after it.";
+        if (_songEnd > kLongestSong) return @"This one is too long to be a song, so it's left alone.";
+        if (_change != MXChangeNone) return nil; // it's changing right now
+        to = _songEnd - (_oldKnown || [[MXBeatStore shared] heard:NULL edge:MXSongEnding of:_videoId] ? kHearFrom : kHearUnknown);
+        if ([YTMUSongChanges shared].length == YTMUMixLong) to -= 5;
+    }
+    NSString *why = [self leaveAloneBecause];
+    if (why) return [NSString stringWithFormat:@"%@: those are left alone.", [[why substringToIndex:1].uppercaseString stringByAppendingString:[why substringFromIndex:1]]];
+    if (player.currentVideoMediaTime < to) [player seekToTime:to];
+    return nil;
 }
 
 + (BOOL)isOurs:(id)object { return object && objc_getAssociatedObject(object, &kOursKey) != nil; }
@@ -928,30 +951,41 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
 
 // Called locked.
 - (mx_change_facts)factsAt:(double)now {
-    return (mx_change_facts){
+    mx_change_facts facts = {
         .now = now, .started = _startedAt, .song_end = _songEnd <= kLongestSong ? _songEnd : 0,
         .sound_end = _soundEnd, .loud_end = _fadeEnd, .echo = _echo,
         .old = _oldKnown ? &_oldBeats.beats : NULL, .next = _nextKnown ? &_nextBeats.beats : NULL,
         .lead = _lead, .seek = _seekLead, .exact = [MXOpening isPossible] && !_holdsOff,
     };
+    [[YTMUSongChanges shared] choose:&facts from:_change == MXChangeNone ? _videoId : _leavingId to:_nextId];
+    return facts;
 }
 
 // Why these two songs get a short fade, for the test log. Called locked.
 - (NSString *)whyNoMix {
+    _whyShort = [[YTMUSongChanges shared] whyNoMixFrom:_change == MXChangeNone ? _videoId : _leavingId to:_nextId];
+    if (_whyShort) return [NSString stringWithFormat:@"chosen (%@)", _whyShort];
+    _whyShort = @"this iPhone can't time a mix";
     if (![MXOpening isPossible]) return @"this iOS can't start a song at an exact moment";
     if (_holdsOff) return @"starts aren't held any more";
+    _whyShort = @"the next song wasn't known in time";
     if (!_nextId) return @"which song comes next isn't known";
+    _whyShort = @"new to Musicx";
     if (!_oldKnown) return @"this song's ending wasn't heard before";
     if (!_nextKnown) return @"the next song wasn't heard before";
     const mx_song_beats *a = &_oldBeats.beats, *b = &_nextBeats.beats;
+    _whyShort = @"no steady beat";
     if (!a->beats || !b->beats) return @"one of them has no beat to go by";
     if (a->steady < MX_MIX_STEADY || b->steady < MX_MIX_STEADY || a->tight < MX_MIX_TIGHT || b->tight < MX_MIX_TIGHT)
         return [NSString stringWithFormat:@"the beat isn't sure enough (steady %.0f%% and %.0f%%, drums agree %.0f%% and %.0f%%)",
                 a->steady * 100, b->steady * 100, a->tight * 100, b->tight * 100];
     double most = MX_MIX_SPEED, speed = a->period / b->period, apart = MIN(MIN(fabs(speed - 1), fabs(speed * 2 - 1)), fabs(speed / 2 - 1));
+    _whyShort = @"speeds too far apart";
     if (apart > most) return [NSString stringWithFormat:@"their speeds don't match: %.1f and %.1f beats a minute", 60 / a->period, 60 / b->period];
     double quiet = (_soundEnd > 0 ? _soundEnd : _songEnd) - a->last_bar;
+    _whyShort = @"a long quiet ending";
     if (quiet > MX_MOST_CUT) return [NSString stringWithFormat:@"its quiet end of %.0f s is played", quiet];
+    _whyShort = @"no time for a mix";
     return @"there wasn't the room for a mix";
 }
 
@@ -970,6 +1004,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
     mx_change plan;
     double now, songEnd;
     NSString *videoId;
+    BOOL alone, silence;
     @synchronized (self) {
         if (!_armed || _settled) { _armed = NO; [self stopTimer]; return; }
         player = _player;
@@ -980,10 +1015,13 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
         songEnd = _songEnd;
         videoId = _videoId;
         mx_change_facts facts = [self factsAt:now];
+        alone = facts.alone;
+        silence = facts.keep_silence;
         plan = mx_change_plan(&facts);
     }
     if (plan.kind == MX_CHANGE_NONE) {
-        if (now > songEnd - kLastMoment) [self settle:@"playback started right by the end, or there was no time left"];
+        if (now > songEnd - kLastMoment) [self settle:alone ? @"you said it sounded wrong between these two" : silence ? @"the silence at its end is played, as chosen"
+                                              : @"playback started right by the end, or there was no time left"];
         return;
     }
     if (now < MIN(plan.take, plan.early)) return;
@@ -1506,13 +1544,23 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
     @synchronized (self) { if (_takes < kMostTakes) _settled = NO; }
 }
 
+// For the last few changes in Your Musicx. Called locked.
+- (void)remember:(mx_change)change to:(NSString *)next {
+    YTMUChangeKind how = change.kind == MX_CHANGE_MIX ? YTMUChangeMix : change.echo ? YTMUChangeEcho : YTMUChangeFade;
+    [[YTMUSongChanges shared] changedFrom:_leavingId named:MXProbeTitleOf(_leavingId) to:next named:MXProbeTitleOf(next)
+                                      how:how seconds:change.length why:how == YTMUChangeFade ? _whyShort : nil];
+}
+
 - (void)finish:(NSString *)why {
     MXEnding *ending;
     NSMutableArray *openings = [NSMutableArray array];
     @synchronized (self) {
         if (_change == MXChangeNone && _gain == 1) return;
         if (why) Note(why);
-        else if (_change == MXChangeFading) Note(@"done");
+        else if (_change == MXChangeFading) {
+            Note(@"done");
+            [self remember:_ending.change to:_incomingId ?: _expectedId];
+        }
         ending = _ending;
         _ending = nil;
         _change = MXChangeNone;

@@ -1306,6 +1306,7 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
 
     // "50 songs for a 3 hour drive" is 50 songs; "a 3 hour drive" fills three hours.
     NSInteger n = CountIn(parts.rest) ?: parts.count;
+    q.countSaid = n > 0;
     if (n) q.count = n;
     else if (parts.minutes) { q.minutes = parts.minutes; q.count = CountFor(parts.minutes); }
 
@@ -1794,6 +1795,7 @@ static YTMUVibeQuery *MergeInterpretation(YTMUVibeQuery *ai, YTMUVibeQuery *loca
     // How long, in which parts: what the rules found, or else what the AI did.
     NSInteger n = CountIn(t);
     BOOL counted = n || local.minutes || local.count != 25;
+    q.countSaid = local.countSaid || (!counted && HasCountCue(t));
     q.count = counted ? local.count : HasCountCue(t) ? ai.count : 25;
     q.minutes = counted ? local.minutes : HasCountCue(t) ? ai.minutes : 0;
     if (local.shares.count) q.shares = local.shares;
