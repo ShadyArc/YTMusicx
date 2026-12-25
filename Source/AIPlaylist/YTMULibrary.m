@@ -493,7 +493,7 @@ static NSError *AccountError(NSString *text) {
             self.analyzed = [store enrichedCountFor:library];
             [self postProgress];
             // Then listening, in the same order, once the details are in: it takes
-            // longer, and it waits for Wi-Fi.
+            // longer.
             if (![self shouldStopNow] && [YTMUFeatureStore canListen]) {
                 self.listening = YES;
                 self.listenStart = [NSDate timeIntervalSinceReferenceDate];

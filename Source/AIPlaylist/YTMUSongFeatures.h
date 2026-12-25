@@ -8,11 +8,11 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
     YTMULookupDetails  = 1 << 1, // Deezer: BPM and loudness (one more request per song)
     YTMULookupLyrics   = 1 << 2, // LRCLIB: lyrics, so language, mood and whether it has vocals
     YTMULookupGender   = 1 << 3, // MusicBrainz: whether the singer is a woman, a man or a group
-    YTMULookupSound    = 1 << 4, // the music model listens to Deezer's 30-second preview (Wi-Fi only)
+    YTMULookupSound    = 1 << 4, // the music model listens to Deezer's 30-second preview
     // With YTMULookupSound, for a playlist being made: listen only while the other lookups go
     // on; once they're done the run doesn't wait for it (songs not heard by then are left for later).
     YTMULookupSoundAlongside = 1 << 5,
-    // Its speed, measured on the same preview (Wi-Fi only). About as much work as the listening,
+    // Its speed, measured on the same preview. About as much work as the listening,
     // so only when it's asked for.
     YTMULookupSpeed    = 1 << 6,
     YTMULookupAll      = YTMULookupMetadata | YTMULookupDetails | YTMULookupLyrics,
@@ -129,7 +129,7 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 - (NSUInteger)countNeeding:(YTMULookup)lookups in:(NSArray<YTMUTrack *> *)tracks;
 - (NSUInteger)heardOrSettledCountFor:(NSArray<YTMUTrack *> *)tracks; // listening done: heard, nothing to hear, or given up on
 // Whether songs can be listened to: the model is in the bundle and the "Listen to
-// songs" switch is on. Listening itself also needs Wi-Fi.
+// songs" switch is on. Listening itself also needs a connection, whichever it is.
 + (BOOL)canListen;
 // Like enrich:...each:, but a song whose lookup got no answer (a service busy, a
 // download that timed out) is tried again in the same run, after a short wait, while

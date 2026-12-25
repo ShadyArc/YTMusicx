@@ -29,7 +29,7 @@ extern NSString *const YTMULibraryProgressNotification;
 - (NSString *)loadingText;  // while fetching for someone who waits, e.g. "Reading your music… 300 liked", else nil
 
 // Looks up every song not looked up yet, most played first, then has the music
-// model listen to them (on Wi-Fi, when listening is on). Stops when the app goes to
+// model listen to them (when listening is on). Stops when the app goes to
 // the background.
 - (void)analyzeInBackground;
 - (BOOL)isAnalyzing;

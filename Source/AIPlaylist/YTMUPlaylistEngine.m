@@ -2492,8 +2492,8 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
     list[index] = it;
 }
 
-// Measures the real speed of songs it isn't known of, for the order: heard in their previews, so
-// on Wi-Fi only, and for `seconds` at most (the library's analysis does the rest in time).
+// Measures the real speed of songs it isn't known of, for the order: heard in their previews,
+// for `seconds` at most (the library's analysis does the rest in time).
 - (void)measureSpeeds:(NSArray<YTMUPlaylistItem *> *)items seconds:(NSTimeInterval)seconds progress:(YTMUProgress)progress from:(double)a to:(double)b {
     if (![YTMUFeatureStore canListen]) return;
     NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];

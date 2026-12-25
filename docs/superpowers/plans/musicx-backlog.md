@@ -132,7 +132,7 @@ Plan, in layers:
    titles ("feat.", "Remastered", "Official Video") before accepting a match. Keep
    the ISRC, Deezer's popularity rank (for "hits" vs "deep cuts") and the
    30-second preview link from the same Deezer reply.
-2. **Listen to each song's preview.** Wi-Fi only, analyzed and thrown away, up to
+2. **Listen to each song's preview.** On any connection, analyzed and thrown away, up to
    about 0.5 MB a song (about 1.2 GB once for 2,500 songs, then only new songs).
    - On the phone, no key: the music model in 6a (style, moods, themes,
      danceability, vocals, a sound fingerprint), plus measured tempo and loudness.
@@ -200,7 +200,7 @@ BPM). Measure it with plain code where Deezer has no BPM.
 
 **Data use.** The model is one fixed download, or it ships inside the tweak. The
 previews grow with the library: about 0.5 MB a song, once (about 250 MB for 500
-songs), Wi-Fi only, with nothing kept; after that only new songs. To keep it down:
+songs), on any connection (owner's choice, 2026-12-25), with nothing kept; after that only new songs. To keep it down:
 
 - show the estimate and ask before the first run; a switch turns listening off;
 - most-played songs first (section 7), so stopping early still covers what matters;
@@ -540,7 +540,7 @@ Similar songs next to each other in a playlist would raise that a lot.
      the test log says how far off the quick listen was.
    - YouTube gave the copy 6 of 6 times on the phone, about 0.5 MB each. If it says no, the first
      change is a short fade, as before. It's fetched on any connection: Wi-Fi, mobile data and Low
-     Data Mode (owner's choice, 2026-12-23). The music model's previews stay Wi-Fi only.
+     Data Mode (owner's choice, 2026-12-23). The music model's previews too, since 2026-12-25.
    - Owner to choose: repeating the old song's last bars under the mix would allow it until about
      6 to 7 s before the end, but the repeat may be heard. Samples made; built only if it's liked.
    - **Beat to beat over an echo, and openings with a break in them. Built and seen on a phone

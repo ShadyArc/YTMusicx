@@ -133,11 +133,13 @@ static id GetJSON(NSString *urlString, NSTimeInterval paceInterval, NSInteger *s
 typedef NS_ENUM(NSInteger, YTMUAnswer) {
     YTMUAnswered,  // including "nothing found"
     YTMUNoAnswer,  // a timeout, or a service that's down or too busy: try this song again later
+    YTMUDropped,   // the connection dropped, as when going from Wi-Fi to mobile data: again in a moment, not the song's fault
     YTMUOffline,   // no network at all: try again later, and look nothing more up this run
 };
 static YTMUAnswer AnswerFor(NSInteger status) {
     if (status <= 0) {
-        NSArray *offline = @[@(NSURLErrorNotConnectedToInternet), @(NSURLErrorNetworkConnectionLost), @(NSURLErrorDataNotAllowed),
+        if (status == NSURLErrorNetworkConnectionLost) return YTMUDropped;
+        NSArray *offline = @[@(NSURLErrorNotConnectedToInternet), @(NSURLErrorDataNotAllowed),
                              @(NSURLErrorInternationalRoamingOff), @(NSURLErrorCallIsActive)];
         return [offline containsObject:@(status)] ? YTMUOffline : YTMUNoAnswer;
     }
@@ -810,10 +812,10 @@ static id DeezerJSON(NSString *url, YTMUAnswer *answer) {
 typedef NS_ENUM(NSInteger, YTMUListened) {
     YTMUListenedDone,       // listened to, a failed try counted, or nothing to listen to
     YTMUListenedLater,      // not this time (no model, or told to stop): nothing counted
-    YTMUListenedNoNetwork,  // no Wi-Fi (or Deezer can't be reached): nothing counted, no more this run
+    YTMUListenedNoNetwork,  // no connection (or Deezer can't be reached): nothing counted, no more for now
 };
 
-// A Deezer lookup with no answer: not this time; with no network, no more listening this run.
+// A Deezer lookup with no answer: not this time; with no network, no more listening for now.
 static YTMUListened ListenedFor(YTMUAnswer answer) {
     return answer == YTMUOffline ? YTMUListenedNoNetwork : YTMUListenedLater;
 }
@@ -838,22 +840,19 @@ static BOOL TrackIsOff(NSDictionary *track, YTMUSongFeatures *f) {
     return ![VersionWords([NSString stringWithFormat:@"%@ %@", decor, tv]) isEqualToString:f.version];
 }
 
-// Previews come over Wi-Fi only: not cellular, not a hotspot, not in Low Data Mode.
+// Previews come over any connection: Wi-Fi, mobile data, a hotspot, Low Data Mode (the owner's choice).
 static NSURLSession *PreviewSession(void) {
     static NSURLSession *session; static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
-        cfg.allowsCellularAccess = NO;
-        cfg.allowsExpensiveNetworkAccess = NO;
-        cfg.allowsConstrainedNetworkAccess = NO;
         cfg.timeoutIntervalForRequest = 20;
         session = [NSURLSession sessionWithConfiguration:cfg];
     });
     return session;
 }
 
-// The preview's bytes, or nil; *offline says whether that was for want of a usable
-// network (Wi-Fi), which isn't the song's fault.
+// The preview's bytes, or nil; *offline says whether that was for want of a
+// connection, which isn't the song's fault.
 static NSData *DownloadPreview(NSString *link, BOOL *offline) {
     *offline = NO;
     NSURL *url = [NSURL URLWithString:link];
@@ -901,8 +900,8 @@ static void NoteTiming(NSString *line) {
 }
 
 // The music model listens to the song's 30-second Deezer preview, and the beat finder
-// measures its speed there, whichever is asked for. The preview is downloaded on Wi-Fi
-// only and deleted once it's been listened to.
+// measures its speed there, whichever is asked for. The preview is
+// deleted once it's been listened to.
 - (YTMUListened)lookUpSound:(YTMUSongFeatures *)f lookups:(YTMULookup)lookups shouldStop:(BOOL (^)(void))shouldStop {
     // No model, or "Listen to songs" turned off (also while a run is listening): nothing is downloaded.
     if (![YTMUFeatureStore canListen]) return YTMUListenedLater;
@@ -1074,7 +1073,7 @@ static void NoteTiming(NSString *line) {
 
     __block NSUInteger done = 0;
     __block BOOL returned = NO; // the caller has moved on: no more progress calls
-    __block BOOL offline = NO;  // a preview couldn't be downloaded for want of Wi-Fi: no more listening this run
+    __block BOOL offline = NO;  // a preview couldn't be downloaded for want of a connection: no more listening in this go
     __block BOOL noNetwork = NO; // a lookup found no network at all: nothing more is looked up this run
     NSObject *lock = [NSObject new];
     NSOperationQueue *queue = [NSOperationQueue new];

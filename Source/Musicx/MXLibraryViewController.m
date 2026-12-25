@@ -254,7 +254,7 @@ static UIView *SongRow(YTMUSongFeatures *f) {
     self.tempoCard = [[MXLibraryCard alloc] initWithTitle:@"TEMPO" symbol:@"speedometer"];
     self.languagesCard = [[MXLibraryCard alloc] initWithTitle:@"LANGUAGES" symbol:@"globe"];
     self.factsCard = [[MXLibraryCard alloc] initWithTitle:@"GOOD TO KNOW" symbol:@"lightbulb"];
-    self.footnote = Text(@"Details come from free song databases (Deezer and LRCLIB). Style and sound come from a music model on your phone that listens to each song's 30-second preview on Wi-Fi. Mood and style are estimates, so a few songs may be off.",
+    self.footnote = Text(@"Details come from free song databases (Deezer and LRCLIB). Style and sound come from a music model on your phone that listens to each song's 30-second preview. Mood and style are estimates, so a few songs may be off.",
                          [MXDream rounded:13 weight:UIFontWeightRegular], MXDream.tertiaryText);
     self.footnote.hidden = YES;
 
@@ -384,7 +384,7 @@ static UIView *SongRow(YTMUSongFeatures *f) {
         NSString *keepOpen = [YTMULibrary autoAnalyze] ? @"It carries on while music plays, even from the home screen. Otherwise it pauses when you leave and carries on when you're back."
                                                        : @"It carries on while music plays, even from the home screen. Otherwise it stops when you leave.";
         if (library.isListening)
-            return [NSString stringWithFormat:@"The music model is listening on Wi-Fi · %@ heard, most played first · %@. %@", heard, left ?: @"working out how long it takes", keepOpen];
+            return [NSString stringWithFormat:@"The music model is listening · %@ heard, most played first · %@. %@", heard, left ?: @"working out how long it takes", keepOpen];
         if (library.isMeasuring)
             return [NSString stringWithFormat:@"Every song is analyzed. Now measuring how fast each one is, so songs that mix well play next to each other · %@. %@", left ?: @"working out how long it takes", keepOpen];
         return [NSString stringWithFormat:@"Analyzing · %@. %@", left ?: @"working out how long it takes", keepOpen];
@@ -399,12 +399,12 @@ static UIView *SongRow(YTMUSongFeatures *f) {
     }
     if (stage == YTMULibraryStageListening)
         return [NSString stringWithFormat:@"Every song's details are in. The music model has heard %@ so far. %@", heard,
-                [YTMULibrary autoAnalyze] ? @"It carries on by itself on Wi-Fi next time YouTube Music opens, or carry on now." : @"Carry on whenever you like, on Wi-Fi."];
+                [YTMULibrary autoAnalyze] ? @"It carries on by itself next time YouTube Music opens, or carry on now." : @"Carry on whenever you like."];
     if (library.totalCount && library.analyzedCount)
         return [YTMULibrary autoAnalyze] ? @"Paused · it carries on by itself next time YouTube Music opens, or carry on now."
                                          : @"Paused · carry on whenever you like.";
     NSString *intro = @"Not analyzed yet. It's needed for good results: Musicx AI then knows the tempo, genre, mood, year and language of every song you like or play, not just its title. It takes a few minutes, longer for a big library, while the app is open.";
-    return [YTMUFeatureStore canListen] ? [intro stringByAppendingString:@" On Wi-Fi, a music model on your phone then listens to each song's 30-second preview to hear its style and mood."] : intro;
+    return [YTMUFeatureStore canListen] ? [intro stringByAppendingString:@" A music model on your phone then listens to each song's 30-second preview, about 0.5 MB each, to hear its style and mood."] : intro;
 }
 
 - (void)refresh {

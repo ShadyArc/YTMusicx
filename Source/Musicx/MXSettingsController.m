@@ -386,7 +386,7 @@ static void Choice(MXSheet *sheet, NSString *name, NSString *note, NSString *sym
     [self showLibrary];
     [self line:@"arrow.clockwise" title:@"Keep analyzing when the app is open" note:@"Also on the home or lock screen while music plays" on:[YTMULibrary autoAnalyze] toggled:@selector(autoAnalyzeSwitched:)];
     if ([[YTMUSoundModel shared] isAvailable])
-        [self line:[UIImage systemImageNamed:@"ear"] ? @"ear" : @"waveform" title:@"Listen to songs" note:@"On Wi-Fi, a 30-second preview of each, about 0.5 MB" on:!MXPrefBool(MXSoundListenOffKey) toggled:@selector(soundListenSwitched:)];
+        [self line:[UIImage systemImageNamed:@"ear"] ? @"ear" : @"waveform" title:@"Listen to songs" note:@"A 30-second preview of each, about 0.5 MB, on Wi-Fi or mobile data" on:!MXPrefBool(MXSoundListenOffKey) toggled:@selector(soundListenSwitched:)];
     [self say:@"Needed for good results: Musicx looks up the tempo, genre, mood, year and language of every song you like or play, so playlists use real details instead of song titles." color:MXDream.secondaryText];
     if ([[YTMUSoundModel shared] isAvailable])
         [self say:@"Listening is done by a music model on your phone. It hears each song's style, mood and voice, most played first, and deletes the preview right after." color:MXDream.secondaryText];
