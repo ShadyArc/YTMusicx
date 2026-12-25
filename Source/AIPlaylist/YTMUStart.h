@@ -10,7 +10,12 @@ typedef NS_ENUM(NSInteger, YTMUStartKind) {
     YTMUStartBest, YTMUStartAlike, YTMUStartBlend,                                       // from an artist
     YTMUStartSong,                                                                       // like one song
     YTMUStartThese,                                                                      // songs they looked up
+    YTMUStartPlaylist,                                                                   // one of their own playlists
 };
+
+// What to make of a playlist of theirs: open it as it is, put more songs in, others that feel the same, or
+// the same songs in an order that mixes.
+typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTwin, YTMUFromOrder };
 
 @interface YTMUStart : NSObject
 @property (nonatomic, readonly) YTMUStartKind kind;
@@ -30,4 +35,12 @@ typedef NS_ENUM(NSInteger, YTMUStartKind) {
 + (YTMUStart *)alike:(NSString *)artist;
 + (YTMUStart *)likeSong:(YTMUTrack *)song;
 + (YTMUStart *)blendOf:(NSString *)artist with:(NSString *)other;
++ (YTMUStart *)playlist:(NSString *)name songs:(NSArray<YTMUTrack *> *)songs act:(YTMUFromAct)act more:(NSUInteger)more; // nil without songs
+@property (nonatomic, readonly) YTMUFromAct act;  // of YTMUStartPlaylist
+@property (nonatomic, readonly) NSUInteger more;  // songs to put in, for YTMUFromGrow
+@property (nonatomic, copy, readonly) NSString *playlist; // its name
+
+// "Songs like this one", "same vibe as what's playing": with that song's name in it. As it is when it isn't
+// about the song that's playing; `about` says whether it is, also when nothing plays.
++ (NSString *)words:(NSString *)words playing:(YTMUTrack *)song about:(BOOL *)about;
 @end

@@ -105,6 +105,7 @@ static NSArray<NSDictionary *> *Parts(id v) {
         if (Num(p[@"known"], 0) > 0) d[@"known"] = @YES;
         if (Num(p[@"minutes"], 0) > 0) d[@"minutes"] = @((NSInteger)Num(p[@"minutes"], 0));
         d[@"text"] = Str(p[@"text"], @"");
+        if (Str(p[@"name"], nil)) d[@"name"] = p[@"name"];
         double share = MAX(0, Num(p[@"share"], 0));
         d[@"share"] = @(share);
         sum += share;
@@ -145,7 +146,7 @@ static NSArray<NSDictionary *> *Parts(id v) {
     q.yearTo = (NSInteger)Num(d[@"year_to"], 0);
     q.allowExplicit = [d[@"allow_explicit"] isKindOfClass:[NSNumber class]] ? [d[@"allow_explicit"] boolValue] : YES;
     q.onlyThat = Num(d[@"only_that"], 0) > 0;
-    q.count = (NSUInteger)MAX(1, MIN(100, Num(d[@"count"], 25)));
+    q.count = (NSUInteger)MAX(1, MIN(5000, Num(d[@"count"], 25))); // as many as a playlist can have; a new one gets 100 at most
     q.arc = Str(d[@"arc"], @"steady").lowercaseString;
     q.discovery = MAX(0, MIN(1, Num(d[@"discovery"], 0)));
     q.favorites = [d[@"favorites"] isKindOfClass:[NSNumber class]] && [d[@"favorites"] boolValue];

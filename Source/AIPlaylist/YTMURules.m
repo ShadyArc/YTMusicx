@@ -328,8 +328,10 @@ static NSString *Pattern(NSString *word) {
     if (!hand.any) return query;
     YTMUVibeQuery *q = [hand over:query];
     if (query.newAsked && !q.newAsked) { // the words brought songs from everywhere in: back to what they picked
-        q.sources = sources;
-        q.discovery = sources & YTMULibrarySourceEverywhere ? self.usual.newShare : 0;
+        BOOL only = sources == YTMULibrarySourceEverywhere;
+        q.sources = only ? sources | YTMULibrarySourceBoth : sources;
+        q.discovery = only ? 1 : sources & YTMULibrarySourceEverywhere ? self.usual.newShare : 0;
+        q.newAsked = only;
     }
     if (!q.said.length) { // only chips: those are what they said
         NSMutableArray *all = [NSMutableArray array];

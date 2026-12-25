@@ -452,7 +452,7 @@ static BOOL MeansTheirs(NSString *t) {
 static void ResolveSources(YTMUVibeQuery *q, NSUInteger picked, NSString *t) {
     NSUInteger lib = picked & YTMULibrarySourceBoth;
     if (!lib) lib = YTMULibrarySourceBoth;
-    BOOL everywhere = (picked & YTMULibrarySourceEverywhere) != 0;
+    BOOL everywhere = (picked & YTMULibrarySourceEverywhere) != 0, newOnly = picked == YTMULibrarySourceEverywhere;
     BOOL liked = Matches(t, kLikedWords), history = Matches(t, kHistoryWords);
     if (liked && !history) lib = YTMULibrarySourceLiked;
     else if (history && !liked) lib = YTMULibrarySourceHistory;
@@ -463,6 +463,7 @@ static void ResolveSources(YTMUVibeQuery *q, NSUInteger picked, NSString *t) {
     for (NSDictionary *p in q.shares) if ([p[@"new"] boolValue]) fresh += [p[@"share"] doubleValue];
     if (fresh > 0) { q.sources = lib | YTMULibrarySourceEverywhere; q.discovery = fresh; q.newAsked = YES; return; }
     if (!OnlyMine(t) && !q.forgotten && OnlyNew(t)) { q.sources = lib | YTMULibrarySourceEverywhere; q.discovery = 1; q.newAsked = YES; return; }
+    if (newOnly && !OnlyMine(t) && !q.forgotten && !q.favorites && !((liked || history) && MeansTheirs(t))) { q.sources = lib | YTMULibrarySourceEverywhere; q.discovery = 1; q.newAsked = YES; return; }
     if (OnlyMine(t)) everywhere = NO;
     else if (wantsNew) everywhere = YES;
     else if ((liked || history) && MeansTheirs(t)) everywhere = NO;
@@ -1478,16 +1479,19 @@ static BOOL NoFeeling(NSString *text, NSArray<NSString *> *titles) {
     double e = q.energy < 0 ? 0.5 : q.energy;
     NSInteger livelier = 0, brighter = 0;
     [YTMUListEdits shiftIn:t energy:&livelier valence:&brighter];
+    // "Much calmer", "a bit happier".
+    double step = Matches(t, @"\\b(?:much|way|(?:a\\s+)?lot|lots|far|super|really|really\\s+really|totally|completely)\\s+(?:more\\s+|less\\s+)?(?!too\\b)\\p{L}") ? 0.35
+                : Matches(t, @"\\b(?:(?:a|just\\s+a|a\\s+tiny|a\\s+little)\\s+(?:bit|little|touch|tad)|slightly|tiny\\s+bit)\\b") ? 0.12 : 0.2;
     if (livelier > 0) {
-        q.energy = Clamp01(e + 0.2); if (q.maxEnergy >= 0) q.maxEnergy = Clamp01(q.maxEnergy + 0.2);
+        q.energy = Clamp01(e + step); if (q.maxEnergy >= 0) q.maxEnergy = Clamp01(q.maxEnergy + step);
         q.maxTempo = 0; [said addObject:@"more upbeat"];
     } else if (livelier < 0) {
-        q.energy = Clamp01(e - 0.2); q.minTempo = 0; [said addObject:@"calmer"];
+        q.energy = Clamp01(e - step); q.minTempo = 0; [said addObject:@"calmer"];
     }
     if (brighter > 0) {
-        q.valence = Clamp01((q.valence < 0 ? 0.5 : q.valence) + 0.2); q.minValence = 0.4; [said addObject:@"happier"];
+        q.valence = Clamp01((q.valence < 0 ? 0.5 : q.valence) + step); q.minValence = 0.4; [said addObject:@"happier"];
     } else if (brighter < 0) {
-        q.valence = Clamp01((q.valence < 0 ? 0.5 : q.valence) - 0.2); q.minValence = -1; [said addObject:@"moodier"];
+        q.valence = Clamp01((q.valence < 0 ? 0.5 : q.valence) - step); q.minValence = -1; [said addObject:@"moodier"];
     }
 
     // "Nothing over 5 minutes".
@@ -1719,6 +1723,7 @@ static NSString *JSONText(id obj) {
 // The AI's parameters as the engine knows them: styles and kinds of recordings by our names, the rest left out.
 static YTMUVibeQuery *AIQuery(NSDictionary *d) {
     YTMUVibeQuery *q = [YTMUVibeQuery queryWithDictionary:d];
+    q.count = MIN((NSUInteger)100, q.count);
     NSArray *(^known)(NSArray *, NSArray **) = ^(NSArray *names, NSArray **genres) {
         NSArray *styles = @[];
         for (NSString *n in names) for (YTMUStyle *s in [YTMUVocabulary stylesAskedIn:[NSString stringWithFormat:@" %@ ", n] rest:NULL]) {

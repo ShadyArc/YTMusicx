@@ -958,8 +958,57 @@ static BOOL gSongsFilterRejected = NO;
     return [self post:@"playlist/delete" body:@{@"playlistId": playlistId} error:error] != nil;
 }
 
+static NSString *YTMUTokenIn(NSDictionary *d) {
+    id command = d[@"continuationCommand"], next = d[@"nextContinuationData"];
+    id token = [command isKindOfClass:[NSDictionary class]] ? command[@"token"] : [next isKindOfClass:[NSDictionary class]] ? next[@"continuation"] : nil;
+    return [token isKindOfClass:[NSString class]] && [token length] ? token : nil;
+}
+
+// Where a list goes on.
+static void YTMUCollectTokens(id node, NSMutableArray<NSString *> *tokens, int depth) {
+    if (depth > 40) return;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        NSString *token = YTMUTokenIn(node);
+        if (token) [tokens addObject:token];
+        for (id v in [node allValues]) YTMUCollectTokens(v, tokens, depth + 1);
+    } else if ([node isKindOfClass:[NSArray class]]) for (id v in node) YTMUCollectTokens(v, tokens, depth + 1);
+}
+
+// The entries of a list, repeated ones too, and where it goes on.
+static void YTMUCollectEntries(id node, NSMutableArray<NSDictionary *> *entries, NSMutableArray<NSString *> *tokens, int depth) {
+    if (depth > 40) return;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        NSString *token = YTMUTokenIn(node);
+        if (token) [tokens addObject:token];
+        for (NSString *key in node) {
+            id v = node[key];
+            if ([key hasSuffix:@"ItemRenderer"] && ![key hasPrefix:@"continuation"] && [v isKindOfClass:[NSDictionary class]]) [entries addObject:v];
+            else YTMUCollectEntries(v, entries, tokens, depth + 1);
+        }
+    } else if ([node isKindOfClass:[NSArray class]]) for (id v in node) YTMUCollectEntries(v, entries, tokens, depth + 1);
+}
+
 static NSString *const kPreviewPlaylistKey = @"MXPreviewPlaylistId";
 static NSString *const kMadePlaylistsKey = @"MXMadePlaylistIds";
+
+static NSString *YTMULargestPicture(id node, int depth) {
+    if (depth > 12) return nil;
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        id thumbs = node[@"thumbnails"];
+        if ([thumbs isKindOfClass:[NSArray class]]) {
+            NSString *best = nil;
+            double width = -1;
+            for (NSDictionary *t in thumbs) {
+                if (![t isKindOfClass:[NSDictionary class]] || ![t[@"url"] isKindOfClass:[NSString class]]) continue;
+                double w = [t[@"width"] respondsToSelector:@selector(doubleValue)] ? [t[@"width"] doubleValue] : 0;
+                if (w >= width) { width = w; best = t[@"url"]; }
+            }
+            if (best.length) return [best hasPrefix:@"//"] ? [@"https:" stringByAppendingString:best] : best;
+        }
+        for (id v in [node allValues]) { NSString *s = YTMULargestPicture(v, depth + 1); if (s) return s; }
+    } else if ([node isKindOfClass:[NSArray class]]) for (id v in node) { NSString *s = YTMULargestPicture(v, depth + 1); if (s) return s; }
+    return nil;
+}
 
 static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *seen, NSSet *skip, int depth) {
     if (depth > 40) return;
@@ -976,7 +1025,17 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
                 if (title.length && pid.length && ![pid isEqualToString:@"LM"] && ![pid isEqualToString:@"SE"] &&
                     ![skip containsObject:pid] && ![seen containsObject:pid]) {
                     [seen addObject:pid];
-                    [out addObject:@{@"title": title, @"id": pid}];
+                    NSMutableDictionary *list = [@{@"title": title, @"id": pid} mutableCopy];
+                    // "62 songs", in the line under it.
+                    [texts removeAllObjects];
+                    YTMUCollectTexts(v[@"subtitle"], texts, 0);
+                    for (NSString *t in texts) {
+                        NSRange r = [t rangeOfString:@"^\\s*\\d[\\d.,]* (?:songs?|tracks?)\\b" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch];
+                        if (r.location != NSNotFound) list[@"songs"] = @([[[t substringWithRange:r] componentsSeparatedByCharactersInSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]] componentsJoinedByString:@""].integerValue);
+                    }
+                    NSString *picture = YTMULargestPicture(v, 0);
+                    if (picture) list[@"picture"] = picture;
+                    [out addObject:list];
                 }
                 continue;
             }
@@ -991,6 +1050,49 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
     NSMutableArray *out = [NSMutableArray array];
     YTMUCollectPlaylists(page, out, [NSMutableSet set], skip ?: [NSSet set], 0);
     return out;
+}
+
++ (NSArray<NSDictionary<NSString *, id> *> *)theirPlaylists:(NSError **)error {
+    NSString *preview = [[YTMUAccount shared].place settingFor:kPreviewPlaylistKey];
+    NSMutableSet *seen = [NSMutableSet set], *used = [NSMutableSet set], *skip = [NSMutableSet setWithObjects:preview, nil];
+    NSMutableArray *out = [NSMutableArray array];
+    NSString *token = nil;
+    for (int p = 0; p < 20; p++) {
+        NSDictionary *reply = [self post:@"browse" body:token ? @{@"continuation": token} : @{@"browseId": @"FEmusic_liked_playlists"} error:p ? NULL : error];
+        if (!reply && !p) return nil;
+        YTMUCollectPlaylists(reply, out, seen, skip, 0);
+        NSMutableArray<NSString *> *tokens = [NSMutableArray array];
+        YTMUCollectTokens(reply, tokens, 0);
+        token = nil;
+        for (NSString *t in tokens) if (![used containsObject:t]) { token = t; break; }
+        if (!token) break;
+        [used addObject:token];
+    }
+    return [out filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"title != %@", @"Musicx preview"]];
+}
+
++ (NSArray<YTMUTrack *> *)songsOfPlaylist:(NSString *)playlistId page:(void (^)(NSUInteger count))page error:(NSError **)error {
+    NSMutableArray<YTMUTrack *> *songs = [NSMutableArray array];
+    NSMutableSet *used = [NSMutableSet set];
+    NSString *token = nil;
+    BOOL known = NO; // whether its entries have ids of their own; the suggestions after them have none
+    for (int p = 0; p < 40 && songs.count < 1000; p++) {
+        NSDictionary *reply = [self post:@"browse" body:token ? @{@"continuation": token} : @{@"browseId": [@"VL" stringByAppendingString:playlistId ?: @""]} error:p ? NULL : error];
+        if (!reply && !p) return nil;
+        NSMutableArray<NSDictionary *> *entries = [NSMutableArray array], *own = [NSMutableArray array];
+        NSMutableArray<NSString *> *tokens = [NSMutableArray array];
+        YTMUCollectEntries(reply, entries, tokens, 0);
+        for (NSDictionary *e in entries) if (YTMUFirstString(e, @"playlistSetVideoId", 0)) [own addObject:e];
+        if (own.count) known = YES;
+        if (known) entries = own;
+        for (NSDictionary *e in entries) { YTMUTrack *t = YTMUTrackFromRenderer(e, nil); if (t) [songs addObject:t]; }
+        if (page && entries.count) page(songs.count);
+        token = nil;
+        for (NSString *t in tokens) if (![used containsObject:t]) { token = t; break; }
+        if (!token || !entries.count) break;
+        [used addObject:token];
+    }
+    return songs;
 }
 
 + (void)noteMadePlaylist:(NSString *)playlistId in:(YTMUAccountPlace *)place {

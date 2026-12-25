@@ -8,6 +8,9 @@ static const NSUInteger kLeast = 5, kMost = 30; // songs of one
 @property (nonatomic, copy, readwrite) NSString *name, *note, *title, *words;
 @property (nonatomic, copy, readwrite) NSArray<YTMUTrack *> *songs;
 @property (nonatomic, readwrite) YTMUDayPart dayPart;
+@property (nonatomic, readwrite) YTMUFromAct act;
+@property (nonatomic, readwrite) NSUInteger more;
+@property (nonatomic, copy, readwrite) NSString *playlist;
 @property (nonatomic, copy) NSArray<NSString *> *artists; // or the song, for YTMUStartSong
 @end
 
@@ -96,7 +99,8 @@ static NSUInteger Forgotten(NSArray<YTMUTrack *> *library, NSTimeInterval now) {
     [YTMUSongCopies decorationsOf:song.title artist:song.artist base:&title]; // without "(Official Video)"
     if (!title.length) title = song.title ?: @"";
     YTMUStart *s = [self kind:YTMUStartSong name:@"Songs like this one" note:nil title:[@"Like " stringByAppendingString:title]];
-    s.artists = @[song.artist.length ? [NSString stringWithFormat:@"%@ by %@", title, song.artist] : title];
+    NSString *by = [song.artist componentsSeparatedByString:@" · "].firstObject; // without the album
+    s.artists = @[by.length ? [NSString stringWithFormat:@"%@ by %@", title, by] : title];
     s.words = [@"songs like " stringByAppendingString:s.artists.firstObject];
     return s;
 }
@@ -107,9 +111,41 @@ static NSUInteger Forgotten(NSArray<YTMUTrack *> *library, NSTimeInterval now) {
     return s;
 }
 
++ (YTMUStart *)playlist:(NSString *)name songs:(NSArray<YTMUTrack *> *)songs act:(YTMUFromAct)act more:(NSUInteger)more {
+    if (!songs.count) return nil;
+    YTMUStart *s = [self kind:YTMUStartPlaylist name:name note:nil title:act == YTMUFromTwin ? [name stringByAppendingString:@", the twin"] : name];
+    s.songs = songs; s.act = act; s.more = more; s.playlist = name;
+    return s;
+}
+
+// "Like this", "same vibe as the song that's playing now", "goes with what I'm listening to".
+static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|similar\\s+to|based\\s+(?:on|off)|inspired\\s+by|goes?\\s+(?:well\\s+)?with|same\\s+(?:\\w+\\s+)?(?:vibe|feel|feeling|mood|energy|style|kind|sound)\\s+as)\\s+"
+    @"(?:this\\s+(?:one|song|track|tune|music)|this(?=\\s*(?:$|[.,;!?]|(?:but|only|and|please|with|for|from|except|without)\\b))"
+    @"|(?:the|this)\\s+(?:(?:song|track|one|tune|music)\\s+)?(?:(?:that\\s+is|that'?s|which\\s+is|i'?m|i\\s+am)\\s+)?(?:(?:right\\s+)?now\\s+|currently\\s+)?(?:playing|listening\\s+to|on)(?!\\s+(?:cards|games?|a\\s+lot))(?:\\s+(?:right\\s+)?now|\\s+at\\s+the\\s+moment)?"
+    @"|what(?:'?s|\\s+is|\\s+i'?m|\\s+i\\s+am)\\s+(?:(?:right\\s+)?now\\s+|currently\\s+)?(?:playing|listening\\s+to|on)(?!\\s+(?:a\\s+lot|lately|recently|most))(?:\\s+(?:right\\s+)?now|\\s+at\\s+the\\s+moment)?"
+    @"|the\\s+current\\s+(?:song|track|one))(?!\\w)(?!\\s*:)";
+
++ (NSString *)words:(NSString *)words playing:(YTMUTrack *)song about:(BOOL *)about {
+    NSString *text = [words ?: @"" stringByReplacingOccurrencesOfString:@"\u2019" withString:@"'"];
+    NSRange at = [text rangeOfString:kLikeIt options:NSRegularExpressionSearch | NSCaseInsensitiveSearch];
+    if (about) *about = at.location != NSNotFound;
+    if (at.location == NSNotFound || !song) return words;
+    NSString *like = [@"like " stringByAppendingString:[YTMUStart likeSong:song].artists.firstObject];
+    return [text stringByReplacingCharactersInRange:at withString:like];
+}
+
 - (YTMUVibeQuery *)query {
     YTMUVibeQuery *q = [YTMUVibeQuery defaultQuery];
     q.prompt = q.vibeText = @"";
+    if (self.kind == YTMUStartPlaylist) {
+        q.prompt = [@"songs like " stringByAppendingString:self.playlist];
+        q.seeds = @[self.playlist];
+        q.count = self.act == YTMUFromTwin ? MIN((NSUInteger)100, self.songs.count) : self.songs.count;
+        q.countSaid = YES;
+        q.sources = YTMULibrarySourceBoth | YTMULibrarySourceEverywhere;
+        q.discovery = 0.5;
+        return q;
+    }
     if (self.songs) { q.count = self.songs.count; q.countSaid = YES; return q; }
     if (self.kind == YTMUStartForgotten) { q.prompt = @"songs I loved but haven't played for long"; q.forgotten = YES; return q; }
     NSString *artist = self.artists.firstObject;

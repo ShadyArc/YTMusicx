@@ -4,6 +4,7 @@
 #import "YTMUVibeQuery.h"
 #import "YTMUVibeInterpreter.h"
 #import "YTMUListEdits.h"
+#import "YTMUStart.h"
 
 // What is happening and how far along it is, for someone waiting. fraction is
 // 0...1 of the engine's own work. Called on a background thread.
@@ -64,6 +65,10 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 // A list of exactly these songs, but for what they never want to hear, in an order made for mixing.
 // Changed like any other from then on; `query` is what songs added later are picked by.
 - (NSArray<YTMUPlaylistItem *> *)listOf:(NSArray<YTMUTrack *> *)songs for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress;
+// A start from one of their pages: exactly its songs, a playlist of theirs, or what `query` asks for.
+- (NSArray<YTMUPlaylistItem *> *)make:(YTMUStart *)start for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress;
+// While a list is made: the songs it would have by now. Called a few times, on the thread that makes it.
+@property (nonatomic, copy) void (^soFar)(NSArray<YTMUPlaylistItem *> *songs);
 @property (nonatomic, copy) NSString *title; // its name when it has one already ("My evenings")
 
 // Applies a refinement to the current list: first the changes to particular songs ("swap the
