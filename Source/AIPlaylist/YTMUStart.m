@@ -70,6 +70,13 @@ static NSUInteger Forgotten(NSArray<YTMUTrack *> *library, NSTimeInterval now) {
     return [self kind:YTMUStartRepeat name:@"On repeat" note:nil title:@"On repeat" songs:songs];
 }
 
++ (YTMUStart *)these:(NSArray<YTMUTrack *> *)songs title:(NSString *)title {
+    if (!songs.count) return nil;
+    YTMUStart *s = [self kind:YTMUStartThese name:title note:nil title:title];
+    s.songs = songs;
+    return s;
+}
+
 + (YTMUStart *)bestOf:(NSString *)artist {
     YTMUStart *s = [self kind:YTMUStartBest name:[NSString stringWithFormat:@"The best of %@, for you", artist] note:@"What you play most, and songs you missed"
                         title:[@"The best of " stringByAppendingString:artist]];

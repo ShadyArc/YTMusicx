@@ -20,6 +20,14 @@ void MXStyleBar(UIViewController *page) {
     page.navigationItem.backBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"" style:UIBarButtonItemStylePlain target:nil action:nil];
     page.navigationController.navigationBar.tintColor = MXDream.text;
     page.view.tintColor = MXDream.accent;
+    // Which list the bar follows; iOS looks for it by itself only right under the page (iOS 15+).
+    SEL follow = NSSelectorFromString(@"setContentScrollView:forEdge:");
+    if (![page respondsToSelector:follow]) return;
+    for (UIView *v in page.view.subviews) {
+        if (![v isKindOfClass:[UIScrollView class]]) continue;
+        ((void (*)(id, SEL, UIView *, NSUInteger))[page methodForSelector:follow])(page, follow, v, NSDirectionalRectEdgeTop);
+        break;
+    }
 }
 
 UILabel *MXLabel(NSString *text, CGFloat size, UIFontWeight weight, UIColor *color) {
@@ -47,6 +55,8 @@ static void Fill(UIView *view, UIView *in, CGFloat top, CGFloat side, CGFloat bo
     ]];
 }
 
+void MXFill(UIView *view, UIView *in, CGFloat top, CGFloat side, CGFloat bottom) { Fill(view, in, top, side, bottom); }
+
 UIView *MXInset(UIView *view, CGFloat top, CGFloat side, CGFloat bottom) {
     UIView *box = [UIView new];
     Fill(view, box, top, side, bottom);
@@ -73,6 +83,31 @@ static UIStackView *Stack(NSArray<UIView *> *views, BOOL down, CGFloat spacing) 
     s.alignment = down ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
     s.spacing = spacing;
     return s;
+}
+
+UITextField *MXSearchField(NSString *hint) {
+    UITextField *field = [UITextField new];
+    field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:hint attributes:@{NSForegroundColorAttributeName: White(0.5)}];
+    field.font = [MXDream fixedRounded:16 weight:UIFontWeightRegular];
+    field.textColor = MXDream.text;
+    field.tintColor = MXDream.accent;
+    field.backgroundColor = White(0.1);
+    field.layer.cornerRadius = 10;
+    field.keyboardAppearance = UIKeyboardAppearanceDark;
+    field.returnKeyType = UIReturnKeyDone;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    UIImageView *glass = [[UIImageView alloc] initWithImage:MXSymbol(@"magnifyingglass", 16, UIImageSymbolWeightMedium)];
+    glass.tintColor = MXDream.secondaryText;
+    glass.contentMode = UIViewContentModeCenter;
+    glass.frame = CGRectMake(0, 0, 40, 44);
+    UIView *left = [[UIView alloc] initWithFrame:glass.frame]; // its size stays as it is in iOS 13
+    [left addSubview:glass];
+    [left.widthAnchor constraintEqualToConstant:40].active = YES;
+    field.leftView = left;
+    field.leftViewMode = UITextFieldViewModeAlways;
+    [field.heightAnchor constraintEqualToConstant:44].active = YES;
+    return field;
 }
 
 static void Tight(UIView *view) {
@@ -596,10 +631,21 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action) {
 - (void)addView:(UIView *)view { [_stack addArrangedSubview:view]; }
 
 - (MXRow *)add:(NSString *)name note:(NSString *)note symbol:(NSString *)symbol then:(void (^)(void))then {
-    MXRow *row = [[MXRow alloc] initWithSymbol:symbol title:name note:note];
+    MXRow *row = symbol ? [[MXRow alloc] initWithSymbol:symbol title:name note:note] : [[MXRow alloc] initWithPicture:nil title:name note:note];
     __weak typeof(self) weakSelf = self;
     row.onTap = ^{ [weakSelf closeThen:then]; };
     [_stack addArrangedSubview:row];
+    return row;
+}
+
+- (MXRow *)choose:(NSString *)name note:(NSString *)note symbol:(NSString *)symbol chosen:(BOOL)chosen then:(void (^)(void))then {
+    MXRow *row = [self add:name note:note symbol:symbol then:then];
+    if (!chosen) return row;
+    UIImageView *tick = [[UIImageView alloc] initWithImage:MXSymbol(@"checkmark", 16, UIImageSymbolWeightSemibold)];
+    tick.tintColor = MXDream.text;
+    tick.isAccessibilityElement = YES;
+    tick.accessibilityLabel = @"In use";
+    row.end = tick;
     return row;
 }
 
@@ -797,29 +843,9 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action) {
     head.accessibilityTraits = UIAccessibilityTraitHeader;
     UIStackView *top = Stack(@[head], YES, 14);
     if (self.hint) {
-        _field = [UITextField new];
-        _field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:self.hint attributes:@{NSForegroundColorAttributeName: White(0.5)}];
-        _field.font = [MXDream fixedRounded:16 weight:UIFontWeightRegular];
-        _field.textColor = MXDream.text;
-        _field.tintColor = MXDream.accent;
-        _field.backgroundColor = White(0.1);
-        _field.layer.cornerRadius = 10;
-        _field.keyboardAppearance = UIKeyboardAppearanceDark;
-        _field.returnKeyType = UIReturnKeyDone;
-        _field.autocorrectionType = UITextAutocorrectionTypeNo;
-        _field.clearButtonMode = UITextFieldViewModeWhileEditing;
-        UIImageView *glass = [[UIImageView alloc] initWithImage:MXSymbol(@"magnifyingglass", 16, UIImageSymbolWeightMedium)];
-        glass.tintColor = MXDream.secondaryText;
-        glass.contentMode = UIViewContentModeCenter;
-        glass.frame = CGRectMake(0, 0, 40, 44);
-        UIView *left = [[UIView alloc] initWithFrame:glass.frame]; // its size stays as it is in iOS 13
-        [left addSubview:glass];
-        [left.widthAnchor constraintEqualToConstant:40].active = YES;
-        _field.leftView = left;
-        _field.leftViewMode = UITextFieldViewModeAlways;
+        _field = MXSearchField(self.hint);
         _field.delegate = self;
         [_field addTarget:self action:@selector(typedMore) forControlEvents:UIControlEventEditingChanged];
-        [_field.heightAnchor constraintEqualToConstant:44].active = YES;
         [top addArrangedSubview:_field];
     }
     _table = [[MXTableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];

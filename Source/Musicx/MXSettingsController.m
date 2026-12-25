@@ -2,7 +2,7 @@
 #import "MXStudioViewController.h"
 #import "MXDreamUI.h"
 #import "MXKeyFlow.h"
-#import "MXLibraryViewController.h"
+#import "MXLibraryTab.h"
 #import "MXListeningTab.h"
 #import "MXPrefs.h"
 #import "../AIPlaylist/YTMUAccount.h"
@@ -10,7 +10,6 @@
 #import "../AIPlaylist/YTMUListenLog.h"
 #import "../AIPlaylist/YTMUTasteMemory.h"
 #import "../AIPlaylist/YTMULibrary.h"
-#import "../AIPlaylist/YTMUSoundModel.h"
 #import "../AIPlaylist/YTMUAccountPage.h"
 #import "MXProbe.h"
 #import "MXSmoothChanges.h"
@@ -20,6 +19,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
 @interface MXSettingsController ()
 @property (nonatomic) YTMUAccountTab tab;
 @property (nonatomic, strong) MXListeningTab *listening;
+@property (nonatomic, strong) MXLibraryTab *library;
 @property (nonatomic) NSUInteger realListens;
 // The header: your picture, the summary and the tabs. Made once.
 @property (nonatomic, strong) UIView *header;
@@ -27,14 +27,20 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
 @property (nonatomic, strong) UILabel *summaryLabel;
 @property (nonatomic, strong) UIView *photoHint;
 @property (nonatomic, strong) NSArray<UIButton *> *chips;
-// The Library tab's card, changed in place while songs are analyzed.
-@property (nonatomic, strong) UILabel *libraryHead, *libraryNote, *libraryProblem;
-@property (nonatomic, strong) UIProgressView *libraryBar;
-@property (nonatomic, strong) UIView *problemBox;
-@property (nonatomic, strong) MXRow *libraryRow;
 @end
 
 @implementation MXSettingsController
+
++ (UINavigationController *)screenOn:(NSInteger)tab fromStudio:(BOOL)fromStudio onClose:(void (^)(void))onClose {
+    if (tab >= 0) sLastTab = (YTMUAccountTab)tab;
+    MXSettingsController *page = [MXSettingsController new];
+    page.fromStudio = fromStudio;
+    page.onClose = onClose;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+    nav.modalPresentationStyle = UIModalPresentationFullScreen;
+    nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    return nav;
+}
 
 - (NSString *)title { return @"Your Musicx"; }
 
@@ -43,6 +49,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
     self.listening = [[MXListeningTab alloc] initWithPage:self];
     __weak typeof(self) weakSelf = self;
     self.listening.changed = ^{ if (weakSelf.tab == YTMUAccountTabListening) [weakSelf rebuild]; };
+    self.library = [[MXLibraryTab alloc] initWithPage:self];
     self.header = [self buildHeader];
     [super viewDidLoad];
 
@@ -65,8 +72,13 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self rebuild];
+    [self refresh];
+}
+
+- (void)refresh {
     [self.listening refresh];
     [[YTMULibrary shared] refreshCounts];
+    if (self.tab == YTMUAccountTabLibrary) MXShelfRefresh();
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -85,16 +97,12 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
     [self showSummary];
     [self styleChips];
     [self.stack addArrangedSubview:self.header];
-    self.libraryHead = self.libraryNote = self.libraryProblem = nil;
-    self.libraryBar = nil;
-    self.problemBox = nil;
-    self.libraryRow = nil;
     YTMUAccountHas has = self.listening.has | ([YTMUAIClient geminiKey].length ? YTMUAccountHasGeminiKey : 0);
     for (NSNumber *section in YTMUAccountSections(self.tab, has)) {
         switch ((YTMUAccountSection)section.integerValue) {
             case YTMUAccountSectionAI: [self fillAI]; break;
             case YTMUAccountSectionKeyHelp: [self fillKeyHelp]; break;
-            case YTMUAccountSectionLibrary: [self fillLibrary]; break;
+            case YTMUAccountSectionLibrary: [self.library fill:self.stack]; break;
             case YTMUAccountSectionPlayback: [self fillPlayback]; break;
             case YTMUAccountSectionHome: [self fillHome]; break;
             case YTMUAccountSectionRecents: [self fillRecents]; break;
@@ -204,6 +212,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
     self.tab = sLastTab = chip.tag;
     [UIView transitionWithView:self.stack duration:0.2 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
                     animations:^{ [self rebuild]; } completion:nil];
+    if (self.tab == YTMUAccountTabLibrary) MXShelfRefresh();
 }
 
 - (void)openStudio {
@@ -224,8 +233,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
         [self dismissViewControllerAnimated:NO completion:nil];
     if ([self.navigationController.viewControllers containsObject:self]) [self.navigationController popToViewController:self animated:NO];
     [self rebuild];
-    [self.listening refresh];
-    [[YTMULibrary shared] refreshCounts];
+    [self refresh];
 }
 
 // Twice a second while the library is analyzed. Changed in place: filling the page again
@@ -233,7 +241,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
 - (void)libraryProgress {
     if (!self.viewIfLoaded.window) return;
     [self showSummary];
-    [self showLibrary];
+    if (self.tab == YTMUAccountTabLibrary) [self.library progress];
 }
 
 #pragma mark - Lines
@@ -258,17 +266,6 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
 }
 
 - (void)head:(NSString *)title { [self.stack addArrangedSubview:MXSectionHead(title, nil, nil)]; }
-
-// One of a few in a sheet, the one in use ticked.
-static void Choice(MXSheet *sheet, NSString *name, NSString *note, NSString *symbol, BOOL current, void (^then)(void)) {
-    MXRow *row = [sheet add:name note:note symbol:symbol then:then];
-    if (!current) return;
-    UIImageView *tick = [[UIImageView alloc] initWithImage:MXSymbol(@"checkmark", 16, UIImageSymbolWeightSemibold)];
-    tick.tintColor = MXDream.text;
-    tick.isAccessibilityElement = YES;
-    tick.accessibilityLabel = @"In use";
-    row.end = tick;
-}
 
 #pragma mark - AI
 
@@ -333,12 +330,12 @@ static void Choice(MXSheet *sheet, NSString *name, NSString *note, NSString *sym
                          @[YTMUAIProviderClaude, @"Claude", @"Paid, with your own key", @"text.bubble"],
                          @[YTMUAIProviderDevice, @"Phone only", @"Private. Understands less", @"iphone"]]) {
         NSString *provider = o[0];
-        Choice(sheet, o[1], o[2], o[3], [current isEqualToString:provider], ^{
+        [sheet choose:o[1] note:o[2] symbol:o[3] chosen:[current isEqualToString:provider] then:^{
             BOOL needsKey = ([provider isEqualToString:YTMUAIProviderGemini] && ![YTMUAIClient geminiKey].length) ||
                             ([provider isEqualToString:YTMUAIProviderClaude] && ![YTMUAIClient claudeKey].length);
             if (needsKey) [MXKeyFlow askForKey:provider from:weakSelf text:nil];
             else { [YTMUAIClient setProvider:provider]; [weakSelf rebuild]; }
-        });
+        }];
     }
     [sheet showFrom:self];
 }
@@ -347,89 +344,11 @@ static void Choice(MXSheet *sheet, NSString *name, NSString *note, NSString *sym
     MXSheet *sheet = [[MXSheet alloc] initWithTitle:@"Claude model" text:nil];
     __weak typeof(self) weakSelf = self;
     for (NSDictionary *m in [YTMUAIClient availableModels])
-        Choice(sheet, m[@"title"], nil, @"text.bubble", [m[@"id"] isEqualToString:[YTMUAIClient model]], ^{
+        [sheet choose:m[@"title"] note:nil symbol:@"text.bubble" chosen:[m[@"id"] isEqualToString:[YTMUAIClient model]] then:^{
             [YTMUAIClient setModel:m[@"id"]];
             [weakSelf rebuild];
-        });
+        }];
     [sheet showFrom:self];
-}
-
-#pragma mark - Library
-
-- (BOOL)canListen { return [[YTMUSoundModel shared] isAvailable] && !MXPrefBool(MXSoundListenOffKey); }
-
-// How many songs are analyzed, a bar, and what's heard; then the switches.
-- (void)fillLibrary {
-    self.libraryHead = MXLabel(nil, 22, UIFontWeightHeavy, MXDream.text);
-    self.libraryBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    self.libraryBar.progressTintColor = MXDream.accent;
-    self.libraryBar.trackTintColor = [UIColor colorWithWhite:1 alpha:0.12];
-    self.libraryBar.layer.cornerRadius = 3;
-    self.libraryBar.clipsToBounds = YES;
-    self.libraryBar.isAccessibilityElement = NO;
-    [self.libraryBar.heightAnchor constraintEqualToConstant:6].active = YES;
-    self.libraryNote = MXLabel(nil, 14, UIFontWeightRegular, MXDream.secondaryText);
-    UIStackView *card = [[UIStackView alloc] initWithArrangedSubviews:@[self.libraryHead, self.libraryBar, self.libraryNote]];
-    card.axis = UILayoutConstraintAxisVertical;
-    card.spacing = 11;
-    [self.stack addArrangedSubview:MXInset(MXCard(card), 14, 0, 0)];
-    self.libraryProblem = MXLabel(nil, 14, UIFontWeightRegular, [UIColor systemOrangeColor]);
-    self.problemBox = MXInset(self.libraryProblem, 10, 20, 0);
-    [self.stack addArrangedSubview:self.problemBox];
-
-    __weak typeof(self) weakSelf = self;
-    self.libraryRow = [self line:@"music.note.list" title:@"Your library" note:nil tap:^{
-        MXLibraryViewController *library = [MXLibraryViewController new];
-        library.modalPresentationStyle = UIModalPresentationFullScreen;
-        [weakSelf presentViewController:library animated:YES completion:nil];
-    }];
-    [self showLibrary];
-    [self line:@"arrow.clockwise" title:@"Keep analyzing when the app is open" note:@"Also on the home or lock screen while music plays" on:[YTMULibrary autoAnalyze] toggled:@selector(autoAnalyzeSwitched:)];
-    if ([[YTMUSoundModel shared] isAvailable])
-        [self line:[UIImage systemImageNamed:@"ear"] ? @"ear" : @"waveform" title:@"Listen to songs" note:@"A 30-second preview of each, about 0.5 MB, on Wi-Fi or mobile data" on:!MXPrefBool(MXSoundListenOffKey) toggled:@selector(soundListenSwitched:)];
-    [self say:@"Needed for good results: Musicx looks up the tempo, genre, mood, year and language of every song you like or play, so playlists use real details instead of song titles." color:MXDream.secondaryText];
-    if ([[YTMUSoundModel shared] isAvailable])
-        [self say:@"Listening is done by a music model on your phone. It hears each song's style, mood and voice, most played first, and deletes the preview right after." color:MXDream.secondaryText];
-}
-
-- (void)showLibrary {
-    if (!self.libraryHead) return;
-    YTMULibrary *library = [YTMULibrary shared];
-    BOOL listens = [self canListen];
-    self.libraryHead.text = YTMULibraryHeadline(library.totalCount, library.analyzedCount, library.isAnalyzing);
-    self.libraryNote.text = YTMULibraryNote(library.totalCount, library.analyzedCount, library.heardCount, listens, library.isAnalyzing);
-    [self.libraryBar setProgress:(float)YTMULibraryProgress(library.totalCount, library.analyzedCount, library.heardCount, listens) animated:self.libraryBar.window != nil];
-    NSString *problem = library.isAnalyzing ? nil : library.problem;
-    if (problem.length) self.libraryProblem.text = problem;
-    if (self.problemBox.hidden != !problem.length) self.problemBox.hidden = !problem.length;
-    NSString *detail = [self libraryDetail];
-    if (![self.libraryRow.noteLabel.text isEqualToString:detail]) [self.libraryRow setNote:detail];
-}
-
-// "1,240 of 2,500", "All 2,500 done" or "Not analyzed".
-- (NSString *)libraryDetail {
-    YTMULibrary *library = [YTMULibrary shared];
-    NSNumberFormatter *f = [NSNumberFormatter new];
-    f.numberStyle = NSNumberFormatterDecimalStyle;
-    NSString *done = [f stringFromNumber:@(library.analyzedCount)], *total = [f stringFromNumber:@(library.totalCount)];
-    if (library.isAnalyzing && !library.totalCount) return @"Starting…";
-    if ([library isComplete]) return [NSString stringWithFormat:@"All %@ done", total];
-    if (library.stage == YTMULibraryStageListening)
-        return [NSString stringWithFormat:@"%@ of %@ heard", [f stringFromNumber:@(MIN(library.heardCount, library.totalCount))], total];
-    if (library.totalCount && (library.analyzedCount || library.isAnalyzing)) return [NSString stringWithFormat:@"%@ of %@", done, total];
-    return @"Not analyzed";
-}
-
-// Off: nothing more is downloaded, even mid-run. On: carries on, like the analysis.
-- (void)soundListenSwitched:(UISwitch *)sw {
-    MXSetPrefBool(MXSoundListenOffKey, !sw.on);
-    if (sw.on) [[YTMULibrary shared] resumeIfWanted];
-    [self showLibrary]; // the card's bar and line count listening, or not
-}
-
-- (void)autoAnalyzeSwitched:(UISwitch *)sw {
-    [YTMULibrary setAutoAnalyze:sw.on];
-    if (sw.on) [[YTMULibrary shared] resumeIfWanted];
 }
 
 #pragma mark - Settings

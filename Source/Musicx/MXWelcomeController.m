@@ -1,7 +1,8 @@
 #import "MXWelcomeController.h"
 #import "MXDreamUI.h"
 #import "MXKeyFlow.h"
-#import "MXLibraryViewController.h"
+#import "MXSettingsController.h"
+#import "../AIPlaylist/YTMUAccountPage.h"
 #import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMULibrary.h"
@@ -233,15 +234,13 @@ static MXGlassView *StepCard(NSString *step, NSString *title, NSString *why, NSA
 
 - (void)startLibrary {
     [MXDream tap];
-    [[YTMULibrary shared] analyzeInBackground];
+    [[YTMULibrary shared] carryOn];
     [self refresh];
 }
 
 - (void)openLibrary {
     [MXDream tap];
-    MXLibraryViewController *library = [MXLibraryViewController new];
-    library.modalPresentationStyle = UIModalPresentationFullScreen;
-    [self presentViewController:library animated:YES completion:nil];
+    [self presentViewController:[MXSettingsController screenOn:YTMUAccountTabLibrary fromStudio:NO onClose:nil] animated:YES completion:nil];
 }
 
 - (void)getKey {

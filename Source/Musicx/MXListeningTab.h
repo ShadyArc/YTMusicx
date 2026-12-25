@@ -15,6 +15,7 @@
 // A song in a list of a page: tapped, it plays with the ones after it; ⋮ has the rest.
 // changed: something about the song was changed from there.
 MXRow *MXSongRow(UIViewController *page, NSArray<YTMUTrack *> *songs, NSUInteger index, NSString *note, void (^changed)(void));
+void MXSongMore(UIViewController *page, NSArray<YTMUTrack *> *songs, NSUInteger index, void (^changed)(void)); // what its ⋮ opens
 
 // One artist: how much they're played, how often they may come in playlists, playlists of them.
 @interface MXArtistPage : MXPage

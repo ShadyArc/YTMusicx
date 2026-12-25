@@ -8,6 +8,7 @@
 #import "YTMUGenreEvidence.h"
 #import "YTMUVocabulary.h"
 #import "YTMUSongCopies.h"
+#import "YTMUSongFixes.h"
 #import "YTMUMixing.h"
 #import "YTMUListEdits.h"
 #import "MusicModel/mx_order.h"
@@ -308,8 +309,10 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
 
 - (instancetype)initWithLibrary:(NSArray<YTMUTrack *> *)library {
     if ((self = [super init])) {
-        // Copies of one recording are one song: the most played kept, plays and listens added up.
+        // Copies of one recording are one song: the one they picked, else the most played, is kept, plays and
+        // listens added up.
         _library = [YTMUSongCopies mergeCopies:library ?: @[] plays:^NSUInteger(YTMUTrack *t) {
+            if ([[YTMUFeatureStore shared] isPicked:t]) return NSUIntegerMax;
             return t.playCount + [[YTMUListenLog shared] statsFor:t.videoId].full;
         }];
         NSMutableSet *ids = [NSMutableSet set], *recordings = [NSMutableSet set];
@@ -414,12 +417,11 @@ static NSString *YearsName(YTMUVibeQuery *q) {
     YTMUVibeQuery *q = self.asked;
     if (!q.yearFrom && !q.yearTo) return 1;
     YTMUSongFeatures *f = it.features;
-    // The AI knows when a song first came out; the metadata year can be a later reissue's.
-    NSInteger y = f.aiKnown && f.aiYear > 0 ? f.aiYear : f.firstYear;
+    NSInteger y = f.cameOut;
     if (y > 0) {
         NSInteger from = q.yearFrom, to = q.yearTo;
         if ((!from || y >= from) && (!to || y <= to)) return 1;
-        if ((from && y == from - 1) || (to && y == to + 1)) return 0;
+        if (!f.fixed[YTMUFixYear] && ((from && y == from - 1) || (to && y == to + 1))) return 0;
         return -1;
     }
     return 0;
@@ -443,7 +445,7 @@ static NSString *YearsName(YTMUVibeQuery *q) {
 
 - (BOOL)hasExcludedTerm:(YTMUPlaylistItem *)it {
     NSString *words = Norm([NSString stringWithFormat:@"%@ / %@ / %@", it.track.title ?: @"", it.track.artist ?: @"",
-                            [it.features.genres componentsJoinedByString:@" / "]]);
+                            [it.features.kinds componentsJoinedByString:@" / "]]);
     for (NSString *t in self.excludedTerms) if (TermIn(t, words)) return YES;
     // "No death metal": by how it sounds too.
     for (NSString *t in self.asked.excludeTerms) {
@@ -560,14 +562,15 @@ static BOOL SaysSpeed(NSString *prompt) {
     NSInteger era = [self eraMatch:it];
     if (era < 0) return YTMUFitNo;
     // With no year known, coming up in a search for those years says it may be: a few of those can stay.
-    if (era == 0) also(it.fromEraSearch && !f.firstYear ? YTMUFitUnchecked : YTMUFitIfChecked, [@"~from " stringByAppendingString:YearsName(q)]);
+    if (era == 0) also(it.fromEraSearch && !f.cameOut ? YTMUFitUnchecked : YTMUFitIfChecked, [@"~from " stringByAppendingString:YearsName(q)]);
     if (q.languages.count) {
+        if ([f.fixed[YTMUFixLanguage] isEqual:@"none"] && ![q.vocals isEqualToString:@"instrumental"]) return YTMUFitNo; // it has no words, they say
         YTMULanguageSign by;
         [self languageOf:it by:&by];
         NSInteger m = [self language:it among:self.asked.languages];
         // Between languages in the same letters its own words say it best: a search for Swedish songs
         // also brings Swedes singing in English. (Tamil in English letters fools that, so not there.)
-        NSString *words = by >= YTMULanguageByLetters ? nil : f.language;
+        NSString *words = by >= YTMULanguageByLetters ? nil : f.sungIn;
         BOOL latin = YES;
         for (NSString *l in q.languages) latin = latin && YTMUWrittenInLatin(l);
         if (latin && words.length) {
@@ -593,7 +596,7 @@ static BOOL SaysSpeed(NSString *prompt) {
     if (!q.allowExplicit && f.explicitFlag < 0) also(YTMUFitUnchecked, @"?clean");
     if ([q.vocals isEqualToString:@"instrumental"] && YTMUInstrumental(f) < 0) {
         // Most songs are sung; music of these kinds, and what a search for instrumentals found, mostly isn't.
-        BOOL likely = [it.foundFor containsObject:@"v:instrumental"] || YTMUGenreMatches(f.genres, @"classical") || YTMUGenreMatches(f.genres, @"ambient") || YTMUGenreMatches(f.genres, @"lofi");
+        BOOL likely = [it.foundFor containsObject:@"v:instrumental"] || YTMUGenreMatches(f.kinds, @"classical") || YTMUGenreMatches(f.kinds, @"ambient") || YTMUGenreMatches(f.kinds, @"lofi");
         also(likely ? YTMUFitUnchecked : YTMUFitIfChecked, @"?without singing");
     }
     if ([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]) {
@@ -876,9 +879,10 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
         YTMUPlaylistItem *it = items[i];
         YTMUSongFeatures *f = it.features;
         YTMUSoundLabels *heard = f.sound;
-        // The moods asked for, as the music model heard them, and how close it sounds to the songs named.
+        // The moods asked for, as the music model heard them (unless they said how it feels), and how close
+        // it sounds to the songs named.
         BOOL compared = NO;
-        double moodFit = heard && targets.count ? [heard fitTo:targets compared:&compared] : 0;
+        double moodFit = heard && targets.count && !f.fixed[YTMUFixFeel] ? [heard fitTo:targets compared:&compared] : 0;
         it.moodHeard = compared;
         it.heardMood = compared ? moodFit : -1;
         it.heardNear = !isnan(near[i]) && nearHi > nearLo ? (near[i] - nearLo) / (nearHi - nearLo) : -1;
@@ -1363,7 +1367,7 @@ static NSString *NameOfShare(NSDictionary *share) {
     NSMutableOrderedSet *genres = [NSMutableOrderedSet orderedSet];
     for (YTMUPlaylistItem *it in seeds) {
         e += YTMUEnergyOf(it.features); va += YTMUValenceOf(it.features);
-        for (NSString *g in it.features.genres) if (genres.count < 4) [genres addObject:g];
+        for (NSString *g in it.features.kinds) if (genres.count < 4) [genres addObject:g];
     }
     YTMUVibeQuery *b = self.blended ?: [YTMUVibeQuery queryWithDictionary:@{}];
     if (q.energy < 0) b.energy = q.energy = e / seeds.count;
@@ -1512,7 +1516,7 @@ static NSString *NameOfShare(NSDictionary *share) {
         for (YTMUPlaylistItem *it in [self rankedUpTo:YTMUFitIfChecked]) {
             if (n >= each) break;
             NSString *vid = it.track.videoId;
-            if (it.features.firstYear || it.features.aiYear > 0 || !vid.length || [self.yearsAsked containsObject:vid]) continue;
+            if (it.features.cameOut || it.features.aiYear > 0 || !vid.length || [self.yearsAsked containsObject:vid]) continue;
             [self.yearsAsked addObject:vid];
             [ids addObject:vid];
             n++;
@@ -1819,10 +1823,22 @@ static BOOL SoundsClassic(NSString *prompt) {
     [self setQueryAndVector:query];
 }
 
+// These, each as the copy they picked for playlists where they did.
+- (NSArray<YTMUTrack *> *)picked:(NSArray<YTMUTrack *> *)songs {
+    NSMutableDictionary<NSString *, YTMUTrack *> *picked = [NSMutableDictionary dictionary];
+    for (YTMUTrack *t in self.library)
+        if (t.otherCopies.count && [[YTMUFeatureStore shared] isPicked:t]) for (NSString *vid in t.otherCopies) picked[vid] = t;
+    if (!picked.count) return songs;
+    NSMutableArray<YTMUTrack *> *out = [NSMutableArray array];
+    for (YTMUTrack *t in songs) [out addObject:picked[t.videoId ?: @""] ?: t];
+    return out;
+}
+
 - (NSArray<YTMUPlaylistItem *> *)listOf:(NSArray<YTMUTrack *> *)songs for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress {
     YTMULibrary *library = [YTMULibrary shared];
     [library beginForegroundWork];
     [self beginWith:query];
+    songs = [self picked:songs];
     [self addTracks:songs discovery:NO]; // first, so the list has these copies
     [self addLibraryPool:progress from:0.06 to:0.3];
     [self score];
@@ -2654,10 +2670,9 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
     if ([order isEqualToString:@"slow"] || (down = [order isEqualToString:@"fast"])) v = [f tempo] > 0 ? [f tempo] : NAN;
     else if ([order isEqualToString:@"calm"] || (down = [order isEqualToString:@"wild"])) v = YTMUEnergyOf(f);
     else if ([order isEqualToString:@"sad"] || (down = [order isEqualToString:@"happy"])) v = YTMUValenceOf(f);
-    else if ([order isEqualToString:@"old"] || (down = [order isEqualToString:@"new"])) v = f.firstYear ?: f.aiYear > 0 ? f.aiYear : NAN;
+    else if ([order isEqualToString:@"old"] || (down = [order isEqualToString:@"new"])) v = f.cameOut ?: NAN;
     else if ([order isEqualToString:@"short"] || (down = [order isEqualToString:@"long"])) v = it.track.duration ?: f.duration ?: NAN;
     else if ([order isEqualToString:@"hidden"] || (down = [order isEqualToString:@"known"])) v = f.rank > 0 ? f.rank : NAN;
-    if (f.firstYear && ([order isEqualToString:@"old"] || [order isEqualToString:@"new"])) v = f.firstYear;
     return down ? -v : v;
 }
 
@@ -3330,8 +3345,8 @@ static BOOL OnlyNarrows(YTMUVibeQuery *old, YTMUVibeQuery *now) {
         [facts addObject:[NSString stringWithFormat:@"energy %.1f, happiness %.1f", YTMUEnergyOf(f), YTMUValenceOf(f)]];
         NSString *lang = [self languageOf:it by:NULL];
         if (lang.length) [facts addObject:[YTMUVibeInterpreter languageName:lang] ?: lang];
-        if (f.genres.count) [facts addObject:f.genres[0]];
-        if (f.firstYear) [facts addObject:[NSString stringWithFormat:@"%ld", (long)f.firstYear]];
+        if (f.kinds.count) [facts addObject:f.kinds[0]];
+        if (f.cameOut) [facts addObject:[NSString stringWithFormat:@"%ld", (long)f.cameOut]];
         if (it.discovery) [facts addObject:@"new to them"];
         if (it.held) [facts addObject:@"locked"];
         [out addObject:[facts componentsJoinedByString:@", "]];

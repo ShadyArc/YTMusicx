@@ -1,4 +1,5 @@
 #import "YTMUSongLanguage.h"
+#import "YTMUSongFixes.h"
 
 static BOOL HasAny(NSString *text, NSString *letters) {
     return [text.lowercaseString rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:letters]].location != NSNotFound;
@@ -119,6 +120,7 @@ static NSString *ReallyIn(NSString *lyrics) {
 NSString *YTMUSongLanguageBy(YTMUSongFeatures *f, NSString *text, NSString *searched, NSString *byArtist, YTMULanguageSign *by) {
     YTMULanguageSign unused, *sign = by ?: &unused;
     *sign = YTMULanguageSure;
+    if (f.fixed[YTMUFixLanguage]) return Usual([f sungIn]); // they said so
     NSString *letters = YTMUScriptLanguage(text), *said = Usual(f.language), *known = f.aiKnown ? Usual(f.aiLanguage) : nil;
     // Letters of one language only settle it; for shared ones, whatever tells those languages apart does.
     if (known && (!letters || SameLetters(known, letters))) return known;

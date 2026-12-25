@@ -16,6 +16,7 @@ static NSString *const kLikeDatesKey = @"MXLikeDates";   // video id -> when the
 static const NSTimeInterval kLibraryMaxAge = 30 * 60;           // refreshed in the background after this
 static const NSTimeInterval kSavedCopyMaxAge = 3 * 24 * 60 * 60; // older than this: wait for a fresh copy
 static NSString *const kStartedKey = @"YTMUAIPlaylistAnalysisStarted";
+static NSString *const kPausedKey = @"MXLibraryPaused"; // by them
 static NSString *const kAutoAnalyzeKey = @"YTMUAIPlaylistAutoAnalyze";
 static const NSUInteger kRecentCount = 5;
 
@@ -117,6 +118,7 @@ static BOOL sOffScreen; // the app is
 
 // Whether the run should stop before its next song.
 - (BOOL)shouldStopNow {
+    if ([self isPaused]) return YES;
     if (self.foreground) { self.interrupted = YES; return YES; } // starts again after the playlist being made
     if (![self isCurrent]) { self.interrupted = YES; return YES; } // carries on when its account is back
     if (self.stopRequested) return YES;
@@ -232,16 +234,6 @@ static BOOL sOffScreen; // the app is
         self.heard = [[YTMUFeatureStore shared] heardOrSettledCountFor:tracks];
         [self postProgress];
     });
-}
-
-- (YTMULibraryInsights *)insights {
-    YTMUFeatureStore *store = [YTMUFeatureStore shared];
-    NSMutableArray<YTMUSongFeatures *> *songs = [NSMutableArray array];
-    for (YTMUTrack *t in [self knownTracks]) {
-        YTMUSongFeatures *f = t.videoId ? [store featuresFor:t.videoId] : nil; // never creates any
-        if (f) [songs addObject:f];
-    }
-    return [YTMULibraryInsights insightsFor:songs];
 }
 
 - (void)noteAnalyzed:(YTMUSongFeatures *)f {
@@ -446,9 +438,24 @@ static NSError *AccountError(NSString *text) {
     return counts;
 }
 
+- (BOOL)isPaused { return [[self.place settingFor:kPausedKey] boolValue]; }
+
+- (void)pause {
+    [self.place setSetting:@YES for:kPausedKey];
+    [self postProgress];
+}
+
+- (void)carryOn {
+    [self.place setSetting:nil for:kPausedKey];
+    // A run that saw the pause may still be on its way out: it starts again after it.
+    @synchronized (self) { if (self.analyzing) self.interrupted = YES; }
+    [self postProgress];
+    [self analyzeInBackground];
+}
+
 - (void)analyzeInBackground {
     @synchronized (self) {
-        if (self.analyzing || ![self isCurrent]) return;
+        if (self.analyzing || ![self isCurrent] || [self isPaused]) return;
         if (self.foreground) { self.interrupted = YES; return; } // starts after the playlist being made
         self.analyzing = YES;
         self.stopRequested = NO;

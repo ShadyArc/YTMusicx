@@ -612,7 +612,19 @@ Four parts, in this order, each pushed when its checks pass.
      `MXPictures`. The listening look is `MXTalkCard`, around `MXTalk`.
    - **To check on a phone:** iOS's two permission questions, the music pausing and going on, how
      well songs and artists are understood, and all the new pages.
-2. **Library:** a map of moods, song lists with filters, worth a look, and fixing a song's details.
+2. **Library (built 2026-12-25, not yet seen on a phone).**
+   - `YTMUShelf` sorts what they have into places (a genre, a decade, a corner of the map, details
+     missing); any of them can be put together. It is worked out from what's on the phone, off the
+     main thread, and again every few seconds while songs are analyzed.
+   - `YTMUSongFixes`: what someone corrects is kept in a file of its own (`fixes.plist`), by
+     recording, so it holds for every copy and no lookup or AI answer replaces it. It is shared by
+     the accounts on a phone, like all song details.
+   - `YTMUSongCard` is what the page of one song says. A song with no details yet is looked up when
+     its page opens.
+   - Pausing the analysis is kept per account; playing again while it's still stopping starts it
+     again after.
+   - The old "Your library" screen and the facts only it showed are gone.
+   - **To check on a phone:** all the new pages, and the title that appears in the bar on scrolling.
 3. **Ask box and AI:** questions and changes in plain words with undo, rules to always remember,
    the owner's own words, Try it, requests used today.
 4. **Settings:** how songs change, defaults for new playlists, colour, backup, space used.

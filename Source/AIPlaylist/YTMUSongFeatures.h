@@ -70,6 +70,9 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 @property (atomic, copy) NSString *aiLanguage;    // ISO code of the lyrics, nil = none or unsure
 // What the music model heard in the song's preview, nil until it has listened.
 @property (atomic, strong) YTMUSoundLabels *sound;
+// What they said themselves is right about it (YTMUSongFixes.h), nil when nothing. Saved apart from
+// what's looked up, so it outlives a new analysis.
+@property (atomic, copy) NSDictionary<NSString *, id> *fixed;
 
 - (NSString *)searchableText; // lowercased title, artist, genres
 @end
@@ -144,6 +147,13 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 typedef void (*YTMUTimingNote)(NSString *line);
 + (void)setTimingNote:(YTMUTimingNote)note;
 - (void)save;
+
+// They say this is right about the song (YTMUSongFixes.h), and about every copy of its recording.
+// Saved at once. nil takes it back: what was looked up or heard counts again.
+- (void)fix:(NSString *)what of:(YTMUTrack *)song to:(id)value;
+// The copy of a recording (the song, its video…) they want in playlists.
+- (void)pick:(YTMUTrack *)copy;
+- (BOOL)isPicked:(YTMUTrack *)copy;
 
 // Text embedding helpers (on-device sentence embedding, English model).
 + (NSData *)embed:(NSString *)text;

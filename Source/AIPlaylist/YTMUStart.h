@@ -9,6 +9,7 @@ typedef NS_ENUM(NSInteger, YTMUStartKind) {
     YTMUStartRepeat, YTMUStartForgotten, YTMUStartDayPart, YTMUStartNew, YTMUStartMonth, // from their listening
     YTMUStartBest, YTMUStartAlike, YTMUStartBlend,                                       // from an artist
     YTMUStartSong,                                                                       // like one song
+    YTMUStartThese,                                                                      // songs they looked up
 };
 
 @interface YTMUStart : NSObject
@@ -24,6 +25,7 @@ typedef NS_ENUM(NSInteger, YTMUStartKind) {
 // The tiles of the Listening page: only those with enough songs to make a playlist of.
 + (NSArray<YTMUStart *> *)startsFrom:(YTMUListening *)listening library:(NSArray<YTMUTrack *> *)library now:(NSTimeInterval)now;
 + (YTMUStart *)repeatOf:(NSArray<YTMUTrack *> *)songs; // nil when there are too few
++ (YTMUStart *)these:(NSArray<YTMUTrack *> *)songs title:(NSString *)title; // however few; nil without any
 + (YTMUStart *)bestOf:(NSString *)artist;
 + (YTMUStart *)alike:(NSString *)artist;
 + (YTMUStart *)likeSong:(YTMUTrack *)song;

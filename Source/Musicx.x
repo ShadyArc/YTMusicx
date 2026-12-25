@@ -39,10 +39,7 @@ static UIViewController *MXHostFor(UIView *view) {
 static void MXOpenSettings(UIView *from) {
     UIViewController *host = MXHostFor(from);
     if (!host) return;
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[MXSettingsController new]];
-    nav.modalPresentationStyle = UIModalPresentationFullScreen;
-    nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    [host presentViewController:nav animated:YES completion:nil];
+    [host presentViewController:[MXSettingsController screenOn:-1 fromStudio:NO onClose:nil] animated:YES completion:nil];
 }
 
 static void MXOpenStudio(UIView *from) {

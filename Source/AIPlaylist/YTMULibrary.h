@@ -23,6 +23,7 @@ extern NSString *const YTMULibraryProgressNotification;
 // progress(text) on a background thread as pages come in.
 - (NSArray<YTMUTrack *> *)load:(NSError **)error progress:(void (^)(NSString *text))progress;
 - (NSArray<YTMUTrack *> *)load:(NSError **)error;
+- (NSArray<YTMUTrack *> *)knownTracks; // the same songs as last read, never going online; nil until read once. Off the main thread
 - (BOOL)hasSavedCopy;       // read before, in this run or an earlier one
 // Their own playlists, name -> video ids, as last read (with the library, in the background); nil until read once.
 - (NSDictionary<NSString *, NSArray<NSString *> *> *)playlistLabels;
@@ -33,6 +34,10 @@ extern NSString *const YTMULibraryProgressNotification;
 // the background.
 - (void)analyzeInBackground;
 - (BOOL)isAnalyzing;
+// Paused by them: it stops now and stays so, whatever else would start it, until they carry on.
+- (void)pause;
+- (void)carryOn;
+- (BOOL)isPaused;
 - (NSUInteger)analyzedCount;
 - (NSUInteger)totalCount;
 - (BOOL)isListening;         // the listening part of a run is going on
@@ -57,8 +62,6 @@ extern NSString *const YTMULibraryProgressNotification;
 - (NSArray<YTMUSongFeatures *> *)recentlyAnalyzed; // newest first, at most 5
 - (NSTimeInterval)secondsLeft;                     // at this run's pace; -1 unknown
 - (NSString *)problem;                             // why the last run couldn't start, else nil
-// Facts about the songs analyzed so far. Blocking: off the main thread.
-- (YTMULibraryInsights *)insights;
 
 // While a playlist is being made, the background analysis steps aside so the
 // songs that playlist needs are looked up first. It carries on afterwards.

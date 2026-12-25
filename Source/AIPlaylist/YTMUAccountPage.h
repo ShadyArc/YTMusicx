@@ -55,9 +55,11 @@ NSString *YTMUArtistPicture(id reply, NSString *name);
 // How far the library analysis is, 0 to 1: the details first, then (if it can) listening.
 double YTMULibraryProgress(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen);
 
-// The library card on the Library tab: "523 of 523 songs", and the line under its bar.
-NSString *YTMULibraryHeadline(NSUInteger total, NSUInteger analyzed, BOOL analyzing);
-NSString *YTMULibraryNote(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen, BOOL analyzing);
+// The library card on the Library tab: "431 of 523 songs heard", and the line under it: "Listening, most
+// played first". Details are looked up before listening starts, so one count is shown at a time.
+// left: seconds to go, below 0 when not known.
+NSString *YTMULibraryHeadline(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen, BOOL analyzing);
+NSString *YTMULibraryNote(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen, BOOL analyzing, BOOL paused, NSTimeInterval left);
 
 // More than one account on this phone: whose it is is said. accounts: how many were seen.
 NSString *YTMUForgetAllTitle(NSUInteger accounts);

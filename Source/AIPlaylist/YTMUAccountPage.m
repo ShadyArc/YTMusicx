@@ -1,4 +1,5 @@
 #import "YTMUAccountPage.h"
+#import "YTMULibraryInsights.h"
 
 NSString *YTMUAccountTabName(YTMUAccountTab tab) {
     switch (tab) {
@@ -128,16 +129,23 @@ double YTMULibraryProgress(NSUInteger total, NSUInteger analyzed, NSUInteger hea
     return (details + listened) / 2;
 }
 
-NSString *YTMULibraryHeadline(NSUInteger total, NSUInteger analyzed, BOOL analyzing) {
-    if (!total) return analyzing ? @"Starting…" : @"Not analyzed yet";
-    return [NSString stringWithFormat:@"%@ of %@ songs", Number(MIN(analyzed, total)), Number(total)];
+NSString *YTMULibraryHeadline(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen, BOOL analyzing) {
+    if (!total) return analyzing ? @"Reading your music…" : canListen ? @"Not listened to yet" : @"Not looked up yet";
+    BOOL listening = canListen && analyzed >= total;
+    NSUInteger done = MIN(listening ? heard : analyzed, total);
+    NSString *what = listening ? @"heard" : @"looked up";
+    if (done < total) return [NSString stringWithFormat:@"%@ of %@ songs %@", Number(done), Number(total), what];
+    return total == 1 ? [@"1 song " stringByAppendingString:what] : [NSString stringWithFormat:@"All %@ songs %@", Number(total), what];
 }
 
-NSString *YTMULibraryNote(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen, BOOL analyzing) {
-    if (!total) return @"Looks up the details of the songs you like and play";
-    if (canListen) return [NSString stringWithFormat:@"The music model has heard %@ of them", Number(MIN(heard, total))];
-    if (analyzed >= total) return @"Every song is analyzed";
-    return analyzing ? @"Analyzing while YouTube Music is open" : @"Paused. Tap Your library to carry on";
+NSString *YTMULibraryNote(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen, BOOL analyzing, BOOL paused, NSTimeInterval left) {
+    if (total && analyzed >= total && (!canListen || heard >= total)) return @"New songs follow as you like and play them";
+    if (paused) return @"Paused";
+    if (!analyzing) return total ? @"Carries on when you tap play" : @"So playlists fit what your songs really sound like";
+    NSString *now = canListen && total && analyzed >= total ? @"Listening, most played first"
+        : canListen ? @"Looking up their details, then it listens" : @"Looking up their details, most played first";
+    NSString *time = YTMUTimeLeftText(left);
+    return time ? [NSString stringWithFormat:@"%@ · %@", now, time] : now;
 }
 
 NSString *YTMUForgetAllTitle(NSUInteger accounts) {

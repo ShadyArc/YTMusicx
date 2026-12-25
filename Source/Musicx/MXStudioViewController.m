@@ -2,7 +2,6 @@
 #import "MXDreamUI.h"
 #import "MXSettingsController.h"
 #import "MXKeyFlow.h"
-#import "MXLibraryViewController.h"
 #import "MXPrefs.h"
 #import "MXPlayer.h"
 #import "MXPage.h"
@@ -17,6 +16,8 @@
 #import "../AIPlaylist/YTMULibrary.h"
 #import "../AIPlaylist/YTMUTasteMemory.h"
 #import "../AIPlaylist/YTMUPlaylistEngine.h"
+#import "../AIPlaylist/YTMUSongChecks.h"
+#import "../AIPlaylist/YTMUSongFixes.h"
 #import "../AIPlaylist/YTMUSpoken.h"
 #import "../AIPlaylist/YTMUVibeInterpreter.h"
 
@@ -252,14 +253,14 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 
     NSMutableArray *meta = [NSMutableArray array];
     if (f.tempo > 0) [meta addObject:[NSString stringWithFormat:@"%d BPM", (int)llround(f.tempo)]];
-    if (f.year > 0) [meta addObject:[NSString stringWithFormat:@"%ld", (long)f.year]];
+    if (f.cameOut > 0) [meta addObject:[NSString stringWithFormat:@"%ld", (long)f.cameOut]];
     _meta.text = [meta componentsJoinedByString:@" · "];
     _meta.hidden = meta.count == 0;
     if (item.discovery) { _badge.text = @"✦ NEW"; _badge.textColor = MXDream.pink; _badge.hidden = NO; }
     else if ([item.track.source isEqualToString:@"liked"]) { _badge.text = @"♥ LIKED"; _badge.textColor = MXDream.lavender; _badge.hidden = NO; }
     else _badge.hidden = YES;
     if (item.held) { _badge.text = @"🔒 LOCKED"; _badge.textColor = MXDream.text; _badge.hidden = NO; }
-    _energy = MAX(0, MIN(1, f.energy));
+    _energy = MAX(0, MIN(1, YTMUEnergyOf(f)));
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _energyFill.frame = CGRectMake(0, 0, MAX(kEnergyHeight, kEnergyWidth * _energy), kEnergyHeight);
@@ -1033,10 +1034,8 @@ static MXStudioViewController *Under(UIViewController *page) {
 - (void)libraryBubbleTapped {
     [MXDream tap];
     YTMULibrary *library = [YTMULibrary shared];
-    if (!library.isAnalyzing && ![library isComplete]) [library analyzeInBackground]; // start, or carry on
-    MXLibraryViewController *screen = [MXLibraryViewController new];
-    screen.modalPresentationStyle = UIModalPresentationFullScreen;
-    [self presentViewController:screen animated:YES completion:nil];
+    if (!library.isAnalyzing && ![library isComplete]) [library carryOn]; // start, or go on
+    [self openSettingsOn:YTMUAccountTabLibrary];
 }
 
 - (void)keyBubbleTapped {
@@ -1472,14 +1471,12 @@ static MXStudioViewController *Under(UIViewController *page) {
 
 - (void)openSettings {
     [MXDream tap];
-    MXSettingsController *settings = [MXSettingsController new];
-    settings.fromStudio = YES;
+    [self openSettingsOn:-1];
+}
+
+- (void)openSettingsOn:(NSInteger)tab {
     __weak typeof(self) weakSelf = self;
-    settings.onClose = ^{ [weakSelf setupChanged]; };
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
-    nav.modalPresentationStyle = UIModalPresentationFullScreen; // a page of its own, with a back arrow
-    nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    [self presentViewController:nav animated:YES completion:nil];
+    [self presentViewController:[MXSettingsController screenOn:tab fromStudio:YES onClose:^{ [weakSelf setupChanged]; }] animated:YES completion:nil];
 }
 
 #pragma mark - Prompt

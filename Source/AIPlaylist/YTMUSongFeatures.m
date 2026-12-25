@@ -1,6 +1,7 @@
 #import "YTMUSongFeatures.h"
 #import "YTMUListenGate.h"
 #import "YTMUSongCopies.h"
+#import "YTMUSongFixes.h"
 #import <NaturalLanguage/NaturalLanguage.h>
 #import "YTMUAIClient.h"
 #import "YTMUSoundModel.h"
@@ -152,6 +153,8 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
 @implementation YTMUSongFeatures
 
 - (double)tempo {
+    NSNumber *said = self.fixed[YTMUFixSpeed];
+    if (said) return said.doubleValue;
     if (!(self.speed > 0) || (self.bpm > 0 && self.speedSteady < MX_MIX_STEADY)) return self.bpm;
     for (double times = 0.5; self.bpm > 0 && times <= 2; times *= 2)
         if (fabs(self.speed * times / self.bpm - 1) < 0.06) return self.speed * times;
@@ -174,7 +177,7 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
 }
 
 - (NSString *)searchableText {
-    return [[NSString stringWithFormat:@"%@ %@ %@", self.title ?: @"", self.artist ?: @"", [self.genres componentsJoinedByString:@" "]] lowercaseString];
+    return [[NSString stringWithFormat:@"%@ %@ %@", self.title ?: @"", self.artist ?: @"", [[self kinds] componentsJoinedByString:@" "]] lowercaseString];
 }
 
 - (NSDictionary *)dictionaryValue {
@@ -283,6 +286,10 @@ static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *albumGenres;    // Deezer album id -> genres
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *albumYears;    // Deezer album id -> release year
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *artistGender;  // normalized artist -> gender or ""
+// What they fixed: recording -> {"ids": its copies seen, "fix": YTMUSongFeatures.fixed}, and the copy
+// they picked for playlists: recording -> video id.
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *fixes;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *picks;
 @property (nonatomic) BOOL dirty;
 @property (nonatomic, strong) NSMutableSet<NSString *> *inFlight; // songs being looked up right now
 - (BOOL)enrichPass:(NSArray<YTMUTrack *> *)tracks lookups:(YTMULookup)lookups
@@ -316,6 +323,7 @@ static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
     self.albumGenres = [root[@"albums"] mutableCopy] ?: [NSMutableDictionary dictionary];
     self.albumYears = [root[@"albumYears"] mutableCopy] ?: [NSMutableDictionary dictionary];
     self.artistGender = [root[@"artists"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    [self loadFixes];
 }
 
 - (void)save {
@@ -481,7 +489,7 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
             f.duration = t.duration;
             f.version = VersionWords(Decorations(t.title, f.artist, NULL));
             [self recompute:f];
-            @synchronized (self) { self.features[t.videoId] = f; self.dirty = YES; }
+            @synchronized (self) { [self applyFixesTo:f of:t]; self.features[t.videoId] = f; self.dirty = YES; }
         } else {
             // Saved by an earlier build, or the length wasn't known then.
             BOOL changed = NO;
@@ -492,6 +500,84 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
         [out addObject:f];
     }
     return out;
+}
+
+#pragma mark Fixed by them
+
+// In a file of its own: what's looked up is thrown away when a new version finds out more, this never is.
+- (NSString *)fixesPath {
+    return [[[self path] stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"fixes.plist"];
+}
+
+- (void)loadFixes {
+    NSDictionary *root = [NSDictionary dictionaryWithContentsOfFile:[self fixesPath]];
+    self.fixes = [([root[@"songs"] isKindOfClass:[NSDictionary class]] ? root[@"songs"] : @{}) mutableCopy];
+    self.picks = [([root[@"picks"] isKindOfClass:[NSDictionary class]] ? root[@"picks"] : @{}) mutableCopy];
+    for (NSString *key in self.fixes.allKeys) {
+        NSDictionary *entry = self.fixes[key];
+        if (![entry isKindOfClass:[NSDictionary class]] || ![entry[@"ids"] isKindOfClass:[NSArray class]] || ![entry[@"fix"] isKindOfClass:[NSDictionary class]]) {
+            [self.fixes removeObjectForKey:key];
+            continue;
+        }
+        for (NSString *vid in entry[@"ids"]) self.features[vid].fixed = entry[@"fix"];
+    }
+}
+
+// Under @synchronized (self).
+- (void)saveFixes {
+    [@{@"songs": self.fixes, @"picks": self.picks} writeToFile:[self fixesPath] atomically:YES];
+}
+
+static NSString *RecordingOf(YTMUTrack *t) {
+    NSString *key = [YTMUSongCopies keyForTitle:t.title artist:t.artist];
+    return key.length ? key : [@"id:" stringByAppendingString:t.videoId ?: @""];
+}
+
+// A song just met: what was said of another copy of it holds for it too. Under @synchronized (self).
+- (void)applyFixesTo:(YTMUSongFeatures *)f of:(YTMUTrack *)t {
+    if (!self.fixes.count) return;
+    NSString *key = RecordingOf(t);
+    NSDictionary *entry = self.fixes[key];
+    if (!entry) return;
+    f.fixed = entry[@"fix"];
+    if ([entry[@"ids"] containsObject:t.videoId]) return;
+    self.fixes[key] = @{@"ids": [entry[@"ids"] arrayByAddingObject:t.videoId], @"fix": entry[@"fix"]};
+    [self saveFixes];
+}
+
+- (void)fix:(NSString *)what of:(YTMUTrack *)song to:(id)value {
+    if (!song.videoId.length || !what.length) return;
+    [self baseFeaturesFor:@[song]];
+    NSString *key = RecordingOf(song);
+    @synchronized (self) {
+        NSDictionary *entry = self.fixes[key], *fix = YTMUFixesWith(entry[@"fix"], what, value);
+        NSMutableOrderedSet<NSString *> *ids = [NSMutableOrderedSet orderedSetWithArray:entry[@"ids"] ?: @[]];
+        [ids addObject:song.videoId];
+        // Its other copies among the songs met: their names are kept cleaned, which gives the same recording.
+        if (!entry) for (NSString *vid in self.features) {
+            YTMUSongFeatures *f = self.features[vid];
+            YTMUTrack *t = [YTMUTrack new];
+            t.videoId = vid; t.artist = f.artist;
+            t.title = f.version.length ? [NSString stringWithFormat:@"%@ (%@)", f.title ?: @"", f.version] : f.title;
+            if ([RecordingOf(t) isEqualToString:key]) [ids addObject:vid];
+        }
+        for (NSString *vid in ids) self.features[vid].fixed = fix;
+        if (fix) self.fixes[key] = @{@"ids": ids.array, @"fix": fix};
+        else [self.fixes removeObjectForKey:key];
+        [self saveFixes];
+    }
+}
+
+- (void)pick:(YTMUTrack *)copy {
+    if (!copy.videoId.length) return;
+    @synchronized (self) {
+        self.picks[RecordingOf(copy)] = copy.videoId;
+        [self saveFixes];
+    }
+}
+
+- (BOOL)isPicked:(YTMUTrack *)copy {
+    @synchronized (self) { return self.picks.count && copy.videoId.length && [self.picks[RecordingOf(copy)] isEqualToString:copy.videoId]; }
 }
 
 #pragma mark AI labels

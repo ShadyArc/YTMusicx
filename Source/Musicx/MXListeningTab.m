@@ -1,4 +1,5 @@
 #import "MXListeningTab.h"
+#import "MXLibraryTab.h"
 #import "MXDreamUI.h"
 #import "MXStudioViewController.h"
 #import "../AIPlaylist/YTMUAccount.h"
@@ -114,31 +115,39 @@ MXRow *MXSongRow(UIViewController *page, NSArray<YTMUTrack *> *songs, NSUInteger
     MXRow *row = [[MXRow alloc] initWithPicture:cover title:song.title note:note];
     __weak UIViewController *weakPage = page;
     row.onTap = ^{ [MXStudioViewController play:songs at:index from:weakPage]; };
-    row.end = MXDots(song.title, ^{
-        MXSheet *sheet = [[MXSheet alloc] initWithTitle:song.title text:song.artist];
-        [sheet add:@"Play" note:nil symbol:@"play" then:^{ [MXStudioViewController play:songs at:index from:weakPage]; }];
-        [sheet add:@"Make a playlist like it" note:nil symbol:@"music.note.list" then:^{ [MXStudioViewController make:[YTMUStart likeSong:song] from:weakPage]; }];
-        NSString *artist = song.artist.length ? [YTMUListening artistOf:song.artist among:Facts().known ?: [NSSet set]] : nil;
-        if (artist && ![weakPage isKindOfClass:[MXArtistPage class]])
-            [sheet add:[@"More of " stringByAppendingString:artist] note:nil symbol:@"person" then:^{
-                [weakPage.navigationController pushViewController:[[MXArtistPage alloc] initWithArtist:artist] animated:YES];
-            }];
-        YTMUTaste *taste = [YTMUTaste shared];
-        YTMUNever *never = [taste neverFor:song];
-        [sheet add:never ? @"Allow it in playlists again" : @"Never in a playlist" note:nil symbol:never ? @"checkmark.circle" : @"nosign" then:^{
-            if (never) [taste allow:never]; else [taste neverPlaySong:song];
-            [MXToast show:never ? @"It can be in new playlists again" : @"Not in any new playlist from now on" in:weakPage.view];
-            if (changed) changed();
-        }];
-        YTMUListenLog *log = [YTMUListenLog shared];
-        [[sheet add:@"Forget I played it" note:@"As if you never did" symbol:@"trash" then:^{
-            [log forgetSongs:@[song.videoId]];
-            [MXToast show:[NSString stringWithFormat:@"Forgot that you played “%@”", song.title] in:weakPage.view];
-            if (changed) changed();
-        }] makeRed];
-        [sheet showFrom:weakPage];
-    });
+    row.end = MXDots(song.title, ^{ MXSongMore(weakPage, songs, index, changed); });
     return row;
+}
+
+void MXSongMore(UIViewController *page, NSArray<YTMUTrack *> *songs, NSUInteger index, void (^changed)(void)) {
+    if (!page || index >= songs.count) return;
+    YTMUTrack *song = songs[index];
+    __weak UIViewController *weakPage = page;
+    MXSheet *sheet = [[MXSheet alloc] initWithTitle:song.title text:song.artist];
+    [sheet add:@"Play" note:nil symbol:@"play" then:^{ [MXStudioViewController play:songs at:index from:weakPage]; }];
+    [sheet add:@"Make a playlist like it" note:nil symbol:@"music.note.list" then:^{ [MXStudioViewController make:[YTMUStart likeSong:song] from:weakPage]; }];
+    NSString *artist = song.artist.length ? [YTMUListening artistOf:song.artist among:Facts().known ?: [NSSet set]] : nil;
+    if (artist && ![weakPage isKindOfClass:[MXArtistPage class]])
+        [sheet add:[@"More of " stringByAppendingString:artist] note:nil symbol:@"person" then:^{
+            [weakPage.navigationController pushViewController:[[MXArtistPage alloc] initWithArtist:artist] animated:YES];
+        }];
+    [sheet add:@"What Musicx knows" note:@"Speed, kind, language, feel. Correct what's wrong" symbol:@"info.circle" then:^{
+        [weakPage.navigationController pushViewController:[[MXSongPage alloc] initWithSong:song] animated:YES];
+    }];
+    YTMUTaste *taste = [YTMUTaste shared];
+    YTMUNever *never = [taste neverFor:song];
+    [sheet add:never ? @"Allow it in playlists again" : @"Never in a playlist" note:nil symbol:never ? @"checkmark.circle" : @"nosign" then:^{
+        if (never) [taste allow:never]; else [taste neverPlaySong:song];
+        [MXToast show:never ? @"It can be in new playlists again" : @"Not in any new playlist from now on" in:weakPage.view];
+        if (changed) changed();
+    }];
+    YTMUListenLog *log = [YTMUListenLog shared];
+    [[sheet add:@"Forget I played it" note:@"As if you never did" symbol:@"trash" then:^{
+        [log forgetSongs:@[song.videoId]];
+        [MXToast show:[NSString stringWithFormat:@"Forgot that you played “%@”", song.title] in:weakPage.view];
+        if (changed) changed();
+    }] makeRed];
+    [sheet showFrom:weakPage];
 }
 
 #pragma mark - The tab

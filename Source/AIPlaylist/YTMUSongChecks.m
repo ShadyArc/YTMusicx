@@ -1,4 +1,5 @@
 #import "YTMUSongChecks.h"
+#import "YTMUSongFixes.h"
 #import "YTMUStylePlaces.h"
 #import "YTMUGenreEvidence.h"
 #import "YTMUSongLanguage.h"
@@ -9,21 +10,28 @@
 #pragma mark - What's known of a song
 
 double YTMUEnergyOf(YTMUSongFeatures *f) {
+    NSArray<NSNumber *> *said = f.fixed[YTMUFixFeel];
+    if (said.count == 2) return said[0].doubleValue;
     double heard = f.sound ? f.sound.energy : -1;
     return heard >= 0 ? heard : f.energy;
 }
 
 double YTMUValenceOf(YTMUSongFeatures *f) {
+    NSArray<NSNumber *> *said = f.fixed[YTMUFixFeel];
+    if (said.count == 2) return said[1].doubleValue;
     double heard = f.sound ? f.sound.valence : -1;
     return heard >= 0 ? heard : f.valence;
 }
 
 NSInteger YTMUInstrumental(YTMUSongFeatures *f) {
+    NSString *said = f.fixed[YTMUFixSinger] ?: f.fixed[YTMUFixLanguage];
+    if (said) return [said isEqualToString:@"none"];
     if (f.instrumental >= 0) return f.instrumental;
     return f.sound ? [f.sound instrumental] : -1;
 }
 
 NSString *YTMUSinger(YTMUSongFeatures *f) {
+    if (f.fixed[YTMUFixSinger]) return f.fixed[YTMUFixSinger];
     // "group" only says there are several: the voice heard says more.
     if (f.vocalGender.length && ![f.vocalGender isEqualToString:@"group"]) return f.vocalGender;
     return [f.sound singer] ?: f.vocalGender;
@@ -96,7 +104,8 @@ YTMUFit YTMUCheckFeeling(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString **why) 
     if (!asksEnergy && !asksMood) return YTMUFitYes;
     double energy, mood;
     Off(f, q, &energy, &mood);
-    BOOL energySure = f.aiKnown || (f.sound && f.sound.energy >= 0), moodSure = f.aiKnown || (f.sound && f.sound.valence >= 0);
+    BOOL said = f.fixed[YTMUFixFeel] != nil;
+    BOOL energySure = said || f.aiKnown || (f.sound && f.sound.energy >= 0), moodSure = said || f.aiKnown || (f.sound && f.sound.valence >= 0);
     YTMUFit byEnergy = asksEnergy ? HowFar(fabs(energy), energySure) : YTMUFitYes, byMood = asksMood ? HowFar(fabs(mood), moodSure) : YTMUFitYes;
     BOOL energyWorse = byEnergy != byMood ? byEnergy > byMood : fabs(energy) >= fabs(mood);
     YTMUFit fit = MAX(byEnergy, byMood);
@@ -118,7 +127,7 @@ YTMUFit YTMUCheckTempo(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString **why) {
     }
     // Speeds are often told at half (85 for 170). That counts for songs that feel fast; no beat is
     // danced at 200, and a fast song never counts as slow.
-    BOOL told = q.minTempo >= 140 && bpm <= 100 && YTMUEnergyOf(f) >= 0.45;
+    BOOL told = !f.fixed[YTMUFixSpeed] && q.minTempo >= 140 && bpm <= 100 && YTMUEnergyOf(f) >= 0.45;
     double least = DBL_MAX, off = 0;
     for (double k = 1; k <= (told ? 2 : 1); k++) {
         double v = bpm * k, d = q.minTempo > 0 && v < q.minTempo ? v - q.minTempo : q.maxTempo > 0 && v > q.maxTempo ? v - q.maxTempo : 0;
@@ -137,8 +146,23 @@ YTMUFit YTMUCheckTempo(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString **why) {
 static const NSUInteger kFewStyles = 40;
 static const NSInteger kNothingClose = 25;
 
+// They said what kind it is: only that counts.
+static YTMUFit SaidGenre(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL found, NSString **why) {
+    YTMUSays says = YTMUSaysNo;
+    for (NSString *g in q.genres) {
+        YTMUSays s = YTMUStoreSays([f kinds], g);
+        NSArray *scene = YTMUSceneLanguages(g); // pop in Korean is K-pop
+        if (scene && s >= YTMUSaysMaybe && [scene containsObject:[f sungIn] ?: @""]) s = YTMUSaysYes;
+        says = MAX(says, s);
+    }
+    if (says >= YTMUSaysLikely || (says == YTMUSaysMaybe && found)) return YTMUFitYes; // a wider name, and a search for it found the song
+    if (why) *why = says == YTMUSaysMaybe ? [@"~" stringByAppendingString:q.genres.firstObject] : @"of another genre";
+    return says == YTMUSaysMaybe ? YTMUFitLoosened : YTMUFitNo;
+}
+
 YTMUFit YTMUCheckGenre(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL found, NSString **why) {
     if (!q.genres.count) return YTMUFitYes;
+    if (f.fixed[YTMUFixKind]) return SaidGenre(f, q, found, why);
     NSArray<NSString *> *heard = f.sound ? [f.sound genreWords] : @[];
     YTMUSays store = YTMUSaysNothing, sound = YTMUSaysNothing;
     NSString *text = [NSString stringWithFormat:@" %@ ", [f searchableText]];
@@ -229,7 +253,7 @@ double YTMUStyleOdds(YTMUSongFeatures *f, NSArray<NSString *> *styles) {
 
 YTMUFit YTMUCheckStyle(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL found, double around, NSString **why) {
     if (!q.styles.count) return YTMUFitYes;
-    NSString *text = [[NSString stringWithFormat:@"%@ %@", [f searchableText], [f.aiGenres componentsJoinedByString:@" , "] ?: @""] lowercaseString];
+    NSString *text = [[NSString stringWithFormat:@"%@ %@", [f searchableText], f.fixed[YTMUFixKind] ? @"" : [f.aiGenres componentsJoinedByString:@" , "] ?: @""] lowercaseString];
     for (NSString *name in q.styles) {
         YTMUStyle *s = [YTMUVocabulary styleNamed:name];
         if (!s || Matches(text, s.pattern)) return YTMUFitYes; // its title, album or genre says so
@@ -244,6 +268,13 @@ YTMUFit YTMUCheckStyle(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL found, double
 }
 
 YTMUFit YTMUCheckGenresLeftOut(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString **why) {
+    if (f.fixed[YTMUFixKind]) {
+        for (NSString *g in q.excludeGenres) if (YTMUStoreSays([f kinds], g) >= YTMUSaysLikely) {
+            if (why) *why = [@"really " stringByAppendingString:g];
+            return YTMUFitNo;
+        }
+        return YTMUFitYes;
+    }
     NSArray<NSString *> *heard = f.sound ? [f.sound genreWords] : @[];
     YTMUFit fit = YTMUFitYes;
     for (NSString *g in q.excludeGenres) {
@@ -252,7 +283,7 @@ YTMUFit YTMUCheckGenresLeftOut(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString *
         // Songs asked for in just that language are in it, however their words were read.
         BOOL home = scene && q.languages.count;
         for (NSString *l in q.languages) home = home && [scene containsObject:l];
-        home = home || [scene containsObject:f.language ?: @""];
+        home = home || [scene containsObject:[f sungIn] ?: @""];
         YTMUSays store = YTMUStoreSays(f.genres, g), sound = YTMUSoundSays(heard, g);
         if (store == YTMUSaysYes || sound == YTMUSaysYes || YTMUStoreSays(f.aiGenres, g) == YTMUSaysYes) {
             if (why) *why = [@"really " stringByAppendingString:g];
@@ -325,7 +356,7 @@ YTMUFit YTMUCheckThemes(YTMUSongFeatures *f, NSString *title, YTMUVibeQuery *q, 
     if (YTMUInstrumental(f) == 1) return YTMUFitNo;
     if (!f.lyricsDone) return YTMUFitIfChecked;
     // The words are there and don't say it. Only in English, the words looked for are.
-    if (f.lyrics.length && (!f.language.length || [f.language isEqualToString:@"en"])) return YTMUFitNo;
+    if (f.lyrics.length && (![f sungIn].length || [[f sungIn] isEqualToString:@"en"])) return YTMUFitNo;
     if (why) *why = [NSString stringWithFormat:@"~about %@", q.themes.firstObject];
     return YTMUFitLoosened;
 }

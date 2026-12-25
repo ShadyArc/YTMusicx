@@ -10,10 +10,12 @@ void MXStyleBar(UIViewController *page);
 
 UILabel *MXLabel(NSString *text, CGFloat size, UIFontWeight weight, UIColor *color); // as many lines as it needs
 UIView *MXInset(UIView *view, CGFloat top, CGFloat side, CGFloat bottom);
+void MXFill(UIView *view, UIView *in, CGFloat top, CGFloat side, CGFloat bottom);    // the same, straight into a view
 UIView *MXCard(UIView *content);                                                     // with the page's margins
 UIView *MXSectionHead(NSString *title, NSString *button, void (^tapped)(void));      // button nil: only the title
 CGFloat MXHeightOf(UIView *view, CGFloat width);                                     // laid out at that width
 UIImage *MXSymbol(NSString *name, CGFloat size, UIImageSymbolWeight weight);
+UITextField *MXSearchField(NSString *hint);                                          // 44 high, with a magnifying glass
 
 // Scrolls also when the finger comes down on a button.
 @interface MXScrollView : UIScrollView
@@ -87,7 +89,8 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action);
 @interface MXSheet : UIViewController
 - (instancetype)initWithTitle:(NSString *)title text:(NSString *)text;
 - (void)addView:(UIView *)view;
-- (MXRow *)add:(NSString *)name note:(NSString *)note symbol:(NSString *)symbol then:(void (^)(void))then; // closes it first
+- (MXRow *)add:(NSString *)name note:(NSString *)note symbol:(NSString *)symbol then:(void (^)(void))then; // closes it first; symbol nil: only text
+- (MXRow *)choose:(NSString *)name note:(NSString *)note symbol:(NSString *)symbol chosen:(BOOL)chosen then:(void (^)(void))then; // one of a few, the one chosen ticked
 - (void)showFrom:(UIViewController *)page;
 @end
 
