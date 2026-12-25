@@ -11,6 +11,12 @@
 // more artists of theirs. `names`: how many of their artists a text names.
 + (NSString *)bestOf:(NSArray<NSString *> *)heard names:(NSUInteger (^)(NSString *text))names;
 
+// What was said, after what the box has already: "songs like" + "Mira Sol", "rap songs" + "Make it 20" -> "rap songs, make it 20".
++ (NSString *)adding:(NSString *)said to:(NSString *)typed;
+
+// How much of the text heard so far stands: up to the first word that wasn't there, or was another one, a moment ago.
++ (NSUInteger)standing:(NSString *)heard since:(NSString *)before;
+
 // Words to listen for: their artists, most played first, then music words. 100 at most.
 + (NSArray<NSString *> *)hintsWithArtists:(NSArray<NSString *> *)artists;
 @end

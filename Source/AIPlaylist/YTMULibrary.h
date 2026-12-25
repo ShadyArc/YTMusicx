@@ -16,6 +16,7 @@ extern NSString *const YTMULibraryProgressNotification;
 + (instancetype)shared; // of the account signed in
 
 - (NSArray<YTMUTrack *> *)tracks; // nil until loaded
+- (BOOL)knows:(NSString *)videoId; // it's in their liked songs or history, as last read in this run
 
 // Blocking. Uses the copy saved on the phone when there is one (refreshing it in
 // the background when it's older than 30 minutes); otherwise fetches it, calling

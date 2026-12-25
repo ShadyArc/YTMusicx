@@ -21,6 +21,7 @@ typedef NS_ENUM(NSInteger, YTMUPhraseSays) { YTMUPhraseSaysNothing, YTMUPhraseSa
 @property (nonatomic) NSInteger perArtist;  // most songs by one artist, 0 = not said
 @property (nonatomic, copy) NSString *popularity;           // "hits", "hidden" or ""
 @property (nonatomic, copy) NSArray<NSString *> *themes;    // what the songs are about
+@property (nonatomic, copy) NSArray<NSString *> *notThemes; // "no songs about breakups"
 @property (nonatomic) BOOL forgotten;       // songs they haven't played for long
 @property (nonatomic, copy) NSArray<YTMURequestPart *> *shares; // side by side: mixed through the playlist
 @property (nonatomic, copy) NSArray<YTMURequestPart *> *stages; // one after the other

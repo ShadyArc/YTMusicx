@@ -19,7 +19,7 @@
 @property (nonatomic, copy) NSArray<NSString *> *genres;          // wanted (soft boost)
 @property (nonatomic, copy) NSArray<NSString *> *styles;          // narrower than a genre: "soft rock", "deep house" (names of YTMUVocabulary's styles)
 @property (nonatomic, copy) NSArray<NSString *> *excludeGenres;   // hard filter
-@property (nonatomic, copy) NSArray<NSString *> *excludeTerms;    // words that must not appear in title/artist/tags
+@property (nonatomic, copy) NSArray<NSString *> *excludeTerms;    // words that must not appear in title/artist/tags; "about:rain": what they mustn't be about
 @property (nonatomic, copy) NSArray<NSString *> *excludeArtists;
 @property (nonatomic, copy) NSArray<NSString *> *artists;         // "10 Juice WRLD songs": only songs by these
 @property (nonatomic, copy) NSArray<NSString *> *languages;       // ISO codes, e.g. "en", "hi"

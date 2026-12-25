@@ -12,10 +12,11 @@ typedef NS_ENUM(NSInteger, YTMUAccountTab) {
 };
 
 typedef NS_ENUM(NSInteger, YTMUAccountSection) {
-    YTMUAccountSectionStats,          // real listens, skips, previews… as cards
+    YTMUAccountSectionHours,          // how long you listened, day by day
     YTMUAccountSectionArtists,        // the artists you play most
-    YTMUAccountSectionListening,      // learn from how I listen, what it has learned
-    YTMUAccountSectionClearListening,
+    YTMUAccountSectionRepeat,         // the songs you play most lately
+    YTMUAccountSectionStarts,         // playlists to make of it with one tap
+    YTMUAccountSectionLearns,         // your taste, listen privately, what counts, forget something
     YTMUAccountSectionAI,             // which AI, the keys
     YTMUAccountSectionKeyHelp,        // where to get a free Gemini key
     YTMUAccountSectionLibrary,        // analysis progress and its switches
@@ -26,14 +27,30 @@ typedef NS_ENUM(NSInteger, YTMUAccountSection) {
     YTMUAccountSectionCount
 };
 
+typedef NS_OPTIONS(NSUInteger, YTMUAccountHas) {
+    YTMUAccountHasPlays = 1, YTMUAccountHasArtists = 2, YTMUAccountHasRepeat = 4, YTMUAccountHasStarts = 8, YTMUAccountHasGeminiKey = 16,
+};
+
 NSString *YTMUAccountTabName(YTMUAccountTab tab);
 
-// The sections a tab shows, in order. listeningOn: learning from listening is on;
-// hasArtists: there are artists to list; hasGeminiKey: a Gemini key is saved.
-NSArray<NSNumber *> *YTMUAccountSections(YTMUAccountTab tab, BOOL listeningOn, BOOL hasArtists, BOOL hasGeminiKey);
+// The sections a tab shows, in order: only those with something in them.
+NSArray<NSNumber *> *YTMUAccountSections(YTMUAccountTab tab, YTMUAccountHas has);
 
-// The line under your picture, e.g. "412 real listens · 523 songs analyzed".
-NSString *YTMUAccountSummary(NSUInteger realListens, BOOL listeningOn, NSUInteger analyzed, NSUInteger total);
+// The line under your name, e.g. "412 real listens · 523 songs known".
+NSString *YTMUAccountSummary(NSUInteger realListens, NSUInteger analyzed, NSUInteger total);
+
+// The lines of the Listening tab and its pages.
+NSString *YTMUCounted(NSUInteger n, NSString *one, NSString *many);        // "1,240 songs"
+NSString *YTMUPrivateNote(NSTimeInterval until, NSTimeInterval now);       // "On until tomorrow morning"
+NSString *YTMUCountsNote(NSUInteger realListens, NSUInteger leftOut);      // "3,140 real listens, 820 left out"
+NSString *YTMUPlayedNote(NSUInteger times);                                // "played 11 times"
+NSString *YTMULearnNote(NSUInteger accounts);                              // accounts: how many were seen on this phone
+NSString *YTMUArtistNote(NSUInteger listens, NSString *since, NSUInteger songs); // since: "Since July"
+NSString *YTMULeaningNote(NSInteger leaning);                              // a YTMULeaning, for an artist
+
+// An artist's picture from Deezer's answer to a search for their name: of exactly that name, the best
+// known one; nil when they have none.
+NSString *YTMUArtistPicture(id reply, NSString *name);
 
 // How far the library analysis is, 0 to 1: the details first, then (if it can) listening.
 double YTMULibraryProgress(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen);
@@ -42,9 +59,9 @@ double YTMULibraryProgress(NSUInteger total, NSUInteger analyzed, NSUInteger hea
 NSString *YTMULibraryHeadline(NSUInteger total, NSUInteger analyzed, BOOL analyzing);
 NSString *YTMULibraryNote(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen, BOOL analyzing);
 
-// More than one account on this phone: whose listens these are is said. accounts: how many were seen.
-NSString *YTMUListeningNote(BOOL listeningOn, NSUInteger accounts);
-NSString *YTMUClearTitle(BOOL recents, NSUInteger accounts);
+// More than one account on this phone: whose it is is said. accounts: how many were seen.
+NSString *YTMUForgetAllTitle(NSUInteger accounts);
+NSString *YTMUClearRecentsTitle(NSUInteger accounts);
 
 // What the studio says when the account changes under it; nil for nothing.
 NSString *YTMUSwitchedText(BOOL signedOut, BOOL wasSignedOut);

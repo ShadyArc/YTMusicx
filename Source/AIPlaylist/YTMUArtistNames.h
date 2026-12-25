@@ -14,6 +14,8 @@
 + (BOOL)name:(NSString *)name occursIn:(NSString *)text;
 // "Juice WRLD & Marshmello" -> the whole line and each name in it.
 + (NSArray<NSString *> *)partsOf:(NSString *)line;
+// Those of the songs that are by them, alone or with others. "Queen" isn't "Queen Latifah".
++ (NSArray<YTMUTrack *> *)songs:(NSArray<YTMUTrack *> *)tracks by:(NSString *)artist;
 
 // The artists in the user's music. Call once the library is loaded.
 + (void)learnFrom:(NSArray<YTMUTrack *> *)tracks;

@@ -283,7 +283,7 @@ static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, YTMUPhraseSays (
 + (instancetype)partsOf:(NSString *)text means:(YTMUPhraseSays (^)(NSString *))means {
     YTMURequestParts *p = [YTMURequestParts new];
     NSMutableString *t = [text ?: @"" mutableCopy];
-    p.popularity = @""; p.themes = @[]; p.shares = @[]; p.stages = @[];
+    p.popularity = @""; p.themes = @[]; p.notThemes = @[]; p.shares = @[]; p.stages = @[];
 
     // How many by one artist: "no more than one per artist", "every song by a different artist".
     NSString *perArtist = @"(?:\\b(?:only|just|max(?:imum)?(?:\\s+of)?|at\\s+most|(?:no|not)\\s+more\\s+than|up\\s+to|limit(?:\\s+(?:of|to))?)\\s+)?\\b(\\d{1,2}|one|an?|a\\s+single)\\s*(?:songs?|tracks?)?\\s*(?:max\\s+)?(?:per|(?:for|from|by|of)\\s+(?:each|every)|/)\\s*(?:artist|singer|band)s?(?:\\s+(?:max|only|please))?\\b";
@@ -326,17 +326,31 @@ static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, YTMUPhraseSays (
     else if (given > 0 && weights == 0) for (YTMURequestPart *s in p.stages) s.share = s.minutes / given;
 
     // What the songs are about. The words stay: "about missing someone" says how it feels too.
-    NSMutableArray *themes = [NSMutableArray array];
+    NSMutableArray *themes = [NSMutableArray array], *notThemes = [NSMutableArray array];
+    NSMutableArray<NSValue *> *ruledOut = [NSMutableArray array];
     for (NSTextCheckingResult *a in AllMatches([@"\\b(?:songs?|music|tracks?|lyrics|something|anything|stuff|ones?|playlist|raps?|ballads?)\\s+(?:that\\s+(?:are|is|talks?|sings?)\\s+|talking\\s+|all\\s+|which\\s+are\\s+)*(?:about|(?:that\\s+|which\\s+)?(?:mention(?:s|ing)?|referenc(?:es?|ing)|name-?drop(?:s|ping)?))\\s+(?:my\\s+|the\\s+|being\\s+|how\\s+)?(.+?)" stringByAppendingString:kStop], t)) {
         NSArray *words = [Squash(Group(a, 1, t)) componentsSeparatedByString:@" "];
         NSString *theme = [[words subarrayWithRange:NSMakeRange(0, MIN(4u, words.count))] componentsJoinedByString:@" "];
-        if (theme.length && ![themes containsObject:theme]) [themes addObject:theme];
+        // "No songs about breakups" isn't about breakups, nor says it how the others should feel.
+        NSString *before = [t substringToIndex:a.range.location];
+        NSRange no = [before rangeOfString:@"\\b(?:no|not|without|avoid|skip|exclude|remove|never(?:\\s+(?:play|add|include))?|(?:don'?t|do\\s+not)\\s+(?:want|play|add|include|like))(?:\\s+(?:any|more|sad|those|these|the))*\\s*$" options:NSRegularExpressionSearch];
+        if (theme.length && no.location != NSNotFound) {
+            [notThemes addObject:theme];
+            [ruledOut addObject:[NSValue valueWithRange:NSMakeRange(no.location, NSMaxRange(a.range) - no.location)]];
+        } else if (theme.length && ![themes containsObject:theme]) [themes addObject:theme];
     }
+    for (NSTextCheckingResult *a in AllMatches([@"\\b(?:nothing|none|not)\\s+(?:that'?s\\s+|too\\s+)?about\\s+(?:my\\s+|the\\s+|being\\s+)?(.+?)" stringByAppendingString:kStop], t)) {
+        NSArray *words = [Squash(Group(a, 1, t)) componentsSeparatedByString:@" "];
+        if (words.count > 4 || ![words[0] length]) continue;
+        [notThemes addObject:[words componentsJoinedByString:@" "]];
+        [ruledOut addObject:[NSValue valueWithRange:a.range]];
+    }
+    for (NSValue *v in ruledOut) Blank(t, v.rangeValue);
     for (NSTextCheckingResult *a in AllMatches(@"\\b(?:with|that\\s+(?:have|has|say|contain)|having|have|has|containing)\\s+(?:the\\s+(?:words?|name)\\s+)?[\"“']?([^\"”,;]{2,30}?)[\"”']?\\s+in\\s+(?:the|its|their)\\s+(?:song\\s+)?(?:titles?|names?)\\b", [t copy])) {
         [themes addObject:[@"title:" stringByAppendingString:Squash(Group(a, 1, t))]];
         Blank(t, a.range);
     }
-    p.themes = themes;
+    p.themes = themes; p.notThemes = notThemes;
     p.rest = t;
     return p;
 }

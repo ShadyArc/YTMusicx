@@ -945,7 +945,9 @@ static NSString *Tidy(NSString *prompt) {
                   @[@"\\bbday\\b", @"birthday"], @[@"\\bppl\\b", @"people"], @[@"\\btho\\b", @"though"], @[@"\\bur\\b", @"your"], @[@"\\bcuz\\b|\\bbcoz\\b|\\bcoz\\b", @"because"], @[@"\\bbf\\b", @"boyfriend"], @[@"\\bgf\\b", @"girlfriend"],
                   @[@"\\b(?:song'?z|songz|trax)\\b", @"songs"], @[@"\\bmusik\\b|\\bmuzik\\b|\\bmuzic\\b", @"music"], @[@"\\b(?:playlst|playlis|plylist|plalist|play\\s+list|playist)\\b", @"playlist"],
                   @[@"\\bchil\\b|\\bchillin'?(?!g)\\b", @"chill"], @[@"\\bvibin'?(?!g)\\b", @"vibing"], @[@"\\bwrkout\\b", @"workout"], @[@"\\btmrw\\b", @"tomorrow"], @[@"\\btonite\\b|\\b2nite\\b", @"tonight"], @[@"\\blofi\\s+hip\\s*hop\\b", @"lofi"],
-                  @[@"\\b(?:nothing|none|no\\s+one|nobody)\\s+(?:else\\s+)?but\\b", @"only"]];
+                  @[@"\\b(?:nothing|none|no\\s+one|nobody)\\s+(?:else\\s+)?but\\b", @"only"],
+                  // "songs by artists who sound like X": songs like X
+                  @[@"\\b(?:by|from)\\s+(?:(?:some|other|more)\\s+)*(?:artists?|bands?|singers?|rappers?|people|acts?|groups?|producers?|musicians?|guys)\\s+(?:(?:who|that|which)\\s+)?(?:(?:all|kinda|really|also|are|sound|sing|rap|play|feel|kind\\s+of|sort\\s+of|a\\s+(?:lot|bit|little))\\s+)*(?:like|similar\\s+to|close\\s+to)\\s+(?!(?:me|us|mine|my|that|this|them|these|those)\\b)", @"like "]];
     });
     for (NSArray<NSString *> *row in table) ReplaceAll(s, row[0], ^NSString *(NSTextCheckingResult *m, NSString *src) { return row[1]; });
     // "chilllll", "sooo saaad"
@@ -1249,6 +1251,7 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
         if (Matches(t, [NSString stringWithFormat:@"(?<!not )\\b(?:only|strictly|exclusively|nothing\\s+but|just\\s+the|all\\s+the)\\s+(?:the\\s+|his\\s+|her\\s+|their\\s+|really\\s+|super\\s+|very\\s+)*%@", f.pattern])) q.onlyThat = YES;
     NSArray *seeds = q.seeds;
     for (NSString *p in excluded) ApplyExclusion(q, p, names);
+    for (NSString *theme in parts.notThemes) q.excludeTerms = Add(q.excludeTerms, [@"about:" stringByAppendingString:[YTMUArtistNames text:theme withNames:names]]);
     q.seeds = seeds; // "like Adele but not Adele"
     if (q.maxEnergy >= 0 && q.energy > q.maxEnergy) q.energy = q.maxEnergy;
 

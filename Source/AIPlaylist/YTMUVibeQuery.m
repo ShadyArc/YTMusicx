@@ -210,7 +210,7 @@ static NSString *Many(NSInteger minutes) {
     for (NSString *g in self.excludeGenres) [parts addObject:[@"no " stringByAppendingString:g]];
     for (NSString *a in self.excludeArtists) [parts addObject:[@"no " stringByAppendingString:a.capitalizedString]];
     for (NSString *l in self.excludeLanguages) [parts addObject:[@"no " stringByAppendingString:language(l)]];
-    for (NSString *w in self.excludeTerms) [parts addObject:[@"no " stringByAppendingString:w]];
+    for (NSString *w in self.excludeTerms) [parts addObject:[w hasPrefix:@"about:"] ? [@"not about " stringByAppendingString:[w substringFromIndex:6]] : [@"no " stringByAppendingString:w]];
     if (!self.allowExplicit) [parts addObject:@"clean"];
     if (![self.arc isEqualToString:@"steady"] && !self.stages.count) [parts addObject:[self.arc isEqualToString:@"build"] ? @"builds up" : [self.arc isEqualToString:@"peak"] ? @"rises and cools down" : @"winds down"];
     return [parts componentsJoinedByString:@" · "];

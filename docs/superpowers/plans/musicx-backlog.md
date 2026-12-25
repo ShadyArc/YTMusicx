@@ -595,3 +595,24 @@ The owner picked all of this, in this order. Each part is pushed when it's done.
 5. **More ways to start:** the playing song, a playlist, blends of artists, mixes in parts.
 6. **Keep going after saving:** reopen, change and update a playlist Musicx made. One it didn't make
    is never changed without asking first.
+
+## 14. Your Musicx, as far as it can go (pictures approved 2026-12-25, being built)
+
+Four parts, in this order, each pushed when its checks pass.
+
+1. **New look, Listening, taste, privacy and the microphone (built 2026-12-25, not yet seen on a phone).**
+   - `YTMUListening` works out hours, bars, artists and songs per week, month and all time from the
+     listening log. `YTMUTaste` keeps what someone set themselves (less, normal, more, never) apart
+     from what Musicx works out; new playlists follow both. `YTMUStart` is what a playlist can be
+     made from without words: what they play, an artist, a blend, a song.
+   - A thing said for **Never play** is refused, with why, when it can't be told from other wishes.
+   - Listening privately and forgetting also hold for the test log and for YouTube Music's history
+     as Musicx reads it.
+   - The pages share one kit: `MXPage` (page, rows, bars, sheets, picking from a list) and
+     `MXPictures`. The listening look is `MXTalkCard`, around `MXTalk`.
+   - **To check on a phone:** iOS's two permission questions, the music pausing and going on, how
+     well songs and artists are understood, and all the new pages.
+2. **Library:** a map of moods, song lists with filters, worth a look, and fixing a song's details.
+3. **Ask box and AI:** questions and changes in plain words with undo, rules to always remember,
+   the owner's own words, Try it, requests used today.
+4. **Settings:** how songs change, defaults for new playlists, colour, backup, space used.

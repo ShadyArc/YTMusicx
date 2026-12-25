@@ -39,6 +39,8 @@ FOUNDATION_EXPORT YTMUDayPart YTMUDayPartAt(NSTimeInterval time);
 // Posted on the main queue each time a play is recorded.
 extern NSString *const YTMUListenLogDidRecordNotification;
 
+@class YTMUListening;
+
 // One per account: each has its own listens (listens.json in its place).
 @interface YTMUListenLog : NSObject <YTMUPersonal>
 + (instancetype)shared; // of the account signed in
@@ -47,6 +49,15 @@ extern NSString *const YTMUListenLogDidRecordNotification;
 // recorded, and what was recorded is still used until cleared.
 + (BOOL)isEnabled;
 + (void)setEnabled:(BOOL)enabled;
+
+// Listening privately (a party, a friend on the phone), for the whole phone too: nothing is recorded
+// until then. 0 when it isn't on, or to end it.
++ (NSTimeInterval)privateUntil;
++ (void)listenPrivatelyUntil:(NSTimeInterval)time;
++ (BOOL)isRecording; // turned on, and not listening privately
+// A song playing privately. YouTube Music's own history will have it: it's not taken from there,
+// unless it was theirs before.
+- (void)playedPrivately:(NSString *)videoId theirs:(BOOL)theirs;
 
 // From the player hooks.
 - (void)playerAt:(double)position duration:(double)duration videoId:(NSString *)videoId;
@@ -58,8 +69,10 @@ extern NSString *const YTMUListenLogDidRecordNotification;
 
 // Title and artist of the song playing, from the player, so songs you really
 // listened to can be used even when YouTube Music's history page leaves them out.
-- (BOOL)needsDetailsFor:(NSString *)videoId;
+- (BOOL)hasNameFor:(NSString *)videoId;
 - (void)noteTitle:(NSString *)title author:(NSString *)author forVideoId:(NSString *)videoId;
+- (NSArray<NSString *> *)unnamed;                     // songs played whose name isn't known
+- (void)nameFrom:(NSArray<YTMUTrack *> *)tracks;      // fills those in from songs that are
 
 // Songs started from the studio to try them out: their plays in the next few hours are trying
 // out, counted apart (not a skip when moved on from, not taste when played through).
@@ -67,9 +80,9 @@ extern NSString *const YTMUListenLogDidRecordNotification;
 // How trying these out went: @{@"played": songs tried, @"through": played through or most of
 // the way, @"skipped": moved on from early}.
 - (NSDictionary<NSString *, NSNumber *> *)tryingOutFor:(NSArray<NSString *> *)videoIds;
-// One line for the studio from tryingOutFor:, or nil when none were tried.
 // Stats from a list of recorded plays (oldest first), as of `now`.
 + (NSDictionary<NSString *, YTMUListenStats *> *)statsFromPlays:(NSArray<NSDictionary *> *)plays now:(NSTimeInterval)now;
+// One line for the studio from tryingOutFor:, or nil when none were tried.
 + (NSString *)scorecardFor:(NSDictionary<NSString *, NSNumber *> *)tried of:(NSUInteger)total;
 
 - (YTMUListenStats *)statsFor:(NSString *)videoId;   // nil if never seen by this tweak
@@ -83,5 +96,16 @@ extern NSString *const YTMUListenLogDidRecordNotification;
 - (NSArray<NSArray *> *)topArtists:(NSUInteger)limit;
 - (BOOL)hasData;                                      // at least a few plays logged
 - (NSDictionary<NSString *, NSNumber *> *)totals;    // counts per kind, for display
-- (void)reset;
+- (NSArray<NSDictionary *> *)allPlays;                // as recorded, oldest first
+- (YTMUListening *)listening;                         // the same in numbers to show: how long, when, what
+
+// Forgetting: as if it was never played. A song with no play left is left out of YouTube Music's
+// history as well (that itself stays as it is), until it's really listened to again.
+- (NSUInteger)forgetFrom:(NSTimeInterval)from to:(NSTimeInterval)to; // the number of plays forgotten
+- (NSUInteger)forgetSongs:(NSArray<NSString *> *)videoIds;
+- (void)leaveOut:(NSArray<NSString *> *)videoIds;     // only from the history
+- (void)reset;                                        // everything, also what was left out
+// Songs from YouTube Music's lists as Musicx is to see them: without those left out. A liked one
+// stays, as if it was never played.
+- (NSArray<YTMUTrack *> *)withoutForgotten:(NSArray<YTMUTrack *> *)tracks;
 @end

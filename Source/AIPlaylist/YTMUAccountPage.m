@@ -10,18 +10,19 @@ NSString *YTMUAccountTabName(YTMUAccountTab tab) {
     }
 }
 
-NSArray<NSNumber *> *YTMUAccountSections(YTMUAccountTab tab, BOOL listeningOn, BOOL hasArtists, BOOL hasGeminiKey) {
+NSArray<NSNumber *> *YTMUAccountSections(YTMUAccountTab tab, YTMUAccountHas has) {
     NSMutableArray<NSNumber *> *out = [NSMutableArray array];
     switch (tab) {
         case YTMUAccountTabListening:
-            if (listeningOn) [out addObject:@(YTMUAccountSectionStats)];
-            if (listeningOn && hasArtists) [out addObject:@(YTMUAccountSectionArtists)];
-            [out addObject:@(YTMUAccountSectionListening)];
-            [out addObject:@(YTMUAccountSectionClearListening)];
+            [out addObject:@(YTMUAccountSectionHours)]; // says so while there's nothing
+            if (has & YTMUAccountHasArtists) [out addObject:@(YTMUAccountSectionArtists)];
+            if (has & YTMUAccountHasRepeat) [out addObject:@(YTMUAccountSectionRepeat)];
+            if (has & YTMUAccountHasStarts) [out addObject:@(YTMUAccountSectionStarts)];
+            [out addObject:@(YTMUAccountSectionLearns)];
             break;
         case YTMUAccountTabAI:
             [out addObject:@(YTMUAccountSectionAI)];
-            if (!hasGeminiKey) [out addObject:@(YTMUAccountSectionKeyHelp)];
+            if (!(has & YTMUAccountHasGeminiKey)) [out addObject:@(YTMUAccountSectionKeyHelp)];
             break;
         case YTMUAccountTabLibrary:
             [out addObject:@(YTMUAccountSectionLibrary)];
@@ -36,17 +37,87 @@ NSArray<NSNumber *> *YTMUAccountSections(YTMUAccountTab tab, BOOL listeningOn, B
     return out;
 }
 
-static NSString *Counted(NSUInteger n, NSString *one, NSString *many) {
+static NSString *Number(NSUInteger n) {
     NSNumberFormatter *f = [NSNumberFormatter new];
     f.numberStyle = NSNumberFormatterDecimalStyle;
-    return [NSString stringWithFormat:@"%@ %@", [f stringFromNumber:@(n)], n == 1 ? one : many];
+    return [f stringFromNumber:@(n)] ?: [NSString stringWithFormat:@"%lu", (unsigned long)n];
 }
 
-NSString *YTMUAccountSummary(NSUInteger realListens, BOOL listeningOn, NSUInteger analyzed, NSUInteger total) {
+NSString *YTMUCounted(NSUInteger n, NSString *one, NSString *many) {
+    return [NSString stringWithFormat:@"%@ %@", Number(n), n == 1 ? one : many];
+}
+
+NSString *YTMUAccountSummary(NSUInteger realListens, NSUInteger analyzed, NSUInteger total) {
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    if (listeningOn && realListens) [parts addObject:Counted(realListens, @"real listen", @"real listens")];
-    if (total && analyzed) [parts addObject:Counted(MIN(analyzed, total), @"song analyzed", @"songs analyzed")];
+    if (realListens) [parts addObject:YTMUCounted(realListens, @"real listen", @"real listens")];
+    if (total && analyzed) [parts addObject:YTMUCounted(MIN(analyzed, total), @"song known", @"songs known")];
     return parts.count ? [parts componentsJoinedByString:@" · "] : @"Playlists from how you really listen";
+}
+
+NSString *YTMUPrivateNote(NSTimeInterval until, NSTimeInterval now) {
+    if (until <= now) return @"For a party, or a friend on your phone";
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = [NSTimeZone defaultTimeZone];
+    NSCalendarUnit parts = NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute;
+    NSDateComponents *end = [calendar components:parts fromDate:[NSDate dateWithTimeIntervalSince1970:until]];
+    NSDateComponents *today = [calendar components:parts fromDate:[NSDate dateWithTimeIntervalSince1970:now]];
+    if (end.hour == 6 && !end.minute && end.day != today.day) return @"On until tomorrow morning";
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.dateStyle = NSDateFormatterNoStyle;
+    f.timeStyle = NSDateFormatterShortStyle;
+    return [@"On until " stringByAppendingString:[f stringFromDate:[NSDate dateWithTimeIntervalSince1970:until]]];
+}
+
+NSString *YTMUCountsNote(NSUInteger realListens, NSUInteger leftOut) {
+    if (!realListens && !leftOut) return @"Nothing yet";
+    NSString *real = YTMUCounted(realListens, @"real listen", @"real listens");
+    return leftOut ? [NSString stringWithFormat:@"%@, %@ left out", real, Number(leftOut)] : real;
+}
+
+NSString *YTMUPlayedNote(NSUInteger times) {
+    return times == 1 ? @"played once" : [NSString stringWithFormat:@"played %@ times", Number(times)];
+}
+
+NSString *YTMULearnNote(NSUInteger accounts) {
+    return accounts > 1 ? @"Stays on this phone, per account" : @"Stays on this phone";
+}
+
+NSString *YTMUArtistNote(NSUInteger listens, NSString *since, NSUInteger songs) {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    if (listens) {
+        NSString *from = since.length ? [NSString stringWithFormat:@" %@%@", [since substringToIndex:1].lowercaseString, [since substringFromIndex:1]] : @"";
+        [parts addObject:[YTMUCounted(listens, @"listen", @"listens") stringByAppendingString:from]];
+    }
+    if (songs) [parts addObject:[NSString stringWithFormat:@"%@ of their songs in your library", Number(songs)]];
+    return [parts componentsJoinedByString:@" · "];
+}
+
+NSString *YTMULeaningNote(NSInteger leaning) {
+    return leaning <= -2 ? @"Not in any playlist, unless you ask for them by name." : leaning < 0 ? @"Now and then."
+         : leaning > 0 ? @"A bit more than you play them." : @"As often as you play them.";
+}
+
+// "Mira Sól" and "MIRA SOL" are one.
+static NSString *Plain(NSString *name) {
+    NSString *folded = [name stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch locale:nil];
+    return [[folded componentsSeparatedByCharactersInSet:[[NSCharacterSet alphanumericCharacterSet] invertedSet]] componentsJoinedByString:@""];
+}
+
+NSString *YTMUArtistPicture(id reply, NSString *name) {
+    NSArray *found = [reply isKindOfClass:[NSDictionary class]] ? reply[@"data"] : nil;
+    NSString *wanted = Plain(name ?: @""), *best = nil;
+    if (![found isKindOfClass:[NSArray class]] || !wanted.length) return nil;
+    double fans = -1;
+    for (NSDictionary *a in found) {
+        if (![a isKindOfClass:[NSDictionary class]] || ![a[@"name"] isKindOfClass:[NSString class]] || ![Plain(a[@"name"]) isEqualToString:wanted]) continue;
+        NSString *link = [a[@"picture_big"] isKindOfClass:[NSString class]] ? a[@"picture_big"] : a[@"picture_medium"];
+        NSURL *url = [link isKindOfClass:[NSString class]] ? [NSURL URLWithString:link] : nil;
+        // Without a picture of their own, Deezer's grey one has no id in its address.
+        if (![url.scheme isEqualToString:@"https"] || ![url.host hasSuffix:@".dzcdn.net"] || [link rangeOfString:@"/artist//"].location != NSNotFound) continue;
+        double n = [a[@"nb_fan"] isKindOfClass:[NSNumber class]] ? [a[@"nb_fan"] doubleValue] : 0;
+        if (n > fans) { fans = n; best = link; }
+    }
+    return best;
 }
 
 double YTMULibraryProgress(NSUInteger total, NSUInteger analyzed, NSUInteger heard, BOOL canListen) {
@@ -55,12 +126,6 @@ double YTMULibraryProgress(NSUInteger total, NSUInteger analyzed, NSUInteger hea
     if (!canListen) return details;
     double listened = MIN(heard, total) / (double)total;
     return (details + listened) / 2;
-}
-
-static NSString *Number(NSUInteger n) {
-    NSNumberFormatter *f = [NSNumberFormatter new];
-    f.numberStyle = NSNumberFormatterDecimalStyle;
-    return [f stringFromNumber:@(n)] ?: [NSString stringWithFormat:@"%lu", (unsigned long)n];
 }
 
 NSString *YTMULibraryHeadline(NSUInteger total, NSUInteger analyzed, BOOL analyzing) {
@@ -75,14 +140,12 @@ NSString *YTMULibraryNote(NSUInteger total, NSUInteger analyzed, NSUInteger hear
     return analyzing ? @"Analyzing while YouTube Music is open" : @"Paused. Tap Your library to carry on";
 }
 
-NSString *YTMUListeningNote(BOOL listeningOn, NSUInteger accounts) {
-    if (!listeningOn) return @"Off: no plays are recorded. History songs are still used, with less weight.";
-    NSString *note = @"Only real listens count as liking a song. Skips (under 30 seconds), quick previews and songs that kept playing while you were away or asleep are not counted.";
-    return accounts > 1 ? [note stringByAppendingString:@" Each account on this phone has its own."] : note;
+NSString *YTMUForgetAllTitle(NSUInteger accounts) {
+    return accounts > 1 ? @"Forget everything for this account?" : @"Forget everything?";
 }
 
-NSString *YTMUClearTitle(BOOL recents, NSUInteger accounts) {
-    return [NSString stringWithFormat:@"Clear %@%@?", recents ? @"recent requests" : @"listening log", accounts > 1 ? @" for this account" : @""];
+NSString *YTMUClearRecentsTitle(NSUInteger accounts) {
+    return accounts > 1 ? @"Clear recent requests for this account?" : @"Clear recent requests?";
 }
 
 NSString *YTMUSwitchedText(BOOL signedOut, BOOL wasSignedOut) {

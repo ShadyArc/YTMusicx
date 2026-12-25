@@ -1,4 +1,5 @@
 #import "YTMUSpoken.h"
+#import "YTMUArtistNames.h"
 #import "YTMUTextMatching.h"
 
 @implementation YTMUSpoken
@@ -68,6 +69,32 @@
         if (n > most) { most = n; best = heard[i]; }
     }
     return best ?: @"";
+}
+
++ (NSString *)adding:(NSString *)said to:(NSString *)typed {
+    NSCharacterSet *space = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSString *before = [typed ?: @"" stringByTrimmingCharactersInSet:space], *more = [said ?: @"" stringByTrimmingCharactersInSet:space];
+    if (!before.length || !more.length) return before.length ? before : more;
+    BOOL ended = Matches(before, @"[.!?]$");
+    NSString *first = [more componentsSeparatedByCharactersInSet:space].firstObject;
+    BOOL goesOn = Matches(first, @"^(?:and|but|or|with|without|for|from|by|like|that|in|to|on|at|then|also|plus|except)$");
+    // A capital only because it was said first.
+    if (!ended && !Matches(first, @"^i(?:\\W|$)") && (goesOn || [YTMUArtistNames isPlain:[YTMUArtistNames normalized:first]]
+                                                    || Matches(first, @"^(?:half|make|start|end|mostly|only|just|maybe|actually|wait|no|not|nothing|a|some|more|less|the|it|keep|put|add|give|play)$")))
+        more = [[more substringToIndex:1].lowercaseString stringByAppendingString:[more substringFromIndex:1]];
+    BOOL joined = ended || goesOn || Matches(before, @"(?:[,;:]|\\b(?:and|but|or|with|without|for|from|by|like|the|a|an|to|of|in|no|not|more|some|then|also|than|about|between))$");
+    return [NSString stringWithFormat:joined ? @"%@ %@" : @"%@, %@", before, more];
+}
+
++ (NSUInteger)standing:(NSString *)heard since:(NSString *)before {
+    NSArray<NSString *> *now = [heard ?: @"" componentsSeparatedByString:@" "], *then = [before ?: @"" componentsSeparatedByString:@" "];
+    NSUInteger to = 0, at = 0;
+    for (NSUInteger i = 0; i < MIN(now.count, then.count); i++) {
+        if (![now[i].lowercaseString isEqualToString:then[i].lowercaseString]) break;
+        to = at + now[i].length;
+        at = to + 1;
+    }
+    return to;
 }
 
 + (NSArray<NSString *> *)hintsWithArtists:(NSArray<NSString *> *)artists {

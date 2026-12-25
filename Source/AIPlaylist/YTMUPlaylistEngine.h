@@ -47,6 +47,10 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 
 // Blocking.
 - (NSArray<YTMUPlaylistItem *> *)buildFor:(YTMUVibeQuery *)query progress:(YTMUProgress)progress;
+// A list of exactly these songs, but for what they never want to hear, in an order made for mixing.
+// Changed like any other from then on; `query` is what songs added later are picked by.
+- (NSArray<YTMUPlaylistItem *> *)listOf:(NSArray<YTMUTrack *> *)songs for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress;
+@property (nonatomic, copy) NSString *title; // its name when it has one already ("My evenings")
 
 // Applies a refinement to the current list: first the changes to particular songs ("swap the
 // slow ones"), then those to the whole playlist ("calmer"). Returns the new list; summary says

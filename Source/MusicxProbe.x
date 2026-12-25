@@ -176,57 +176,6 @@ static void ProbeFormat(id f, NSUInteger i) {
     ProbeLog(line);
 }
 
-// What the lock screen shows, whichever way YouTube Music sets it.
-static NSDictionary *sLockScreen;
-static NSDictionary *LockScreen(void) {
-    @synchronized ([MPNowPlayingInfoCenter class]) { if (sLockScreen) return sLockScreen; }
-    return [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
-}
-
-// Which song plays now, a line each time it changes. Its name comes from the songs Musicx
-// knows, by id, or else from the lock screen (the player itself doesn't say, see "response=-").
-static void ProbeName(YTPlayerViewController *player) {
-    static NSString *current = nil, *before = nil;
-    static CFTimeInterval since = 0;
-    static BOOL named = NO, known = NO;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ // read from disk: not on the main thread
-            [YTMUFeatureStore shared];
-            dispatch_async(dispatch_get_main_queue(), ^{ known = YES; });
-        });
-    });
-    NSString *videoId = [player currentVideoID];
-    if (!videoId.length || ![YTMUListenLog isEnabled]) return;
-    NSDictionary *shown = LockScreen();
-    NSString *title = shown[MPMediaItemPropertyTitle], *artist = shown[MPMediaItemPropertyArtist];
-    if (![videoId isEqualToString:current]) {
-        current = [videoId copy];
-        before = title;
-        since = CACurrentMediaTime();
-        named = NO;
-    }
-    if (named) return;
-    double length = player.currentVideoTotalMediaTime, waited = CACurrentMediaTime() - since;
-    double duration = [shown[MPMediaItemPropertyPlaybackDuration] doubleValue];
-    YTMUSongFeatures *song = known ? [[YTMUFeatureStore shared] featuresFor:videoId] : nil;
-    NSString *from = nil;
-    if (song.title.length) {
-        MXProbeKeepName(videoId, song.title, song.artist);
-        from = @"your library";
-    } else if (known && MXProbeShowsSong(title, duration, before, length, waited)) {
-        MXProbeKeepName(videoId, title, artist);
-        from = @"the lock screen";
-    }
-    NSString *name = from ? MXProbeNameOf(videoId) : nil;
-    if (!name && waited < 15) return; // it may still come
-    named = YES;
-    NSString *seconds = length > 0 ? [NSString stringWithFormat:@"%.1f s long", length] : @"length unknown";
-    if (name) ProbeLog([NSString stringWithFormat:@"Now playing: %@ (%@; name from %@)", name, seconds, from]);
-    else ProbeLog([NSString stringWithFormat:@"Now playing: a song whose name wasn't found (%@; not in your library; lock screen: %@, %@)", seconds,
-                   title.length ? @"a title" : (shown ? @"no title" : @"nothing"), duration > 0 ? [NSString stringWithFormat:@"%.1f s long", duration] : @"no length"]);
-}
-
 static void ProbeSong(YTPlayerViewController *player) {
     static NSUInteger songs = 0;
     if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground && ProbeFirst(@"offscreen-tick"))
@@ -271,18 +220,11 @@ static void ProbeSong(YTPlayerViewController *player) {
 %hook YTPlayerViewController
 - (void)singleVideo:(id)video currentVideoTimeDidChange:(id)time {
     %orig;
-    @try { ProbeName(self); ProbeSong(self); } @catch (__unused NSException *e) {}
+    @try { ProbeSong(self); } @catch (__unused NSException *e) {}
 }
 - (void)potentiallyMutatedSingleVideo:(id)video currentVideoTimeDidChange:(id)time {
     %orig;
-    @try { ProbeName(self); ProbeSong(self); } @catch (__unused NSException *e) {}
-}
-%end
-
-%hook MPNowPlayingInfoCenter
-- (void)setNowPlayingInfo:(NSDictionary *)info {
-    %orig;
-    @synchronized ([MPNowPlayingInfoCenter class]) { sLockScreen = [info copy]; }
+    @try { ProbeSong(self); } @catch (__unused NSException *e) {}
 }
 %end
 

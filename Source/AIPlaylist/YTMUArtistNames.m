@@ -204,6 +204,16 @@ static NSArray<NSValue *> *ListRanges(NSString *text, NSRange r) {
     return parts.array;
 }
 
++ (NSArray<YTMUTrack *> *)songs:(NSArray<YTMUTrack *> *)tracks by:(NSString *)artist {
+    NSString *want = Norm(artist ?: @"");
+    NSMutableArray<YTMUTrack *> *out = [NSMutableArray array];
+    if (!want.length) return out;
+    for (YTMUTrack *t in tracks)
+        for (NSString *p in [self partsOf:[[t.artist ?: @"" componentsSeparatedByString:@" · "] firstObject]])
+            if ([Norm(p) isEqualToString:want]) { [out addObject:t]; break; }
+    return out;
+}
+
 + (void)learnFrom:(NSArray<YTMUTrack *> *)tracks {
     NSMutableDictionary<NSString *, NSArray *> *names = [NSMutableDictionary dictionary];
     for (YTMUTrack *t in tracks) {

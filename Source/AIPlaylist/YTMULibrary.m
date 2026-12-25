@@ -22,6 +22,8 @@ static const NSUInteger kRecentCount = 5;
 @interface YTMULibrary ()
 @property (nonatomic, strong) YTMUAccountPlace *place;
 @property (atomic, strong) NSArray<YTMUTrack *> *cached; // from YouTube Music, or the saved copy
+@property (nonatomic, strong) NSArray<YTMUTrack *> *idsOf; // the songs `ids` was made from
+@property (nonatomic, strong) NSSet<NSString *> *ids;
 @property (atomic, strong) NSDate *loadedAt;
 @property (atomic, copy) NSString *fetchText;
 @property (atomic) BOOL analyzing, stopRequested, interrupted, refreshing, triedSavedCopy, listening, measuring;
@@ -150,7 +152,7 @@ static BOOL sOffScreen; // the app is
     if ([NSThread isMainThread]) end(); else dispatch_async(dispatch_get_main_queue(), end);
 }
 
-- (NSArray<YTMUTrack *> *)tracks { return self.cached; }
+- (NSArray<YTMUTrack *> *)tracks { return self.cached ? [[self listens] withoutForgotten:self.cached] : nil; }
 - (BOOL)isAnalyzing { return self.analyzing; }
 - (NSUInteger)analyzedCount { return self.analyzed; }
 - (NSUInteger)totalCount { return self.total; }
@@ -206,6 +208,18 @@ static BOOL sOffScreen; // the app is
         @synchronized (self.loadLock) { if (!self.cached && !self.triedSavedCopy) [self readSavedCopy]; }
     }
     return self.cached ? [self withListens:self.cached] : nil;
+}
+
+- (BOOL)knows:(NSString *)videoId {
+    NSArray<YTMUTrack *> *read = self.cached;
+    if (!read || !videoId) return NO;
+    @synchronized (self) {
+        if (self.idsOf != read) {
+            self.idsOf = read;
+            self.ids = [NSSet setWithArray:[read valueForKey:@"videoId"]];
+        }
+        return [self.ids containsObject:videoId];
+    }
 }
 
 - (void)refreshCounts {
@@ -384,9 +398,13 @@ static NSError *AccountError(NSString *text) {
 
 - (YTMUListenLog *)listens { return [self.place personal:[YTMUListenLog class]]; }
 
-// Adds songs this tweak saw them really listen to that YouTube Music's lists left out.
+// Adds songs this tweak saw them really listen to that YouTube Music's lists left out, and leaves
+// out what they had it forget. The songs played get their names from here.
 - (NSArray<YTMUTrack *> *)withListens:(NSArray<YTMUTrack *> *)base {
-    NSArray<YTMUTrack *> *listened = [[self listens] listenedTracks];
+    YTMUListenLog *log = [self listens];
+    [log nameFrom:base];
+    base = [log withoutForgotten:base];
+    NSArray<YTMUTrack *> *listened = [log listenedTracks];
     if (!listened.count) return base;
     NSMutableSet *have = [NSMutableSet setWithCapacity:base.count];
     for (YTMUTrack *t in base) if (t.videoId) [have addObject:t.videoId];

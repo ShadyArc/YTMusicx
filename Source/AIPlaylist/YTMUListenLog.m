@@ -1,5 +1,7 @@
 #import "YTMUListenLog.h"
+#import "YTMUListening.h"
 #import <UIKit/UIKit.h>
+#import <CommonCrypto/CommonDigest.h>
 #import "../Musicx/MXPrefs.h"
 
 // Tunables.
@@ -9,7 +11,8 @@ static const double kEndSlack = 8;                // within this many seconds of
 static const NSTimeInterval kAwayAfter = 30 * 60; // no interaction this long + autoplay chain = away
 static const NSTimeInterval kNightAwayAfter = 20 * 60;
 static const NSUInteger kAutoChain = 3;           // songs that ended on their own in a row
-static const NSUInteger kMaxPlays = 4000;
+static const NSUInteger kMaxPlays = 12000;        // about half a year of a lot of music; older ones are kept as sums
+static const NSUInteger kMaxLeftOut = 6000;
 static const NSTimeInterval kTryingOutFor = 6 * 3600;   // a song started from the studio is being tried out this long
 
 NSString *const YTMUListenLogDidRecordNotification = @"YTMUListenLogDidRecordNotification";
@@ -27,7 +30,7 @@ NSString *const YTMUListenLogDidRecordNotification = @"YTMUListenLogDidRecordNot
 @property (nonatomic) NSTimeInterval curStartedAt, curLastTick;
 @property (nonatomic) BOOL curStartedByUser;   // previous song was cut short, so this one was chosen/skipped to
 @property (nonatomic) BOOL curUnsure;          // it started before the sign-in in use was checked
-@property (nonatomic, copy) NSString *passing; // the last account's song, still playing after the switch
+@property (nonatomic, copy) NSString *passing; // a song still playing that isn't to count: the last account's, or a private one
 @property (nonatomic, strong) YTMUAccountPlace *place;
 // Presence: about the phone, so the same for every account.
 @property (nonatomic) NSTimeInterval lastInteraction;
@@ -35,12 +38,12 @@ NSString *const YTMUListenLogDidRecordNotification = @"YTMUListenLogDidRecordNot
 @property (nonatomic) BOOL deviceLocked;
 // Song details from the player: videoId -> @[title, artist].
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *details;
-@property (nonatomic, copy) NSString *detailsTriedId;
-@property (nonatomic) NSUInteger detailsTries;
 // Storage.
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *plays;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, YTMUListenStats *> *stats;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *tryingOut; // videoId -> when it was started from the studio
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *older;   // "2026-07" -> seconds of plays that made room
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *leftOut; // scrambled video id -> since when it's not taken from the history
 @property (nonatomic) NSUInteger unsaved;
 @end
 
@@ -58,6 +61,20 @@ static int sEnabled = -1; // -1 = not read yet
     MXSetPrefBool(MXListenLogOffKey, !enabled);
     sEnabled = enabled ? 1 : 0;
 }
+
+static NSTimeInterval sPrivateUntil = -1; // -1 = not read yet
+
++ (NSTimeInterval)privateUntil {
+    if (sPrivateUntil < 0) sPrivateUntil = MXPrefInteger(MXPrivateUntilKey, 0);
+    return sPrivateUntil > [[NSDate date] timeIntervalSince1970] ? sPrivateUntil : 0;
+}
+
++ (void)listenPrivatelyUntil:(NSTimeInterval)time {
+    sPrivateUntil = MAX(0, time);
+    MXSetPrefInteger(MXPrivateUntilKey, (NSInteger)sPrivateUntil);
+}
+
++ (BOOL)isRecording { return [self isEnabled] && ![self privateUntil]; }
 
 + (instancetype)shared { return [[YTMUAccount shared].place personal:self]; }
 
@@ -143,6 +160,9 @@ static NSArray<NSString *> *CurrentKeys(void) {
     self.details = [details isKindOfClass:[NSMutableDictionary class]] ? details : [NSMutableDictionary dictionary];
     id trying = [json isKindOfClass:[NSDictionary class]] ? json[@"trying"] : nil;
     self.tryingOut = [trying isKindOfClass:[NSMutableDictionary class]] ? trying : [NSMutableDictionary dictionary];
+    id older = [json isKindOfClass:[NSDictionary class]] ? json[@"older"] : nil, leftOut = [json isKindOfClass:[NSDictionary class]] ? json[@"leftOut"] : nil;
+    self.older = [older isKindOfClass:[NSMutableDictionary class]] ? older : [NSMutableDictionary dictionary];
+    self.leftOut = [leftOut isKindOfClass:[NSMutableDictionary class]] ? leftOut : [NSMutableDictionary dictionary];
     self.lastInteraction = [[NSDate date] timeIntervalSince1970];
     [self rebuildStats];
 }
@@ -159,7 +179,8 @@ static NSArray<NSString *> *CurrentKeys(void) {
         NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
         for (NSString *vid in self.tryingOut.allKeys)
             if (now - self.tryingOut[vid].doubleValue > kTryingOutFor) [self.tryingOut removeObjectForKey:vid];
-        root = @{@"plays": [[NSArray alloc] initWithArray:self.plays copyItems:YES], @"details": [self.details copy], @"trying": [self.tryingOut copy]};
+        root = @{@"plays": [[NSArray alloc] initWithArray:self.plays copyItems:YES], @"details": [self.details copy], @"trying": [self.tryingOut copy],
+                 @"older": [self.older copy], @"leftOut": [self.leftOut copy]};
         self.unsaved = 0;
     }
     NSString *path = [self path];
@@ -271,7 +292,7 @@ YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
 #pragma mark - Player
 
 - (void)playerAt:(double)position duration:(double)duration videoId:(NSString *)videoId {
-    if (![YTMUListenLog isEnabled] || !self.place.name || videoId.length != 11 || !isfinite(position)) return;
+    if (![YTMUListenLog isRecording] || !self.place.name || videoId.length != 11 || !isfinite(position)) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     @synchronized (self) {
         if (self.passing) {
@@ -318,6 +339,15 @@ YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
     }
 }
 
+- (void)playedPrivately:(NSString *)videoId theirs:(BOOL)theirs {
+    if (!self.place.name || videoId.length != 11) return;
+    @synchronized (self) {
+        [self finishCurrentAt:[[NSDate date] timeIntervalSince1970] leaving:YES]; // what was heard before it began
+        self.passing = videoId;
+        if (!theirs && !self.stats[videoId].attended) [self leaveOutOne:videoId];
+    }
+}
+
 - (void)songEndingByItself:(NSString *)videoId {
     @synchronized (self) {
         if (!self.curId || ![videoId isEqualToString:self.curId] || !(self.curDuration > 0)) return;
@@ -359,13 +389,29 @@ YTMUDayPart YTMUDayPartAt(NSTimeInterval time) {
             if ([Kind(p) isEqualToString:@"full"] && ![p[@"u"] boolValue]) p[@"k"] = @"unattended";
         }
     }
-    if (self.plays.count > kMaxPlays) [self.plays removeObjectsInRange:NSMakeRange(0, self.plays.count - kMaxPlays)];
+    [self makeRoom];
     [self rebuildStats];
     self.curId = nil;
     if (++self.unsaved >= 5) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self save]; });
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:YTMUListenLogDidRecordNotification object:self];
     });
+}
+
+// The oldest plays beyond the most kept: their time stays, added up by month.
+- (void)makeRoom {
+    if (self.plays.count <= kMaxPlays) return;
+    NSRange first = NSMakeRange(0, self.plays.count - kMaxPlays);
+    NSDateFormatter *month = [NSDateFormatter new];
+    month.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    month.calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    month.dateFormat = @"yyyy-MM";
+    for (NSDictionary *p in [self.plays subarrayWithRange:first]) {
+        if ([Kind(p) isEqualToString:@"unattended"]) continue;
+        NSString *m = [month stringFromDate:[NSDate dateWithTimeIntervalSince1970:[p[@"t"] doubleValue]]];
+        self.older[m] = @([self.older[m] doubleValue] + [p[@"l"] doubleValue]);
+    }
+    [self.plays removeObjectsInRange:first];
 }
 
 + (NSString *)scorecardFor:(NSDictionary<NSString *, NSNumber *> *)tried of:(NSUInteger)total {
@@ -390,23 +436,126 @@ static NSString *CleanAuthor(NSString *author) {
     return a;
 }
 
-- (BOOL)needsDetailsFor:(NSString *)videoId {
-    if (![YTMUListenLog isEnabled] || !self.place.name || videoId.length != 11) return NO;
-    @synchronized (self) {
-        if (self.details[videoId]) return NO;
-        // The player may still describe the previous song for a moment: try a few times per song.
-        if (![videoId isEqualToString:self.detailsTriedId]) { self.detailsTriedId = videoId; self.detailsTries = 0; }
-        return ++self.detailsTries <= 20;
-    }
+- (BOOL)hasNameFor:(NSString *)videoId {
+    @synchronized (self) { return videoId && self.details[videoId]; }
 }
 
 - (void)noteTitle:(NSString *)title author:(NSString *)author forVideoId:(NSString *)videoId {
     NSString *t = [title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (videoId.length != 11 || !t.length) return;
+    if (![YTMUListenLog isRecording] || !self.place.name || videoId.length != 11 || !t.length) return;
     @synchronized (self) { self.details[videoId] = @[t, CleanAuthor(author)]; }
 }
 
+// Songs played, each once, that have no name.
+- (NSArray<NSString *> *)unnamed {
+    NSMutableOrderedSet<NSString *> *out = [NSMutableOrderedSet orderedSet];
+    @synchronized (self) {
+        for (NSString *vid in self.stats) if (!self.details[vid]) [out addObject:vid];
+    }
+    return out.array;
+}
+
+- (void)nameFrom:(NSArray<YTMUTrack *> *)tracks {
+    NSSet<NSString *> *wanted = [NSSet setWithArray:[self unnamed]];
+    if (!wanted.count) return;
+    @synchronized (self) { // also while nothing is recorded: these plays are
+        for (YTMUTrack *t in tracks)
+            if (t.title.length && [wanted containsObject:t.videoId ?: @""]) self.details[t.videoId] = @[t.title, CleanAuthor([t.artist componentsSeparatedByString:@" · "].firstObject)];
+    }
+}
+
+#pragma mark - Forgetting
+
+// What's left out is kept so it can be known again, not read.
+static NSString *Scrambled(NSString *videoId) {
+    NSData *d = [[@"left out:" stringByAppendingString:videoId] dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char out[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(d.bytes, (CC_LONG)d.length, out);
+    NSMutableString *hex = [NSMutableString string];
+    for (int i = 0; i < 8; i++) [hex appendFormat:@"%02x", out[i]];
+    return hex;
+}
+
+- (void)leaveOutOne:(NSString *)videoId { // called locked
+    self.leftOut[Scrambled(videoId)] = @(floor([[NSDate date] timeIntervalSince1970]));
+    self.unsaved++;
+    if (self.leftOut.count > kMaxLeftOut) {
+        NSArray *oldest = [self.leftOut keysSortedByValueUsingSelector:@selector(compare:)];
+        [self.leftOut removeObjectsForKeys:[oldest subarrayWithRange:NSMakeRange(0, self.leftOut.count - kMaxLeftOut)]];
+    }
+}
+
+- (void)leaveOut:(NSArray<NSString *> *)videoIds {
+    @synchronized (self) { for (NSString *vid in videoIds) if (vid.length) [self leaveOutOne:vid]; }
+    [self save];
+}
+
+// Forgets the plays that are to go, and the names of songs with none left.
+- (NSUInteger)forget:(BOOL (^)(NSDictionary *play))goes also:(NSArray<NSString *> *)videoIds {
+    NSUInteger had;
+    @synchronized (self) {
+        had = self.plays.count;
+        NSMutableArray *stay = [NSMutableArray arrayWithCapacity:had];
+        NSMutableSet<NSString *> *gone = [NSMutableSet setWithArray:videoIds ?: @[]];
+        for (NSMutableDictionary *p in self.plays) {
+            if (!goes(p)) [stay addObject:p];
+            else if ([p[@"v"] isKindOfClass:[NSString class]]) [gone addObject:p[@"v"]];
+        }
+        if (self.curId && goes(@{@"v": self.curId, @"t": @(self.curStartedAt)})) { // playing now: the rest of it too
+            self.passing = self.curId;
+            self.curId = nil;
+        }
+        self.plays = stay;
+        [self rebuildStats];
+        for (NSString *vid in gone) {
+            if (self.stats[vid]) continue;
+            [self.details removeObjectForKey:vid];
+            [self.tryingOut removeObjectForKey:vid];
+            [self leaveOutOne:vid];
+        }
+        had -= stay.count;
+    }
+    [self save];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:YTMUListenLogDidRecordNotification object:self];
+    });
+    return had;
+}
+
+- (NSUInteger)forgetFrom:(NSTimeInterval)from to:(NSTimeInterval)to {
+    return [self forget:^BOOL(NSDictionary *p) { double t = [p[@"t"] doubleValue]; return t >= from && t < to; } also:nil];
+}
+
+- (NSUInteger)forgetSongs:(NSArray<NSString *> *)videoIds {
+    NSSet *songs = [NSSet setWithArray:videoIds ?: @[]];
+    return [self forget:^BOOL(NSDictionary *p) { return [songs containsObject:p[@"v"]]; } also:videoIds];
+}
+
+- (NSArray<YTMUTrack *> *)withoutForgotten:(NSArray<YTMUTrack *> *)tracks {
+    @synchronized (self) {
+        if (!self.leftOut.count) return tracks;
+        NSMutableArray<YTMUTrack *> *out = [NSMutableArray arrayWithCapacity:tracks.count];
+        for (YTMUTrack *t in tracks) {
+            if (!t.videoId.length || self.stats[t.videoId].attended || !self.leftOut[Scrambled(t.videoId)]) { [out addObject:t]; continue; }
+            if (![t.source isEqualToString:@"liked"]) continue;
+            YTMUTrack *liked = [YTMUTrack trackWithDictionary:[t dictionaryValue]];
+            liked.playCount = liked.recentRank = liked.replayRank = 0;
+            [out addObject:liked];
+        }
+        return out;
+    }
+}
+
 #pragma mark - Reading
+
+- (NSArray<NSDictionary *> *)allPlays { @synchronized (self) { return [self.plays copy]; } }
+
+- (YTMUListening *)listening {
+    @synchronized (self) {
+        return [[YTMUListening alloc] initWithPlays:[[NSArray alloc] initWithArray:self.plays copyItems:YES] names:[self.details copy]
+                                              older:[self.older copy] now:[[NSDate date] timeIntervalSince1970]];
+    }
+}
 
 - (void)markTryingOut:(NSArray<NSString *> *)videoIds {
     NSNumber *now = @([[NSDate date] timeIntervalSince1970]);
@@ -507,7 +656,9 @@ static NSString *CleanAuthor(NSString *author) {
 }
 
 - (void)reset {
-    @synchronized (self) { [self.plays removeAllObjects]; [self.details removeAllObjects]; [self.tryingOut removeAllObjects]; [self rebuildStats]; }
+    @synchronized (self) { if (self.curId) { self.passing = self.curId; self.curId = nil; } // nor the rest of the song playing
+                           [self.plays removeAllObjects]; [self.details removeAllObjects]; [self.tryingOut removeAllObjects];
+                           [self.older removeAllObjects]; [self.leftOut removeAllObjects]; [self rebuildStats]; }
     [self save];
 }
 

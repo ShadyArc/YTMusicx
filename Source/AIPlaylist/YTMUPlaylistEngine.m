@@ -2,6 +2,7 @@
 #import "YTMUAIClient.h"
 #import "YTMULibrary.h"
 #import "YTMUListenLog.h"
+#import "YTMUTaste.h"
 #import "YTMUSongChecks.h"
 #import "YTMUSongLanguage.h"
 #import "YTMUGenreEvidence.h"
@@ -188,7 +189,9 @@ static NSString *WhereText(NSUInteger sources) {
 // One part of the list, with its own rules: a stage ("start slow"), a share ("half tamil"), or a share
 // within a stage. A request without parts has one, the whole list.
 @interface YTMUListPart : NSObject
-@property (nonatomic, strong) YTMUVibeQuery *query;
+@property (nonatomic, strong) YTMUVibeQuery *query, *said; // as said, and in `query` also without what's never to be played
+@property (nonatomic, strong) YTMUTasteLean *lean;         // their taste, for this part
+@property (nonatomic, copy) NSSet<NSString *> *neverSongs; // ids and recordings
 @property (nonatomic) NSUInteger stage;      // which stage it's in, from 0
 @property (nonatomic) NSUInteger share;      // which share it is, from 0
 @property (nonatomic, copy) NSString *name;  // "Tamil", for a share
@@ -252,6 +255,8 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
 
 @interface YTMUPlaylistEngine ()
 @property (nonatomic, strong) NSArray<YTMUTrack *> *library;
+@property (nonatomic, strong) YTMUTaste *taste;
+@property (nonatomic, copy) NSSet<NSString *> *little, *lots; // artists they want less and more of, while songs are picked
 @property (nonatomic, strong, readwrite) YTMUVibeQuery *query;
 @property (nonatomic, copy, readwrite) NSString *shortfallNote;
 @property (nonatomic, strong) NSData *queryVector;
@@ -314,6 +319,7 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
             if (k.length) [recordings addObject:k];
         }
         _theirIds = ids; _theirRecordings = recordings;
+        _taste = [YTMUTaste shared];
         _candidates = [NSMutableArray array];
         _byId = [NSMutableDictionary dictionary];
         _byRecording = [NSMutableDictionary dictionary];
@@ -440,7 +446,14 @@ static NSString *YearsName(YTMUVibeQuery *q) {
                             [it.features.genres componentsJoinedByString:@" / "]]);
     for (NSString *t in self.excludedTerms) if (TermIn(t, words)) return YES;
     // "No death metal": by how it sounds too.
-    for (NSString *t in self.query.excludeTerms) if ([YTMUVocabulary styleNamed:t] && YTMUSoundsLikeStyle(it.features, t)) return YES;
+    for (NSString *t in self.asked.excludeTerms) {
+        if ([YTMUVocabulary styleNamed:t] && YTMUSoundsLikeStyle(it.features, t)) return YES;
+        if (![t hasPrefix:@"about:"]) continue;
+        // "Nothing about breakups": by its title and words.
+        YTMUVibeQuery *about = [YTMUVibeQuery defaultQuery];
+        about.themes = @[[t substringFromIndex:6]];
+        if (YTMUCheckThemes(it.features, it.track.title, about, NO, NULL) == YTMUFitYes) return YES;
+    }
     return NO;
 }
 
@@ -516,6 +529,8 @@ static BOOL SaysSpeed(NSString *prompt) {
     if (it.recordingKey.length && [self.seedRecordings containsObject:it.recordingKey]) return YTMUFitNo;  // nor X's video
     if (it.discovery ? !Everywhere(q) : ![self inSources:it.track]) return YTMUFitNo;
     if (self.part.kind && (self.part.kind > 0) != it.discovery) return YTMUFitNo; // "half new ones"
+    NSSet *never = self.part.neverSongs;
+    if (never.count && ([never containsObject:vid] || [never containsObject:it.recordingKey ?: @""])) return YTMUFitNo;
     }
     // New is new to them: not a song from their history that a search brought back.
     if (it.discovery && it.theirs && (self.part.kind > 0 || q.newAsked)) return YTMUFitNo;
@@ -932,6 +947,8 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
             it.match = words + 0.40 * fitScore + extra;
             it.score = it.match + [self personalScore:it];
         }
+        // More or less of an artist, a kind of music or a feel: as they set it, else a little by what they play and skip.
+        it.score += [self.part.lean of:f artist:[self artistKeyOf:it]];
         // Played more (or less) than usual at this time of day, once there are a few listens.
         it.dayLift = 0;
         NSArray *parts = StatsOf(it.track).dayParts;
@@ -1080,9 +1097,21 @@ static NSString *NameOfShare(NSDictionary *share) {
     return share[@"text"];
 }
 
-- (YTMUListPart *)partFor:(YTMUVibeQuery *)q {
+- (YTMUListPart *)partFor:(YTMUVibeQuery *)said {
+    YTMUListPart *part = [self partToJudge:[self.taste followedBy:said] ?: said];
+    part.judging = NO;
+    part.said = said;
+    part.neverSongs = [self.taste songsLeftOut:said.prompt];
+    NSInteger when = [YTMUVibeInterpreter dayPartIn:said.prompt];
+    part.lean = [self.taste leanFor:said in:when >= 0 ? (YTMUDayPart)when : YTMUDayPartAt([[NSDate date] timeIntervalSince1970])];
+    return part;
+}
+
+// For telling how songs are, not for picking any: nothing but what's asked counts.
+- (YTMUListPart *)partToJudge:(YTMUVibeQuery *)q {
     YTMUListPart *part = [YTMUListPart new];
-    part.query = q;
+    part.judging = YES;
+    part.query = part.said = q;
     part.wanted = NormAll(q.artists); part.similar = NormAll(q.similarArtists);
     part.excludedArtists = NormAll(q.excludeArtists); part.excludedTerms = NormAll(q.excludeTerms);
     return part;
@@ -1090,6 +1119,7 @@ static NSString *NameOfShare(NSDictionary *share) {
 
 // Splits the list as asked: its stages one after the other, and in each the shares it's to have.
 - (void)makeParts {
+    self.little = [self.taste artistsAt:YTMULeaningLess]; self.lots = [self.taste artistsAt:YTMULeaningMore];
     YTMUVibeQuery *whole = self.query;
     NSArray<NSDictionary *> *stages = whole.stages.count ? whole.stages : [self stagesOfArc], *shares = whole.shares;
     if (!stages.count) stages = @[@{}];
@@ -1371,6 +1401,7 @@ static NSString *NameOfShare(NSDictionary *share) {
         YTMUVibeQuery *q = part.query;
         BOOL scene = NO;
         for (NSString *g in q.genres) scene = scene || YTMUSceneLanguages(g).count;
+        for (NSString *t in q.excludeTerms) scene = scene || [t hasPrefix:@"about:"];
         if (q.languages.count || q.excludeLanguages.count || scene || q.themes.count || [q.vocals isEqualToString:@"instrumental"] ||
             (!ai && (q.valence >= 0 || q.minValence >= 0))) l |= YTMULookupLyrics;
         if (q.minTempo > 0 || q.maxTempo > 0 || (!ai && (q.energy >= 0 || q.maxEnergy >= 0))) l |= YTMULookupDetails;
@@ -1770,9 +1801,8 @@ static BOOL SoundsClassic(NSString *prompt) {
 
 #pragma mark - Building
 
-- (NSArray<YTMUPlaylistItem *> *)buildFor:(YTMUVibeQuery *)query progress:(YTMUProgress)progress {
-    YTMULibrary *library = [YTMULibrary shared];
-    [library beginForegroundWork]; // the background lookups wait, so this playlist's songs go first
+// Nothing left of the last playlist.
+- (void)beginWith:(YTMUVibeQuery *)query {
     self.shortfallNote = nil;
     self.naming = nil; self.aiName = nil; self.namingQuery = nil;
     [self.candidates removeAllObjects];
@@ -1787,6 +1817,36 @@ static BOOL SoundsClassic(NSString *prompt) {
     [self.searchArtistVotes removeAllObjects];
     self.preparedSeeds = nil;
     [self setQueryAndVector:query];
+}
+
+- (NSArray<YTMUPlaylistItem *> *)listOf:(NSArray<YTMUTrack *> *)songs for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress {
+    YTMULibrary *library = [YTMULibrary shared];
+    [library beginForegroundWork];
+    [self beginWith:query];
+    [self addTracks:songs discovery:NO]; // first, so the list has these copies
+    [self addLibraryPool:progress from:0.06 to:0.3];
+    [self score];
+    NSMutableArray<YTMUPlaylistItem *> *chosen = [NSMutableArray array];
+    for (YTMUTrack *t in songs) {
+        YTMUPlaylistItem *it = [self itemFor:t];
+        if (!it || it.fit == YTMUFitNo || [chosen containsObject:it]) continue; // never to be played
+        [chosen addObject:it];
+    }
+    for (YTMUPlaylistItem *it in chosen) it.wish = @{}; // they asked for these
+    [self lookUp:songs lookups:[self lookupsNeeded] seconds:6 text:@"Getting to know the songs" progress:progress from:0.3 to:0.8];
+    [self measureSpeeds:chosen seconds:8 progress:progress from:0.8 to:0.97];
+    [self score];
+    if (self.cancelled) { [library endForegroundWork]; return @[]; }
+    if (progress) progress(@"Putting them in order…", 0.97);
+    NSArray *out = [self ordered:chosen keeping:chosen];
+    [library endForegroundWork];
+    return out;
+}
+
+- (NSArray<YTMUPlaylistItem *> *)buildFor:(YTMUVibeQuery *)query progress:(YTMUProgress)progress {
+    YTMULibrary *library = [YTMULibrary shared];
+    [library beginForegroundWork]; // the background lookups wait, so this playlist's songs go first
+    [self beginWith:query];
 
     [self prepareSeeds:progress at:0.02];
     if (self.cancelled) { [library endForegroundWork]; return @[]; }
@@ -1795,7 +1855,7 @@ static BOOL SoundsClassic(NSString *prompt) {
     [self runSearches:progress from:0.16 to:0.32];
     if (self.cancelled) { [library endForegroundWork]; return @[]; }
     [self score];
-    [self startNaming];
+    if (!self.title.length) [self startNaming];
     [self lookUpLikely:progress from:0.32 to:0.84 seconds:16];
     if (self.cancelled) { [library endForegroundWork]; return @[]; }
     [self score];
@@ -1884,6 +1944,13 @@ static BOOL SoundsClassic(NSString *prompt) {
 - (NSUInteger)mostPerArtist:(NSUInteger)count {
     if (self.query.perArtist > 0) return (NSUInteger)self.query.perArtist;
     return self.wanted.count ? count : MAX((NSUInteger)2, count / 8);
+}
+
+// "Less" of an artist is one song at most, while there are others; "more" is half as many again.
+- (NSUInteger)most:(NSUInteger)most by:(NSString *)artist {
+    if (!artist.length || self.wanted.count || self.query.perArtist > 0) return most;
+    if ([self.little containsObject:artist]) return MIN((NSUInteger)1, most);
+    return [self.lots containsObject:artist] && most < NSUIntegerMax / 2 ? most + MAX((NSUInteger)1, most / 2) : most;
 }
 
 // May not be what was asked for: "~" says it may not be the genre, language or years; "?" says nothing
@@ -2029,7 +2096,7 @@ typedef struct { YTMUFit fit; NSUInteger most; } YTMUStep;
                     if (!it.discovery && mine.count - newTaken >= songs - wantNew) continue;
                 }
                 NSString *a = fair ? [self wantedArtistOf:it] : [self artistKeyOf:it];
-                NSUInteger cap = !artists && [self.seedArtists containsObject:a] ? MIN((NSUInteger)2, steps[s].most) : steps[s].most;
+                NSUInteger cap = !artists && [self.seedArtists containsObject:a] ? MIN((NSUInteger)2, steps[s].most) : s + 1 == count && [self.little containsObject:a ?: @""] ? steps[s].most : [self most:steps[s].most by:a];
                 if (a.length && [fair ? wantedBy : pick.byArtist countForObject:a] >= cap) continue;
                 [self add:it to:pick part:part];
                 if (r->fit >= counts) loose++;
@@ -2085,14 +2152,15 @@ typedef struct { YTMUFit fit; NSUInteger most; } YTMUStep;
                 NSString *a = [self artistKeyOf:c];
                 NSUInteger by = a.length && !self.query.artists.count ? [pick.byArtist countForObject:a] : 0;
                 double secs = [self secondsOf:c], poorer = 40 * MAX(0, (worst == DBL_MAX ? 0 : worst - r->score)) + 15 * MAX(0, (double)r->fit - mineMost);
-                if (off > 0 && by < most) {
+                NSUInteger top = [self most:most by:a];
+                if (off > 0 && by < top) {
                     double cost = (far ? 0 : fabs(off - secs)) + poorer + 60 * MAX(0, ahead) + looked * 0.2;
                     if (cost < best) { best = cost; in = c; out = nil; into = part; }
                 }
                 if (far) continue;
                 for (YTMUPlaylistItem *old in mine) {
                     if ((part.kind == 0 && c.discovery != old.discovery) || r->fit > old.fit || old.stays) continue;
-                    if (by >= most && ![a isEqualToString:[self artistKeyOf:old]]) continue;
+                    if (by >= top && ![a isEqualToString:[self artistKeyOf:old]]) continue;
                     double cost = fabs(off - secs + [self secondsOf:old]) + 40 * MAX(0, old.score - r->score) + ([kept containsObject:old] ? 25 : 0);
                     if (cost < best) { best = cost; in = c; out = old; into = part; }
                 }
@@ -2394,7 +2462,7 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
                 if (!r || r->fit > old.fit || c.discovery != old.discovery || SameArtist(c, prev) || SameArtist(c, next)) continue;
                 NSString *a = [self artistKeyOf:c] ?: @"";
                 if (a.length && ![a isEqualToString:[self artistKeyOf:old]] &&
-                    [byArtist countForObject:a] >= (!self.wanted.count && [self.seedArtists containsObject:a] ? MIN((NSUInteger)2, most) : most)) continue;
+                    [byArtist countForObject:a] >= (!self.wanted.count && [self.seedArtists containsObject:a] ? MIN((NSUInteger)2, most) : [self most:most by:a])) continue;
                 if (self.query.minutes > 0 && fabs(longer + [self secondsOf:c] - [self secondsOf:old]) > 30) continue;
                 double more = ChancesAround(c, prev, next) - now;
                 if (more < kBlend) continue;
@@ -2567,7 +2635,7 @@ static double ChancesAround(YTMUPlaylistItem *it, YTMUPlaylistItem *prev, YTMUPl
     YTMUVibeQuery *query = self.query;
     NSUInteger known = self.candidates.count;
     self.parts = @[part];
-    self.query = part.query; // where songs may come from, and how many by one artist
+    self.query = part.said; // where songs may come from, and how many by one artist
     self.aside = YES;
     [self score];
     block();
@@ -2621,8 +2689,7 @@ static BOOL OnlyFeeling(NSDictionary *like) {
     YTMUVibeQuery *q = [[YTMUVibeQuery defaultQuery] queryForPart:like];
     q.prompt = like[@"text"] ?: @"";
     q.sources = YTMULibrarySourceBoth | YTMULibrarySourceEverywhere;
-    YTMUListPart *part = [self partFor:q];
-    part.judging = YES;
+    YTMUListPart *part = [self partToJudge:q];
     part.kind = like[@"new"] ? 1 : like[@"known"] ? -1 : 0;
     part.songs = self.candidates.count;
     part.vector = self.queryVector;
@@ -2726,7 +2793,7 @@ static NSString *KindOf(YTMUSongPick *p) {
 
 // The rules for songs a change asks for: as the part of the list they're for, with what was said on top.
 - (YTMUListPart *)part:(YTMUListPart *)part with:(NSDictionary *)with songs:(NSUInteger)n {
-    YTMUVibeQuery *q = with.count ? [self query:part.query inStage:with] : [part.query queryForPart:@{}];
+    YTMUVibeQuery *q = with.count ? [self query:part.said inStage:with] : [part.said queryForPart:@{}];
     // Another language, genre or artist brings its own of the rest: Tamil film songs aren't what English ones are to be.
     if (with[@"languages"]) {
         for (NSString *g in part.query.genres) if (!with[@"genres"] && YTMUSceneLanguages(g).count) { q.genres = @[]; q.styles = @[]; }
@@ -3205,8 +3272,7 @@ static NSString *OrderInWords(NSString *order) {
     YTMUVibeQuery *q = [[YTMUVibeQuery defaultQuery] queryForPart:asked];
     q.prompt = @"";
     q.sources = YTMULibrarySourceBoth | YTMULibrarySourceEverywhere;
-    YTMUListPart *part = [self partFor:q];
-    part.judging = YES;
+    YTMUListPart *part = [self partToJudge:q];
     part.vector = self.queryVector;
     __block BOOL gone = NO;
     [self aside:part do:^{
@@ -3457,6 +3523,7 @@ static NSString *StringIn(NSDictionary *d, NSString *key) {
     NSUInteger fromLibrary = [items filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"discovery == NO"]].count;
     NSString *source = items.count - fromLibrary ? [NSString stringWithFormat:@"%lu of yours, %lu new finds", (unsigned long)fromLibrary, (unsigned long)(items.count - fromLibrary)]
                                                  : @"all from your library";
+    if (self.title.length) return @{@"title": self.title, @"description": [NSString stringWithFormat:@"%lu songs · %@", (unsigned long)items.count, source]};
     if ([YTMUAIClient isConfigured]) {
         // Usually asked while the songs were looked up; waits a few seconds at most.
         if (!self.naming || self.namingQuery != q) [self startNamingFrom:items];
