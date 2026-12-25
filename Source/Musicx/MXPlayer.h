@@ -18,6 +18,9 @@
 // From the player's ticks (YTPlayerViewController): which song it is on.
 + (void)playerTick:(id)player;
 
+// The song the player is on, nil when nothing has played yet.
++ (NSString *)playingId;
+
 // Closes Musicx's screens (and only those), then calls done.
 + (void)closeMusicxScreens:(void (^)(void))done;
 

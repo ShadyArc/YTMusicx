@@ -15,6 +15,7 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 @property (nonatomic) BOOL discovery;   // from outside the user's library
 @property (nonatomic) BOOL secondChance; // skipped before, never listened through: tried again
 @property (nonatomic, copy) NSString *why; // one short line: why it was picked
+@property (nonatomic) BOOL held;        // locked: changes to the whole playlist leave it in
 - (NSString *)label;                    // "Title — Artist"
 @end
 
@@ -47,7 +48,8 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 // Blocking.
 - (NSArray<YTMUPlaylistItem *> *)buildFor:(YTMUVibeQuery *)query progress:(YTMUProgress)progress;
 
-// Applies a refinement to the current list. Returns the new list; summary says
+// Applies a refinement to the current list: first the changes to particular songs ("swap the
+// slow ones"), then those to the whole playlist ("calmer"). Returns the new list; summary says
 // what changed. A refinement that wasn't understood changes nothing. When no
 // song fits the change it returns no songs, summary says why, and the request
 // stays as it was.
@@ -55,6 +57,19 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
                                     to:(NSArray<YTMUPlaylistItem *> *)items
                                summary:(NSString **)summary
                               progress:(YTMUProgress)progress;
+
+// Whether the last refinement changed anything ("no Hindi songs in it" doesn't).
+@property (nonatomic, readonly) BOOL changed;
+// Undo and redo, also as refinements ("undo that"). Before a change made by hand: remember:.
+@property (nonatomic, readonly) BOOL canUndo, canRedo;
+- (void)remember:(NSArray<YTMUPlaylistItem *> *)items;
+- (NSArray<YTMUPlaylistItem *> *)undo:(NSArray<YTMUPlaylistItem *> *)items; // blocking; nil when there's nothing to undo
+- (NSArray<YTMUPlaylistItem *> *)redo:(NSArray<YTMUPlaylistItem *> *)items;
+// What's known of each song, for the AI: "118 bpm, energy 0.7, English, 2020".
+- (NSArray<NSString *> *)factsOf:(NSArray<YTMUPlaylistItem *> *)items;
+
+// Where the songs the last change was about are in the list ("lock it"), nil when it was about the whole list.
+- (NSIndexSet *)lastIn:(NSArray<YTMUPlaylistItem *> *)items;
 
 - (NSArray<YTMUPlaylistItem *> *)swapItemAt:(NSUInteger)index in:(NSArray<YTMUPlaylistItem *> *)items;
 // A song the user took out: it won't come back in this playlist.

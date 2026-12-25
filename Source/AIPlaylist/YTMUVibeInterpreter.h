@@ -1,15 +1,17 @@
 #import <Foundation/Foundation.h>
 #import "YTMUVibeQuery.h"
 
-@class YTMUTrack;
+@class YTMUTrack, YTMUListEdit;
 
 // A change to a playlist: "more upbeat", "remove all Juice WRLD songs", "swap the 3rd song".
 @interface YTMURefinement : NSObject
 @property (nonatomic, strong) YTMUVibeQuery *query;              // updated query
-@property (nonatomic, copy) NSArray<NSNumber *> *swapPositions;   // 0-based
-@property (nonatomic, copy) NSArray<NSNumber *> *removePositions; // 0-based
+@property (nonatomic, copy) NSArray<YTMUListEdit *> *edits;       // changes to particular songs, made first
+@property (nonatomic, copy) NSString *notRead;                    // words of the message nothing could be made of
 @property (nonatomic, copy) NSString *explanation;                // what changed, for the user
-@property (nonatomic) BOOL queryChanged;
+@property (nonatomic) BOOL queryChanged;                          // the whole playlist changes; without it the query only has what later songs shouldn't be
+@property (nonatomic) BOOL guessed;                               // which songs are meant is the language model's guess: an AI may know better
+@property (nonatomic) NSInteger here;                             // the song playing, -1 none
 @property (nonatomic) BOOL understood;                            // NO when nothing in the text could be applied
 @end
 
@@ -26,14 +28,22 @@
 // wording can narrow it ("from my liked songs") or widen it ("new music").
 + (YTMUVibeQuery *)interpret:(NSString *)prompt sources:(NSUInteger)sources usedAI:(BOOL *)usedAI;
 
+// `titles`: the list, as "Title — Artist"; `facts`: what's known of each (YTMUPlaylistEngine factsOf:), for
+// the AI, or nil; `here`: the song playing, -1 none; `last`: the songs the message before was about
+// (lastIn:), or nil. What says exactly which songs ("swap 3", "undo",
+// "remove the Tamil ones") is read on the phone, without asking the AI.
 + (YTMURefinement *)refine:(YTMUVibeQuery *)query
                       with:(NSString *)text
              currentTitles:(NSArray<NSString *> *)titles
+                     facts:(NSArray<NSString *> *)facts
+                      here:(NSInteger)here
+                      last:(NSIndexSet *)last
                     usedAI:(BOOL *)usedAI;
 
 // Device-only versions.
 + (YTMUVibeQuery *)localInterpret:(NSString *)prompt sources:(NSUInteger)sources;
-+ (YTMURefinement *)localRefine:(YTMUVibeQuery *)query with:(NSString *)text currentTitles:(NSArray<NSString *> *)titles;
++ (YTMURefinement *)localRefine:(YTMUVibeQuery *)query with:(NSString *)text currentTitles:(NSArray<NSString *> *)titles
+                              here:(NSInteger)here last:(NSIndexSet *)last;
 
 // The artists in the user's music, so "10 Juice WRLD songs" and "no Drake"
 // are read as artists. Call once the library is loaded.

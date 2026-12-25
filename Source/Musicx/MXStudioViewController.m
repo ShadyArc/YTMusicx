@@ -254,6 +254,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
     if (item.discovery) { _badge.text = @"✦ NEW"; _badge.textColor = MXDream.pink; _badge.hidden = NO; }
     else if ([item.track.source isEqualToString:@"liked"]) { _badge.text = @"♥ LIKED"; _badge.textColor = MXDream.lavender; _badge.hidden = NO; }
     else _badge.hidden = YES;
+    if (item.held) { _badge.text = @"🔒 LOCKED"; _badge.textColor = MXDream.text; _badge.hidden = NO; }
     _energy = MAX(0, MIN(1, f.energy));
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -417,6 +418,7 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) MXGlassView *refineBar;
 @property (nonatomic, strong) UITextField *refineField;
+@property (nonatomic, strong) UIScrollView *refineChips; // changes to tap
 @property (nonatomic, strong) MXGradientButton *sendButton, *saveButton;
 @property (nonatomic, strong) NSLayoutConstraint *refineBottom;
 @property (nonatomic, strong) MXProgressBar *refineProgress;
@@ -1039,11 +1041,11 @@ static MXStudioViewController *sKept;
     t.dataSource = self;
     t.delegate = self;
     [t registerClass:[MXTrackCell class] forCellReuseIdentifier:@"track"];
-    UILabel *hint = Label(@"Swipe a song left to swap or remove it, right for more like it.",
+    UILabel *hint = Label(@"Swipe a song left to swap or remove it, right to lock it or get more like it. Or just say it: “swap the slow ones”, “put this one first”.",
                           [MXDream rounded:13 weight:UIFontWeightRegular], MXDream.tertiaryText);
     hint.numberOfLines = 0;
     hint.textAlignment = NSTextAlignmentCenter;
-    hint.frame = CGRectMake(0, 0, 320, 64);
+    hint.frame = CGRectMake(0, 0, 320, 84);
     t.tableFooterView = hint;
     self.tableView = t;
     [self fill:t];
@@ -1058,6 +1060,7 @@ static MXStudioViewController *sKept;
     chips.contentOffset = CGPointMake(-12, 0);
     chips.translatesAutoresizingMaskIntoConstraints = NO;
     [content addSubview:chips];
+    self.refineChips = chips;
 
     UIView *field = [UIView new];
     field.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
@@ -1618,6 +1621,7 @@ static MXStudioViewController *sKept;
             [s.progressBar setProgress:1];
             s.engine = engine;
             s.items = items;
+            [s updateUndo];
             s.playlistTitle = name[@"title"];
             s.playlistDescription = name[@"description"];
             s.cover = cover;
@@ -1682,6 +1686,7 @@ static MXStudioViewController *sKept;
     self.items = nil;
     self.saved = NO;
     self.refineProgress.hidden = YES;
+    [self updateUndo];
     [self.background setMoodEnergy:-1 valence:-1 animated:YES];
     [self reloadRecents];
     [self setupChanged];
@@ -1720,7 +1725,12 @@ static MXStudioViewController *sKept;
 
     NSArray *current = self.items;
     NSMutableArray *titles = [NSMutableArray array];
-    for (YTMUPlaylistItem *it in current) [titles addObject:[it label]];
+    NSString *playing = [MXPlayer playingId];
+    NSInteger here = -1; // "this one"
+    for (YTMUPlaylistItem *it in current) {
+        if (playing.length && [it.track.videoId isEqualToString:playing]) here = (NSInteger)titles.count;
+        [titles addObject:[it label]];
+    }
     YTMUPlaylistEngine *engine = self.engine;
     NSUInteger token = self.generation;
     __weak typeof(self) weakSelf = self;
@@ -1737,13 +1747,14 @@ static MXStudioViewController *sKept;
         if ([YTMUAIClient isConfigured] && ![YTMUAIClient whyNotWorking])
             report([NSString stringWithFormat:@"%@ is reading your change…", [YTMUAIClient modelName]], 0.05);
         BOOL usedAI = NO;
-        YTMURefinement *r = [YTMUVibeInterpreter refine:engine.query with:text currentTitles:titles usedAI:&usedAI];
+        YTMURefinement *r = [YTMUVibeInterpreter refine:engine.query with:text currentTitles:titles facts:[engine factsOf:current] here:here last:[engine lastIn:current] usedAI:&usedAI];
         NSString *model = usedAI ? [YTMUAIClient modelName] : nil; // named now: another can take over later
         BOOL understood = r.understood && r.query;
         NSString *summary = nil;
         NSArray *updated = understood ? [engine apply:r to:current summary:&summary progress:^(NSString *t, double fraction) {
             report(t, 0.1 + 0.88 * MAX(0, MIN(1, fraction)));
         }] : current;
+        BOOL changed = understood && updated.count && engine.changed;
         dispatch_async(dispatch_get_main_queue(), ^{
             MXStudioViewController *s = weakSelf;
             if (!s) return;
@@ -1752,13 +1763,13 @@ static MXStudioViewController *sKept;
             [s setRefinePlaceholder:@"Tell me what to change…"];
             if (s.generation != token) return; // started over meanwhile
             s.busy = NO;
-            if (!understood || !updated.count) {
+            if (!changed) {
                 // Nothing changed: give the words back so they can be fixed.
                 s.refineField.text = typed;
                 [MXDream warning];
                 NSString *why = !understood
-                    ? (r.explanation.length ? r.explanation : @"I didn't get that. Try “more upbeat”, “make it 10 songs” or “remove the 3rd song”.")
-                    : (summary.length ? summary : @"Couldn't find songs for that change.");
+                    ? (r.explanation.length ? r.explanation : @"I didn't get that. Try “calmer”, “swap the slow ones” or “put this one first”.")
+                    : (summary.length ? Capitalized(summary) : @"Couldn't find songs for that change.");
                 [MXToast show:why in:s.view];
                 return;
             }
@@ -1767,6 +1778,7 @@ static MXStudioViewController *sKept;
             if (model) s.understoodBy = model;
             [s.background setMoodEnergy:engine.query.energy valence:engine.query.valence animated:YES];
             [s rebuildHero];
+            [s updateUndo];
             [UIView transitionWithView:s.tableView duration:0.35 options:UIViewAnimationOptionTransitionCrossDissolve
                             animations:^{ [s.tableView reloadData]; } completion:nil];
             [MXToast show:Capitalized(summary.length ? summary : @"Updated") in:s.view];
@@ -1831,9 +1843,26 @@ static MXStudioViewController *sKept;
     if (self.state == MXStudioStateResult && self.items.count && !self.busy) [self rebuildHero];
 }
 
+// Undo and Redo, before the other changes to tap, while there's something to undo or redo.
+- (void)updateUndo {
+    UIStackView *row = (UIStackView *)self.refineChips.subviews.firstObject;
+    if (![row isKindOfClass:[UIStackView class]]) return;
+    for (MXGlassButton *chip in [row.arrangedSubviews copy])
+        if ([chip.payload isEqualToString:@"undo"] || [chip.payload isEqualToString:@"redo"]) [chip removeFromSuperview];
+    NSUInteger at = 0;
+    for (NSArray *c in @[@[@"Undo", @"undo", @"arrow.uturn.backward", @(self.engine.canUndo)], @[@"Redo", @"redo", @"arrow.uturn.forward", @(self.engine.canRedo)]]) {
+        if (![c[3] boolValue]) continue;
+        MXGlassButton *chip = [[MXGlassButton alloc] initWithTitle:c[0] symbol:c[2] height:38];
+        chip.payload = c[1];
+        [chip addTarget:self action:@selector(refineChipTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [row insertArrangedSubview:chip atIndex:at++];
+    }
+}
+
 - (void)listChanged {
     self.saved = NO;
     [self rebuildHero];
+    [self updateUndo];
     [UIView transitionWithView:self.tableView duration:0.3 options:UIViewAnimationOptionTransitionCrossDissolve
                     animations:^{ [self.tableView reloadData]; } completion:nil];
 }
@@ -1844,6 +1873,7 @@ static MXStudioViewController *sKept;
         handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
         if (indexPath.row >= (NSInteger)self.items.count) { done(NO); return; }
         NSMutableArray *m = [self.items mutableCopy];
+        [self.engine remember:self.items];
         [self.engine dropItem:m[indexPath.row]]; // never comes back in this playlist
         [m removeObjectAtIndex:indexPath.row];
         self.items = m;
@@ -1883,7 +1913,21 @@ static MXStudioViewController *sKept;
     }];
     more.backgroundColor = [UIColor colorWithRed:0.31 green:0.62 blue:1 alpha:1];
     more.image = [UIImage systemImageNamed:@"sparkles"];
-    UISwipeActionsConfiguration *config = [UISwipeActionsConfiguration configurationWithActions:@[more]];
+    BOOL held = indexPath.row < (NSInteger)self.items.count && self.items[indexPath.row].held;
+    UIContextualAction *lock = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:held ? @"Unlock" : @"Lock"
+        handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+        if (indexPath.row >= (NSInteger)self.items.count) { done(NO); return; }
+        [self.engine remember:self.items];
+        self.items[indexPath.row].held = !held;
+        [MXDream tap];
+        [self updateUndo];
+        done(YES);
+        [self.tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationFade];
+        if (!held) [MXToast show:@"Locked: changes leave it in" in:self.view];
+    }];
+    lock.backgroundColor = [UIColor colorWithWhite:0.35 alpha:1];
+    lock.image = [UIImage systemImageNamed:held ? @"lock.open.fill" : @"lock.fill"];
+    UISwipeActionsConfiguration *config = [UISwipeActionsConfiguration configurationWithActions:@[more, lock]];
     config.performsFirstActionWithFullSwipe = YES;
     return config;
 }

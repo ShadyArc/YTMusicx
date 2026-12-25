@@ -1,4 +1,5 @@
 #import "YTMUVibeInterpreter.h"
+#import "YTMUListEdits.h"
 #import "YTMUAIClient.h"
 #import "YTMUSongFeatures.h"
 #import "YTMUInnerTube.h"
@@ -96,25 +97,6 @@ static NSDictionary<NSString *, NSString *> *ArtistsFromTitles(NSArray<NSString 
         }
     }
     return out;
-}
-
-static NSString *SongTitleOf(NSString *label) {
-    NSRange r = [label rangeOfString:@" — " options:NSBackwardsSearch];
-    return r.location == NSNotFound ? label : [label substringToIndex:r.location];
-}
-
-// The playlist position of a song named in a phrase ("remove lucid dreams"), -1 if none.
-static NSInteger TitleIndex(NSString *phrase, NSArray<NSString *> *titles, BOOL exact) {
-    NSString *n = NormName(phrase);
-    if (n.length < (exact ? 2 : 4) || IsPlainPhrase(n)) return -1;
-    for (NSUInteger i = 0; i < titles.count; i++) {
-        NSString *title = SongTitleOf(titles[i]);
-        NSString *bare = [title stringByReplacingOccurrencesOfString:@"\\s*[\\(\\[][^\\)\\]]*[\\)\\]]" withString:@""
-                                                             options:NSRegularExpressionSearch range:NSMakeRange(0, title.length)];
-        NSString *tn = NormName(bare.length ? bare : title);
-        if ([tn isEqualToString:n] || (!exact && OccursIn(n, tn))) return (NSInteger)i;
-    }
-    return -1;
 }
 
 static NSArray *AddName(NSArray *arr, NSString *name) {
@@ -226,7 +208,7 @@ static NSInteger CountFor(NSInteger minutes) {
 // "make it 10", "cut it to 15": a count while changing a playlist.
 static NSInteger RefineCountIn(NSString *text) {
     NSString *t = [YTMURequestParts digitized:text];
-    return MIN(100, FirstInt(t, @"\\b(?:make\\s+(?:it|that|this)|only|just|cut\\s+(?:it\\s+)?(?:down\\s+)?to|trim\\s+(?:it\\s+)?(?:down\\s+)?to|limit\\s+(?:it\\s+)?to|down\\s+to|up\\s+to|reduce\\s+(?:it\\s+)?to|shorten\\s+(?:it\\s+)?to|extend\\s+(?:it\\s+)?to|expand\\s+(?:it\\s+)?to|bring\\s+it\\s+(?:up|down)\\s+to|increase\\s+(?:it\\s+)?to|i\\s+want|give\\s+me)\\s+(\\d{1,3})\\b(?!\\s*(?:s\\b|'s|bpm|%|st\\b|nd\\b|rd\\b|th\\b|years?|hours?|hrs?|minutes?|mins?))", 1));
+    return MIN(100, FirstInt(t, @"\\b(?:make\\s+(?:it|that|this)|(?:un)?till?\\s+(?:it'?s|it\\s+(?:is|has)|there'?s|there\\s+are|(?:we|i)\\s+have)|only|just|cut\\s+(?:it\\s+)?(?:down\\s+)?to|trim\\s+(?:it\\s+)?(?:down\\s+)?to|limit\\s+(?:it\\s+)?to|down\\s+to|up\\s+to|reduce\\s+(?:it\\s+)?to|shorten\\s+(?:it\\s+)?to|extend\\s+(?:it\\s+)?to|expand\\s+(?:it\\s+)?to|bring\\s+it\\s+(?:up|down)\\s+to|increase\\s+(?:it\\s+)?to|i\\s+want|give\\s+me)\\s+(\\d{1,3})\\b(?!\\s*(?:s\\b|'s|bpm|%|st\\b|nd\\b|rd\\b|th\\b|years?|hours?|hrs?|minutes?|mins?))", 1));
 }
 
 static BOOL HasCountCue(NSString *t) {
@@ -541,7 +523,7 @@ static NSArray<NSString *> *Exclusions(NSString *t, NSString **rest) {
     NSArray *patterns = @[
         @"\\b(?:anything|everything|any\\s+\\w+|all(?:\\s+\\w+)?|whatever)\\s+(?:but|except(?:\\s+for)?|besides|other\\s+than|apart\\s+from)\\s+(.+?)(?=\\s*(?:,|;|\\.(?:\\s|$)|!|\\?|\\bplease\\b|\\bthen\\b|$))",
         @"(?<!beat )(?<!bass )\\b(?:remove|delete|drop|cut|take\\s+out|get\\s+rid\\s+of|exclude|ban|block|kick\\s+out|ditch|no\\s+more|stop\\s+(?:playing|adding|including)|(?:i\\s+)?(?:don'?t|do\\s+not|dont)\\s+(?:add|include|want|play|put|need|like)|(?:i\\s+)?hate)\\s+(?:any\\s+more\\s+|anymore\\s+)?(.+?)(?=\\s*(?:,|;|\\.(?:\\s|$)|!|\\?|\\bbut\\b|\\bplease\\b|\\bthen\\b|\\bthanks?\\b|\\bthank\\s+you\\b|$))",
-        [NSString stringWithFormat:@"\\b(?:no|not|without|nothing|avoid|except|skip|less|fewer|minus|never|zero|excluding|other\\s+than|apart\\s+from)\\s+(?:for\\s+|too\\s+|any\\s+|more\\s+|so\\s+|very\\s+|of\\s+the\\s+|overly\\s+|super\\s+|really\\s+|that\\s+)*(.+?)(?=\\s*(?:,|;|\\.(?:\\s|$)|!|\\?|\\band\\b|\\bbut\\b|\\bplease\\b|\\bthen\\b|\\bfor\\b|\\bor\\s+(?:anything|something)\\b|%@|$))", next]];
+        [NSString stringWithFormat:@"\\b(?:no|not|without|nothing|avoid|except|skip|less|fewer|(?:way\\s+)?too\\s+(?:much|many)|minus|never|zero|excluding|other\\s+than|apart\\s+from)\\s+(?:for\\s+|too\\s+|much\\s+|many\\s+|any\\s+|more\\s+|so\\s+|very\\s+|of\\s+the\\s+|overly\\s+|super\\s+|really\\s+|that\\s+)*(.+?)(?=\\s*(?:,|;|\\.(?:\\s|$)|!|\\?|\\band\\b|\\bbut\\b|\\bplease\\b|\\bthen\\b|\\bfor\\b|\\bor\\s+(?:anything|something)\\b|%@|$))", next]];
     for (NSString *p in patterns) {
         NSString *src = [r copy];
         for (NSTextCheckingResult *m in AllMatches(p, src).reverseObjectEnumerator) {
@@ -665,28 +647,22 @@ static NSString *ApplyKnownNegation(YTMUVibeQuery *q, NSString *phrase) {
 
 // One thing the user wants gone: an artist, a song in the playlist, a mood,
 // genre or language, or a word. Returns how to describe it, nil if nothing applied.
-static NSString *ApplyExclusion(YTMUVibeQuery *q, NSString *raw, NSDictionary<NSString *, NSString *> *playlist,
-                                NSArray<NSString *> *titles, NSMutableOrderedSet<NSNumber *> *removes) {
+static NSString *ApplyExclusion(YTMUVibeQuery *q, NSString *raw, NSDictionary<NSString *, NSString *> *playlist) {
     NSString *phrase = CleanPhrase(raw);
     if (IsStopPhrase(phrase)) return nil;
     NSString *whole = ArtistNamed(phrase, playlist);
-    NSInteger wholeTitle = whole || !removes ? -1 : TitleIndex(phrase, titles, YES);
-    NSArray *parts = whole || wholeTitle >= 0 ? @[phrase] : SplitList(phrase);
+    NSArray *parts = whole ? @[phrase] : SplitList(phrase);
     NSMutableArray *done = [NSMutableArray array];
     for (NSUInteger i = 0; i < parts.count; i++) {
         NSString *part = CleanPhrase(parts[i]);
         if (IsStopPhrase(part)) continue;
         NSString *artist = whole ?: ArtistNamed(part, playlist);
         if (artist) { ExcludeArtist(q, artist); [done addObject:[@"no " stringByAppendingString:artist]]; continue; }
-        NSInteger idx = removes ? TitleIndex(part, titles, YES) : -1;
-        if (idx >= 0) { [removes addObject:@(idx)]; [done addObject:[@"removed " stringByAppendingString:SongTitleOf(titles[idx])]]; continue; }
         NSArray *recordings = RecordingsIn(part);
         for (NSString *r in recordings) { q.excludeTerms = Add(q.excludeTerms, r); [done addObject:[@"no " stringByAppendingString:r]]; }
         if (recordings.count) continue;
         NSString *d = ApplyKnownNegation(q, part);
         if (d) { if (d.length) [done addObject:d]; continue; }
-        idx = removes ? TitleIndex(part, titles, NO) : -1;
-        if (idx >= 0) { [removes addObject:@(idx)]; [done addObject:[@"removed " stringByAppendingString:SongTitleOf(titles[idx])]]; continue; }
         // Anything else is kept out of titles and artist names: an artist
         // that isn't in your music yet, "remix", "live".
         NSString *term = TermFor(part);
@@ -1100,7 +1076,7 @@ static NSDictionary *PartWish(NSString *text, NSDictionary<NSString *, NSString 
     NSString *positive = nil;
     NSArray *gone = Exclusions(text, &positive);
     BOOL any = ReadWish(q, positive, names);
-    for (NSString *p in gone) if (ApplyExclusion(q, p, names, nil, nil).length) any = YES;
+    for (NSString *p in gone) if (ApplyExclusion(q, p, names).length) any = YES;
     NSInteger known = NewOrKnown(text);
     if (!any && !known) return nil;
     NSDictionary *d = [q dictionaryValue], *none = [[YTMUVibeQuery defaultQuery] dictionaryValue];
@@ -1214,7 +1190,7 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
     for (YTMUFeelingWord *f in YTMUVocabulary.feelings)
         if (Matches(t, [NSString stringWithFormat:@"(?<!not )\\b(?:only|strictly|exclusively|nothing\\s+but|just\\s+the|all\\s+the)\\s+(?:the\\s+|his\\s+|her\\s+|their\\s+|really\\s+|super\\s+|very\\s+)*%@", f.pattern])) q.onlyThat = YES;
     NSArray *seeds = q.seeds;
-    for (NSString *p in excluded) ApplyExclusion(q, p, names, nil, nil);
+    for (NSString *p in excluded) ApplyExclusion(q, p, names);
     q.seeds = seeds; // "like Adele but not Adele"
     if (q.maxEnergy >= 0 && q.energy > q.maxEnergy) q.energy = q.maxEnergy;
 
@@ -1248,18 +1224,135 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
 
 #pragma mark - On-device refinement
 
-static NSArray<NSNumber *> *Positions(NSString *t, NSUInteger count) {
-    NSDictionary *words = @{@"first": @1, @"second": @2, @"third": @3, @"fourth": @4, @"fifth": @5, @"sixth": @6,
-                            @"seventh": @7, @"eighth": @8, @"ninth": @9, @"tenth": @10, @"last": @(count)};
-    NSMutableOrderedSet *out = [NSMutableOrderedSet orderedSet];
-    for (NSTextCheckingResult *m in AllMatches(@"\\b(\\d{1,3})(?:st|nd|rd|th)?\\b|\\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last)\\b", t)) {
-        NSInteger n = [m rangeAtIndex:1].location != NSNotFound ? [Group(m, 1, t) integerValue] : [words[Group(m, 2, t).lowercaseString] integerValue];
-        if (n >= 1 && n <= (NSInteger)count) [out addObject:@(n - 1)];
-    }
-    return out.array;
+// "the 3rd song", "last": its place from 0, -1 when it names none.
+static NSInteger PlaceIn(NSString *t, NSUInteger count) {
+    NSArray *words = @[@"first", @"second", @"third", @"fourth", @"fifth", @"sixth", @"seventh", @"eighth", @"ninth", @"tenth"];
+    NSTextCheckingResult *m = FirstMatch(@"\\b(\\d{1,3})(?:st|nd|rd|th)?\\b|\\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last)\\b", t);
+    if (!m) return -1;
+    NSString *word = Group(m, 2, t).lowercaseString;
+    NSInteger n = [word isEqualToString:@"last"] ? (NSInteger)count : word ? (NSInteger)[words indexOfObject:word] + 1 : [Group(m, 1, t) integerValue];
+    return n >= 1 && n <= (NSInteger)count ? n - 1 : -1;
 }
 
-+ (YTMURefinement *)localRefine:(YTMUVibeQuery *)query with:(NSString *)text currentTitles:(NSArray<NSString *> *)titles {
+// What a phrase says songs of the list are like ("slow", "Tamil", "by Drake"), nil when nothing. Words no
+// rule knows go to the language model, when they surely are about songs: "the hookah lounge ones".
+// "Songs my mum would like", "that nobody expects": what someone else thinks of songs. Only an AI can guess.
+static BOOL OthersTaste(NSString *t) {
+    return Matches(t, @"\\b(?:my|his|her|our|their|your|the|a)\\s+(?:(?!(?:ones?|songs?|tracks?|music|stuff|that|which)\\b)[\\p{L}'-]+\\s+){1,3}(?:would|will|might|could|likes|loves|hates|enjoys|listens)\\b|"
+                      @"\\b(?:he|she|they)\\s+(?:would|will|might|likes?|loves?|hates?|enjoys?)\\b|\\b(?:nobody|no\\s+one)\\s+(?:would|will|expects?)\\b");
+}
+
+static NSDictionary *Likeness(NSString *phrase, NSDictionary *inList, BOOL *guessed) {
+    NSDictionary *names = nil;
+    NSString *t = [YTMUArtistNames standIns:Tidy(phrase) names:&names];
+    NSMutableDictionary *all = [inList mutableCopy];
+    [all addEntriesFromDictionary:names];
+    NSDictionary *wish = PartWish(t, all);
+    if (SaysOf(wish) != YTMUPhraseSaysKind && OthersTaste(t)) return nil;
+    NSString *popularity = [YTMURequestParts partsOf:t means:^YTMUPhraseSays(NSString *p) { return YTMUPhraseSaysNothing; }].popularity; // "a hidden gem", "something everyone knows"
+    if (popularity.length) {
+        NSMutableDictionary *out = [wish mutableCopy] ?: [NSMutableDictionary dictionaryWithObject:Squash(phrase) forKey:@"text"];
+        out[@"popularity"] = popularity;
+        return out;
+    }
+    if (wish || !Matches(phrase, @"\\b(?:ones|songs?|tracks|stuff|something|music|one)\\b")) return wish;
+    YTMUVibeQuery *q = [YTMUVibeQuery defaultQuery];
+    if (!ReadUnknownFeeling(q, t)) return nil;
+    *guessed = YES;
+    NSMutableDictionary *out = [NSMutableDictionary dictionaryWithObject:Squash(phrase) forKey:@"text"];
+    if (q.energy >= 0) out[@"energy"] = @(q.energy);
+    if (q.valence >= 0) out[@"valence"] = @(q.valence);
+    return out.count > 1 ? out : nil;
+}
+
+// "Remove the rap songs", "swap the sad ones": songs added later aren't that either.
+static void LeaveOutLater(YTMUVibeQuery *q, YTMUSongPick *pick) {
+    for (YTMUSongPick *p in pick.others ? @[] : pick.any) LeaveOutLater(q, p);
+    NSDictionary *like = pick.like;
+    if (!like || pick.others || pick.half) return;
+    for (NSString *a in like[@"artists"]) ExcludeArtist(q, a);
+    if (like[@"artists"]) return;
+    if ([like[@"explicit"] boolValue]) { q.allowExplicit = NO; return; }
+    if (like[@"year_from"] || like[@"year_to"]) {
+        NSInteger from = [like[@"year_from"] integerValue], to = [like[@"year_to"] integerValue];
+        if (!from && !q.yearFrom && (!q.yearTo || q.yearTo > to)) q.yearFrom = to + 1;
+        else if (!to && !q.yearTo && q.yearFrom < from) q.yearTo = from - 1;
+        return;
+    }
+    if (like[@"new"] || like[@"known"] || like[@"longer"] || like[@"shorter"] || like[@"vocals"]) return;
+    ApplyKnownNegation(q, CleanPhrase(pick.words ?: @""));
+}
+
+// "Only keep the Tamil ones": songs added later are too.
+static void KeepToLater(YTMUVibeQuery *q, NSDictionary *like) {
+    if (like[@"languages"]) q.languages = like[@"languages"];
+    if (like[@"genres"]) q.genres = like[@"genres"];
+    if (like[@"styles"]) q.styles = like[@"styles"];
+    if (like[@"artists"]) q.artists = like[@"artists"];
+    if (like[@"year_from"] || like[@"year_to"]) { q.yearFrom = [like[@"year_from"] integerValue]; q.yearTo = [like[@"year_to"] integerValue]; }
+}
+
++ (YTMURefinement *)localRefine:(YTMUVibeQuery *)query with:(NSString *)text currentTitles:(NSArray<NSString *> *)titles here:(NSInteger)here last:(NSIndexSet *)last {
+    // First what's said about particular songs, then what's left about the whole playlist.
+    NSDictionary *inList = ArtistsFromTitles(titles);
+    NSString *rest = nil;
+    __block BOOL guessed = NO;
+    NSArray<YTMUListEdit *> *edits = [YTMUListEdits editsIn:Tidy(text) titles:titles here:here last:last wish:^NSDictionary *(NSString *phrase) { return Likeness(phrase, inList, &guessed); } rest:&rest];
+    YTMURefinement *r = nil;
+    if (!edits.count) r = [self nudge:query with:text titles:titles here:here lean:YES];
+    else if (rest.length) r = [self nudge:query with:rest titles:titles here:here lean:NO];
+    if (!edits.count) return r;
+    if (!r.understood) { r = [YTMURefinement new]; r.query = [query copy]; r.explanation = @""; r.notRead = rest; }
+    r.understood = YES;
+    r.edits = edits;
+    r.guessed = guessed;
+    r.here = here;
+    for (YTMUListEdit *e in edits) {
+        if (e.act != YTMUEditSwap && e.act != YTMUEditRemove) continue;
+        // Swapped for others of the same kind: that kind stays welcome.
+        if (e.act == YTMUEditSwap && (e.energy || e.valence || e.named)) continue;
+        LeaveOutLater(r.query, e.songs);
+        if (e.act == YTMUEditRemove && e.songs.others && e.songs.any.count == 1) KeepToLater(r.query, e.songs.any[0].like);
+    }
+    return r;
+}
+
+// How long a list becomes that is `now` songs long: "twice as long", "cut 3 songs". 0 when it doesn't say.
+static double TimesAsLong(NSString *t) {
+    if (Matches(t, @"\\b(?:half\\s+(?:as\\s+(?:long|many|big)|the\\s+(?:length|size|songs))|halve\\s+it|(?:cut|slice|chop)\\s+(?:it|this|the\\s+(?:list|playlist|mix))\\s+in\\s+half)\\b")) return 0.5;
+    if (Matches(t, @"\\b(?:twice\\s+(?:as\\s+(?:long|many|big)|the\\s+(?:length|size|songs))|double\\s+(?:it|the\\s+(?:list|playlist|length|size|songs|mix)|as\\s+long))\\b")) return 2;
+    if (Matches(t, @"\\b(?:(?:three|3)\\s+times\\s+(?:as\\s+(?:long|many|big)|the\\s+(?:length|size|songs))|triple\\s+(?:it|the\\s+(?:list|playlist|length|size|songs|mix)))\\b")) return 3;
+    return 0;
+}
+static NSInteger LengthAfter(NSString *text, NSUInteger now) {
+    NSString *t = [YTMURequestParts digitized:text];
+    double times = TimesAsLong(t);
+    if (times > 0) return (NSInteger)MAX(1, MIN(100, ceil(now * times)));
+    NSTextCheckingResult *m = FirstMatch(@"\\b(?:remove|delete|drop|cut(?:\\s+out)?|ditch|lose|scrap|take\\s+(?:out|away|off)|get\\s+rid\\s+of)\\s+(?:(\\d{1,3})|(a\\s+couple(?:\\s+of)?)|a\\s+few|some)\\s+(?:songs|tracks|tunes)\\s*(?:[,.!]|$)", t);
+    NSInteger fewer = !m ? 0 : Group(m, 1, t).length ? [Group(m, 1, t) integerValue] : Group(m, 2, t).length ? 2 : 3;
+    return fewer > 0 && fewer < (NSInteger)now ? (NSInteger)now - fewer : 0;
+}
+
+// Whether a message is about songs or places in the list, or too little to be a feeling ("nah"). What no rule
+// understands of it isn't what the music should feel like.
+static BOOL NoFeeling(NSString *text, NSArray<NSString *> *titles) {
+    NSString *t = [YTMURequestParts digitized:text];
+    if (Matches(t, @"^\\W*(?:(?:n+a+h+|no+|nope|ye+s+|yea+h?|yep|yup|ok(?:ay)?|k+|hm+|um+|uh+|meh+|lol|lmao|cool|nice|great|perfect|thanks?|thank\\s+you|thx|ty|wow|bruh?|bro|what|huh|why|wait|hello|hi|hey|please|pls|that|this|it|the|is|was)\\W*)+$")) return YES;
+    if (Matches(t, @"^\\W*(?:(?:wow|yo|bro|omg|damn|ok|lol)\\W+)*(?:this|that|it)(?:'s|\\s+is|\\s+was|\\s+sounds)\\s")) return YES; // what they think of it, not what they want
+    if (Matches(t, @"\\b\\d{1,3}(?:st|nd|rd|th)?\\b(?!\\s*(?:am|pm|a\\.m|p\\.m|o'?clock|s\\b))|\\b(?:first|last|next|previous|top|bottom)\\s+(?:one|song|track|spot|place)\\b|\\b(?:opener|closer)\\b|"
+                   @"^\\W*(?:(?:please|can\\s+you|could\\s+you|i\\s+want\\s+(?:you\\s+)?to|just)\\s+)*(?:lock|unlock|pin|unpin|swap|replace|move|sort|order|shuffle|group|undo|redo|rename|save|delete|remove|skip)\\b")) return YES;
+    NSString *plain = [NSString stringWithFormat:@" %@ ", [YTMUArtistNames normalized:t] ?: @""];
+    for (NSString *title in titles) {
+        NSRange dash = [title rangeOfString:@" — " options:NSBackwardsSearch];
+        NSString *name = [YTMUArtistNames normalized:dash.location == NSNotFound ? title : [title substringToIndex:dash.location]];
+        if ([name containsString:@" "] && [plain containsString:[NSString stringWithFormat:@" %@ ", name]]) return YES;
+    }
+    return NO;
+}
+
+// A change to the whole playlist: "calmer", "no rap", "make it 90s". `lean`: when no rule knows the words,
+// it asks the language model what they feel like.
++ (YTMURefinement *)nudge:(YTMUVibeQuery *)query with:(NSString *)text titles:(NSArray<NSString *> *)titles here:(NSInteger)here lean:(BOOL)lean {
     YTMURefinement *r = [YTMURefinement new];
     YTMUVibeQuery *q = [query copy];
     NSDictionary *names = nil;
@@ -1269,41 +1362,28 @@ static NSArray<NSNumber *> *Positions(NSString *t, NSUInteger count) {
     NSString *t = [NSString stringWithFormat:@" %@ ", text.lowercaseString];
     NSMutableArray<NSString *> *said = [NSMutableArray array];
     NSDictionary *before = [query dictionaryValue];
-    NSMutableOrderedSet<NSNumber *> *removes = [NSMutableOrderedSet orderedSet];
-    NSArray<NSNumber *> *swaps = @[];
-
-    // Positional edits: "swap the 3rd song", "remove 2 and 5".
-    BOOL positional = Matches(t, @"\\b(?:song|track|number|no\\.?|#)\\s*\\d|\\b\\d{1,3}(?:st|nd|rd|th)\\b|\\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last)\\s+(?:one|song|track)|\\b(?:swap|replace|change|switch|remove|drop|delete|cut)\\s+(?:the\\s+)?(?:(?:songs?|tracks?|numbers?)\\s+)?\\d");
-    if (positional && Matches(t, @"\\b(?:swap|replace|change|switch)\\b")) {
-        swaps = Positions(t, titles.count);
-        if (swaps.count) [said addObject:[NSString stringWithFormat:@"swapped %lu song%@", (unsigned long)swaps.count, swaps.count == 1 ? @"" : @"s"]];
-    } else if (positional && Matches(t, @"\\b(?:remove|drop|delete|cut|lose|take\\s+out|get\\s+rid\\s+of)\\b")) {
-        NSArray *pos = Positions(t, titles.count);
-        [removes addObjectsFromArray:pos];
-        if (pos.count) [said addObject:[NSString stringWithFormat:@"removed %lu song%@", (unsigned long)pos.count, pos.count == 1 ? @"" : @"s"]];
-    }
-
     // Energy and mood nudges.
     double e = q.energy < 0 ? 0.5 : q.energy;
-    if (Matches(t, @"more\\s+(?:upbeat|energy|energetic|intense|hype)|faster|livelier|pick\\s+it\\s+up|pump\\s+it|more\\s+danceable|less\\s+(?:chill|slow|calm|mellow)")) {
+    NSInteger livelier = 0, brighter = 0;
+    [YTMUListEdits shiftIn:t energy:&livelier valence:&brighter];
+    if (livelier > 0) {
         q.energy = Clamp01(e + 0.2); if (q.maxEnergy >= 0) q.maxEnergy = Clamp01(q.maxEnergy + 0.2);
         q.maxTempo = 0; [said addObject:@"more upbeat"];
-    } else if (Matches(t, @"calmer|slower|chill(?:er)?\\b|softer|more\\s+relaxed|less\\s+(?:energetic|intense|upbeat|hype|loud)|mellower|tone\\s+it\\s+down|quieter")) {
+    } else if (livelier < 0) {
         q.energy = Clamp01(e - 0.2); q.minTempo = 0; [said addObject:@"calmer"];
     }
-    if (Matches(t, @"happier|more\\s+positive|less\\s+sad|more\\s+cheerful|brighter|less\\s+depressing")) {
+    if (brighter > 0) {
         q.valence = Clamp01((q.valence < 0 ? 0.5 : q.valence) + 0.2); q.minValence = 0.4; [said addObject:@"happier"];
-    } else if (Matches(t, @"sadder|more\\s+emotional|moodier|darker|more\\s+melancholic|more\\s+heartbreak")) {
+    } else if (brighter < 0) {
         q.valence = Clamp01((q.valence < 0 ? 0.5 : q.valence) - 0.2); q.minValence = -1; [said addObject:@"moodier"];
     }
 
     // Things to take out: "remove all Juice WRLD songs", "no rap", "without hindi".
     NSString *rest = t;
     for (NSString *phrase in Exclusions(t, &rest)) {
-        if (positional && Matches(phrase, @"^(?:\\s|\\d|,|&|#|and|the|songs?|tracks?|numbers?|st|nd|rd|th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|one|ones)*$")) continue;
         // Mood words after "less" are handled by the nudges above.
         if (Matches(phrase, @"^(?:chill|slow|calm|mellow|energetic|intense|upbeat|hype|loud|sad|depressing)$") && Matches(t, @"\\bless\\s")) continue;
-        NSString *d = ApplyExclusion(q, phrase, playlist, titles, removes);
+        NSString *d = ApplyExclusion(q, phrase, playlist);
         if (d.length) [said addObject:d];
     }
 
@@ -1347,13 +1427,12 @@ static NSArray<NSNumber *> *Positions(NSString *t, NSUInteger count) {
     NSTextCheckingResult *like = FirstMatch(@"\\bmore\\s+(?:songs?\\s+|stuff\\s+|music\\s+)?like\\s+(.+?)(?=,|\\.|$|\\bbut\\b)", text);
     if (like) {
         NSString *ref = Trim([YTMUArtistNames text:Group(like, 1, text) withNames:names]);
-        NSArray *pos = Positions(ref.lowercaseString, titles.count);
-        if (pos.count) ref = titles[[pos.firstObject unsignedIntegerValue]];
-        else if (Matches(ref, @"^(?:this|that|it)(?:\\s+one|\\s+song)?$")) ref = nil;
+        NSInteger place = PlaceIn(ref.lowercaseString, titles.count);
+        if (place >= 0) ref = titles[(NSUInteger)place];
+        else if (Matches(ref, @"^(?:this|that|it)(?:\\s+one|\\s+song)?$")) ref = here >= 0 && here < (NSInteger)titles.count ? titles[(NSUInteger)here] : nil;
         if (ref.length) {
             q.seeds = [@[ref] arrayByAddingObjectsFromArray:q.seeds.count >= 3 ? [q.seeds subarrayWithRange:NSMakeRange(0, 2)] : q.seeds];
             [said addObject:[NSString stringWithFormat:@"more like %@", ref]];
-            positional = NO; swaps = @[]; [removes removeAllObjects];
         }
     }
 
@@ -1375,7 +1454,7 @@ static NSArray<NSNumber *> *Positions(NSString *t, NSUInteger count) {
     if (Matches(t, @"\\b(?:any|all|every|no\\s+particular)\\s+(?:era|eras|years?|decades?|time)\\b|\\bdon'?t\\s+care\\s+(?:about\\s+)?(?:the\\s+)?(?:era|year|decade)")) {
         if (q.yearFrom || q.yearTo) [said addObject:@"any era"];
         q.yearFrom = 0; q.yearTo = 0;
-    } else if (!positional) {
+    } else {
         YTMUVibeQuery *era = [YTMUVibeQuery defaultQuery];
         if (ApplyEra(era, rest) && (era.yearFrom != q.yearFrom || era.yearTo != q.yearTo)) {
             q.yearFrom = era.yearFrom; q.yearTo = era.yearTo;
@@ -1383,9 +1462,14 @@ static NSArray<NSNumber *> *Positions(NSString *t, NSUInteger count) {
         }
     }
 
-    // Length.
-    if (!positional) {
-        NSInteger n = CountIn(t), minutes = n ? 0 : [YTMURequestParts minutesIn:t];
+    // Length. "Add two songs my mum would like" isn't one.
+    BOOL adding = Matches(t, @"^\\s*(?:(?:please|now|also|then|ok(?:ay)?|can\\s+(?:you|we)|could\\s+you|just|and)\\s+)*(?:add|put|throw|slip|sneak|squeeze|include|insert|sprinkle|mix)\\s+(?:in\\s+)?(?:\\d|an?\\b|one|two|three|four|five|six|seven|eight|nine|ten|some|more|songs?|in)");
+    {
+        NSInteger after = adding ? 0 : LengthAfter(t, titles.count);
+        NSInteger n = adding || after ? 0 : CountIn(t), minutes = n || after ? 0 : [YTMURequestParts minutesIn:t];
+        if (after && q.minutes > 0) { // a list with a length in minutes keeps one
+            minutes = MAX((NSInteger)10, (NSInteger)llround((double)q.minutes * after / titles.count));
+        } else if (after) n = after;
         if (!n) n = minutes ? CountFor(minutes) : RefineCountIn(t);
         if (n) q.minutes = minutes;
         if (minutes) { q.count = n; [said addObject:[NSString stringWithFormat:@"%ld minutes", (long)minutes]]; }
@@ -1405,21 +1489,26 @@ static NSArray<NSNumber *> *Positions(NSString *t, NSUInteger count) {
 
     RefineSources(q, t, said);
 
-    r.understood = said.count > 0 || swaps.count > 0 || removes.count > 0;
-    // Anything else ("more like the weeknd", "rainier"): lean the vector
-    // search toward it. Never toward something the user asked to take out.
-    if (!r.understood && !Matches(t, @"\\b(?:remove|delete|drop|cut|take\\s+out|get\\s+rid|exclude|ban|block|no|not|without|nothing|avoid|except|skip|less|fewer|minus|never|hate|don'?t|dont|stop)\\b")) {
-        NSString *typed = [YTMUArtistNames text:text withNames:names];
-        q.vibeText = Squash([NSString stringWithFormat:@"%@ %@", q.vibeText ?: @"", typed]);
-        [said addObject:[NSString stringWithFormat:@"leaning toward \"%@\"", Trim(typed)]];
-        r.understood = YES;
+    r.understood = said.count > 0;
+    // Words no rule knows ("make it feel like a hookah lounge"): how they feel. Never toward something
+    // they asked to take out.
+    if (!r.understood && lean && !adding && !OthersTaste(t) && !NoFeeling(text, titles) && !Matches(t, @"\\b(?:remove|delete|drop|cut|take\\s+out|get\\s+rid|exclude|ban|block|no|not|without|nothing|avoid|except|skip|less|fewer|minus|never|hate|don'?t|dont|stop|swap|replace|move|undo)\\b")) {
+        YTMUVibeQuery *felt = [YTMUVibeQuery defaultQuery];
+        BOOL rule = ReadFeelings(felt, t), model = !rule && ReadUnknownFeeling(felt, t);
+        if (rule || model) {
+            NSString *typed = [YTMUArtistNames text:text withNames:names];
+            if (felt.energy >= 0) { q.energy = felt.energy; q.minTempo = felt.minTempo; q.maxTempo = felt.maxTempo; q.maxEnergy = felt.maxEnergy; }
+            if (felt.valence >= 0) { q.valence = felt.valence; q.minValence = felt.minValence; }
+            q.moods = felt.moods;
+            q.vibeText = Squash([NSString stringWithFormat:@"%@ %@", [felt.moods componentsJoinedByString:@" "], typed]);
+            [said addObject:[NSString stringWithFormat:@"more %@", felt.moods.firstObject ?: Trim(typed)]];
+            r.understood = YES;
+        }
     }
 
     r.query = q;
     r.queryChanged = ![[q dictionaryValue] isEqualToDictionary:before];
-    r.explanation = r.understood ? [said componentsJoinedByString:@", "] : @"I couldn't tell what to change. Try “no rap” or “remove Juice WRLD”.";
-    r.swapPositions = swaps ?: @[];
-    r.removePositions = removes.array ?: @[];
+    r.explanation = r.understood ? [said componentsJoinedByString:@", "] : OthersTaste(t) ? @"I can't know what they'd like. Say how it should sound: “add 2 soft oldies”." : @"I couldn't tell what to change. Try “calmer”, “swap the slow ones” or “put this one first”.";
     return r;
 }
 
@@ -1443,6 +1532,15 @@ static NSDictionary *QuerySchema(void) {
                             @"styles": strs, @"minutes": intg, @"per_artist": intg, @"popularity": popularity, @"themes": strs, @"forgotten": yes,
                             @"versions": strs, @"only_that": yes, @"shares": parts, @"stages": parts};
     return @{@"type": @"object", @"properties": props, @"required": props.allKeys, @"additionalProperties": @NO};
+}
+
+// Changes to particular songs of a list, as the AI gives them.
+static NSDictionary *EditsSchema(void) {
+    NSDictionary *like = [QuerySchema()[@"properties"][@"shares"][@"items"] copy], *intg = @{@"type": @"integer"}, *str = @{@"type": @"string"};
+    NSDictionary *props = @{@"action": @{@"type": @"string", @"enum": @[@"swap", @"remove", @"move", @"together", @"order", @"add", @"lock", @"unlock"]},
+                            @"positions": @{@"type": @"array", @"items": intg}, @"like": like, @"song": str, @"count": intg, @"to": intg, @"after": intg,
+                            @"order": @{@"type": @"string", @"enum": @[@"none", @"shuffle", @"reverse", @"flow", @"artist", @"slow", @"fast", @"calm", @"wild", @"sad", @"happy", @"old", @"new", @"title", @"long", @"short", @"known", @"hidden"]}};
+    return @{@"type": @"array", @"items": @{@"type": @"object", @"properties": props, @"required": props.allKeys, @"additionalProperties": @NO}};
 }
 
 static NSString *const kInterpretPrompt =
@@ -1642,30 +1740,99 @@ static NSDictionary *AskAI(NSString *system, NSString *user, NSDictionary *schem
     return MergeInterpretation(AIQuery(d), local, t, sources);
 }
 
-+ (YTMURefinement *)refine:(YTMUVibeQuery *)query with:(NSString *)text currentTitles:(NSArray<NSString *> *)titles usedAI:(BOOL *)usedAI {
+// The AI's changes to particular songs, only those that make sense for this list.
+static NSArray<YTMUListEdit *> *EditsFromAI(id list, NSArray<NSString *> *titles, NSInteger here) {
+    if (![list isKindOfClass:[NSArray class]]) return @[];
+    NSArray<NSString *> *acts = @[@"swap", @"remove", @"move", @"together", @"order", @"add", @"lock", @"unlock"];
+    const YTMUEditAct kinds[] = {YTMUEditSwap, YTMUEditRemove, YTMUEditMove, YTMUEditGather, YTMUEditOrder, YTMUEditAdd, YTMUEditLock, YTMUEditUnlock};
+    NSArray<NSString *> *orders = @[@"shuffle", @"reverse", @"flow", @"artist", @"slow", @"fast", @"calm", @"wild", @"sad", @"happy", @"old", @"new", @"title", @"long", @"short", @"known", @"hidden"];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *d in list) {
+        if (![d isKindOfClass:[NSDictionary class]] || ![d[@"action"] isKindOfClass:[NSString class]]) continue;
+        NSUInteger k = [acts indexOfObject:d[@"action"]];
+        if (k == NSNotFound) continue;
+        YTMUListEdit *e = [YTMUListEdit new];
+        e.act = kinds[k];
+        NSInteger (^number)(NSString *) = ^NSInteger(NSString *key) { return [d[key] isKindOfClass:[NSNumber class]] ? [d[key] integerValue] : 0; };
+        NSMutableIndexSet *places = [NSMutableIndexSet indexSet];
+        if ([d[@"positions"] isKindOfClass:[NSArray class]]) for (id n in d[@"positions"])
+            if ([n isKindOfClass:[NSNumber class]] && [n integerValue] >= 1 && [n integerValue] <= (NSInteger)titles.count) [places addIndex:[n unsignedIntegerValue] - 1];
+        if (e.act == YTMUEditOrder) {
+            if (![d[@"order"] isKindOfClass:[NSString class]] || ![orders containsObject:d[@"order"]]) continue;
+            e.order = d[@"order"];
+        } else if (e.act != YTMUEditAdd) {
+            if (!places.count) continue;
+            e.songs = [YTMUSongPick new];
+            e.songs.places = places;
+        }
+        if (e.act == YTMUEditSwap || e.act == YTMUEditAdd) {
+            NSString *song = [d[@"song"] isKindOfClass:[NSString class]] ? Trim(d[@"song"]) : @"";
+            if (song.length) e.named = song;
+            else if ([d[@"like"] isKindOfClass:[NSDictionary class]]) {
+                // As a part of a request: only known settings that say something.
+                NSMutableDictionary *like = [d[@"like"] mutableCopy];
+                like[@"share"] = @1;
+                NSDictionary *part = [YTMUVibeQuery queryWithDictionary:@{@"shares": @[like, @{@"share": @1, @"text": @"x"}]}].shares.firstObject;
+                NSMutableDictionary *with = [part mutableCopy];
+                [with removeObjectsForKeys:@[@"share", @"minutes"]];
+                if (with.count > (with[@"text"] ? 1u : 0u)) e.with = with;
+            }
+            e.count = MAX(1, MIN(50, number(@"count")));
+        }
+        NSInteger to = number(@"to"), after = number(@"after");
+        if (to > 0) e.to = to >= (NSInteger)titles.count ? YTMUEditEnd : to - 1;
+        else if (to < 0) e.to = YTMUEditEnd;
+        else if (after >= 1 && after <= (NSInteger)titles.count) { e.beside = [YTMUSongPick new]; e.beside.places = [NSIndexSet indexSetWithIndex:(NSUInteger)after - 1]; }
+        if (e.act == YTMUEditMove && e.to == YTMUEditAnywhere && !e.beside) continue;
+        [out addObject:e];
+    }
+    return out;
+}
+
++ (YTMURefinement *)refine:(YTMUVibeQuery *)query with:(NSString *)text currentTitles:(NSArray<NSString *> *)titles
+                     facts:(NSArray<NSString *> *)facts here:(NSInteger)here last:(NSIndexSet *)last usedAI:(BOOL *)usedAI {
     if (usedAI) *usedAI = NO;
-    YTMURefinement *local = [self localRefine:query with:text currentTitles:titles];
-    if (![YTMUAIClient isConfigured]) return local;
+    YTMURefinement *local = [self localRefine:query with:text currentTitles:titles here:here last:last];
+    // Said exactly, all of it: nothing to ask.
+    if (![YTMUAIClient isConfigured] || (local.edits.count && !local.notRead.length && !local.queryChanged && !local.guessed)) return local;
+    NSArray<YTMUListEdit *> *done = local.guessed ? @[] : local.edits ?: @[];
 
     NSMutableString *list = [NSMutableString string];
-    [titles enumerateObjectsUsingBlock:^(NSString *title, NSUInteger i, BOOL *stop) { [list appendFormat:@"%lu. %@\n", (unsigned long)i + 1, title]; }];
+    [titles enumerateObjectsUsingBlock:^(NSString *title, NSUInteger i, BOOL *stop) {
+        [list appendFormat:@"%lu. %@", (unsigned long)i + 1, title];
+        if (i < facts.count && facts[i].length) [list appendFormat:@" (%@)", facts[i]];
+        [list appendString:@"\n"];
+    }];
     NSMutableDictionary *current = [[query dictionaryValue] mutableCopy];
     [current removeObjectsForKeys:@[@"prompt", @"sources", @"discovery"]];
-    NSString *user = [NSString stringWithFormat:@"<current_parameters>%@</current_parameters>\n<current_playlist>\n%@</current_playlist>\n<change>%@</change>",
-                      JSONText(current), list, text ?: @""];
+    NSMutableString *user = [NSMutableString stringWithFormat:@"<current_parameters>%@</current_parameters>\n<current_playlist>\n%@</current_playlist>\n", JSONText(current), list];
+    if (here >= 0) [user appendFormat:@"<playing>%ld</playing>\n", (long)here + 1];
+    if (last.count) {
+        NSMutableArray *numbers = [NSMutableArray array];
+        [last enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) { [numbers addObject:@(i + 1)]; }];
+        [user appendFormat:@"<last_changed>%@</last_changed>\n", [numbers componentsJoinedByString:@", "]];
+    }
+    if (done.count) [user appendString:@"<note>What the message says about particular songs is done already. Return no edits for it.</note>\n"];
+    [user appendFormat:@"<change>%@</change>", done.count && local.notRead.length ? local.notRead : text ?: @""];
     NSDictionary *schema = @{@"type": @"object",
-                             @"properties": @{@"parameters": QuerySchema(),
-                                              @"swap_positions": @{@"type": @"array", @"items": @{@"type": @"integer"}},
-                                              @"remove_positions": @{@"type": @"array", @"items": @{@"type": @"integer"}},
-                                              @"explanation": @{@"type": @"string"}},
-                             @"required": @[@"parameters", @"swap_positions", @"remove_positions", @"explanation"],
+                             @"properties": @{@"parameters": QuerySchema(), @"edits": EditsSchema(), @"explanation": @{@"type": @"string"}},
+                             @"required": @[@"parameters", @"edits", @"explanation"],
                              @"additionalProperties": @NO};
     NSString *system = [kInterpretPrompt stringByAppendingString:
-        @"\n\nNow the user is changing an existing playlist. Return the full parameters with only what the change asks for changed: "
-        @"keep everything else exactly as in current_parameters, the count included unless they ask for more, fewer or a number. "
-        @"\"Remove all X songs\", \"no more X\" or \"no X\" puts X in exclude_artists and takes X out of artists and seeds. "
-        @"If they point at songs by position (\"swap the 3rd song\", \"remove 2 and 5\") or by name, put their 1-based positions in "
-        @"swap_positions or remove_positions instead of changing parameters. explanation: a few words on what changed."];
+        @"\n\nNow the user is changing an existing playlist. Decide first whether they mean the whole playlist or particular songs.\n"
+        @"The whole playlist (\"calmer\", \"no rap\", \"make it 90s\", \"10 songs\"): return the full parameters with only what the change asks for "
+        @"changed. Keep everything else exactly as in current_parameters, the count included unless they ask for more, fewer or a number. "
+        @"\"No more X\" or \"no X\" puts X in exclude_artists and takes X out of artists and seeds.\n"
+        @"Particular songs (\"swap the ones that sound like a funeral\", \"put something softer before the last song\", \"add two songs my mum would like\"): "
+        @"leave the parameters exactly as they are and return edits, one for each thing asked. Choose the songs from current_playlist by what they are and the facts in brackets:\n"
+        @"- action: swap (others in their place), remove, move, together (next to each other), order (the whole list), add, lock, unlock.\n"
+        @"- positions: the 1-based numbers of the songs meant. Empty for add and order.\n"
+        @"- like: for swap and add, what the new songs should be like, only the settings the change asks for; -1, 0, \"any\" or empty for the rest.\n"
+        @"- song: for swap and add, \"Title by Artist\" when one particular song is asked for, else empty.\n"
+        @"- count: for add, how many songs; else 0.\n"
+        @"- to: for move and add, the 1-based place it goes to, -1 for the end, 0 when not said. after: the number of the song it goes after, else 0.\n"
+        @"- order: for order, what comes first or how: shuffle, reverse, flow (best for mixing), artist, slow, fast, calm, wild, sad, happy, old, new, title, long, short, known, hidden; else \"none\".\n"
+        @"playing is the number of the song they hear now: \"this one\". last_changed: the songs their message before was about: \"it\", \"that one\", \"those\". Never name songs to add on your own. explanation: a few words on what changed."];
     NSDictionary *out = AskAI(system, user, schema, 15);
     if (![out isKindOfClass:[NSDictionary class]] || ![out[@"parameters"] isKindOfClass:[NSDictionary class]]) return local;
 
@@ -1698,15 +1865,9 @@ static NSDictionary *AskAI(NSString *system, NSString *user, NSDictionary *schem
 
     YTMURefinement *r = [YTMURefinement new];
     r.query = q;
-    NSMutableArray *swap = [NSMutableArray array], *remove = [NSMutableArray array];
-    for (id n in [out[@"swap_positions"] isKindOfClass:[NSArray class]] ? out[@"swap_positions"] : @[])
-        if ([n isKindOfClass:[NSNumber class]] && [n integerValue] >= 1 && [n integerValue] <= (NSInteger)titles.count) [swap addObject:@([n integerValue] - 1)];
-    for (id n in [out[@"remove_positions"] isKindOfClass:[NSArray class]] ? out[@"remove_positions"] : @[])
-        if ([n isKindOfClass:[NSNumber class]] && [n integerValue] >= 1 && [n integerValue] <= (NSInteger)titles.count) [remove addObject:@([n integerValue] - 1)];
-    r.swapPositions = swap.count ? swap : local.swapPositions;
-    NSMutableOrderedSet *removes = [NSMutableOrderedSet orderedSetWithArray:remove];
-    [removes addObjectsFromArray:local.removePositions];
-    r.removePositions = removes.array;
+    r.here = here;
+    r.edits = [done arrayByAddingObjectsFromArray:EditsFromAI(out[@"edits"], titles, here)];
+    if (!r.edits.count) r.edits = local.edits;
     r.queryChanged = ![[q dictionaryValue] isEqualToDictionary:[query dictionaryValue]];
     NSString *why = [out[@"explanation"] isKindOfClass:[NSString class]] ? Trim(out[@"explanation"]) : @"";
     r.explanation = why.length ? why : local.understood ? local.explanation : @"updated";

@@ -211,11 +211,23 @@ static NSArray<NSArray<NSString *> *> *GenreTable(void) {
     return g;
 }
 
+// Everyday words with a genre's name in them: "a haunted house", "rock climbing", "monday blues".
+static NSString *const kNotGenres =
+    @"(?:haunted|tree|dog|bird|dolls?|light|full|empty|open) house(?! (?:music|songs?|mix|party|beats?|bangers?|tracks?))|rock[ -]climb\\w*|rock(?:ing)?[ -](?:chairs?|bottom|garden|pools?)|"
+    @"folk ?(?:tales?|lore|stor(?:y|ies))|folks|pop[ -]?ups?(?! ?(?:beat|tempo))|pop (?:quiz|open|the)|pop(?:ping)? (?:bottles|champagne|corn|balloons)|soul[ -]?search\\w*|(?:my|your|lost|poor|for the) soul(?! (?:music|songs?|classics|hits|mix|playlist|tracks?|jams?))|"
+    @"metal (?:shop|doors?|detectors?|pipes?|gates?|works?|working|bars?|fences?|roof|straws?|chairs?)|in a funk(?! (?:mood|vibe))|(?:monday|sunday|winter|baby|holiday|morning|midweek|work) blues|jazz hands|jazz (?:it|things|me) up|"
+    @"latin (?:class|homework|exams?|tests?|lessons?|teacher|words?|quarter)|(?:fire|power|safety|cordless) drills?|drill sergeant|(?:stuck|caught) in a trap|(?:mouse|tourist|thirst|speed) ?traps?";
+
 + (NSArray<NSString *> *)genresAskedIn:(NSString *)text rest:(NSString **)rest {
     NSMutableString *t = [text ?: @"" mutableCopy];
     NSMutableArray *out = [NSMutableArray array];
+    // Hidden while the genres are looked for; the words stay in the rest.
+    NSArray<NSTextCheckingResult *> *plain = AllMatches([NSString stringWithFormat:@"(?<![\\p{L}\\p{N}])(?:%@)(?![\\p{L}\\p{N}])", kNotGenres], [t copy]);
+    NSString *whole = [t copy];
+    for (NSTextCheckingResult *m in plain) [t replaceCharactersInRange:m.range withString:[@"" stringByPaddingToLength:m.range.length withString:@"\uE000" startingAtIndex:0]];
     for (NSArray<NSString *> *row in GenreTable())
         if (BlankAll(t, [NSString stringWithFormat:@"(?<![\\p{L}\\p{N}])(?:%@)(?![\\p{L}\\p{N}])", row[2]])) [out addObject:row[0]];
+    for (NSTextCheckingResult *m in plain) [t replaceCharactersInRange:m.range withString:[whole substringWithRange:m.range]];
     if (rest) *rest = t;
     return out;
 }

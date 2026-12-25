@@ -31,6 +31,7 @@ static const NSTimeInterval kListTimeout = 4;     // for YouTube's temporary lis
 
 // The one play under way, if any.
 static NSString *sWanted;                          // the song the player should be on
+static NSString *sNow;   // the song the player is on
 static BOOL sStarted;
 static NSUInteger sPlayToken;
 
@@ -149,10 +150,14 @@ static NSString *TemporaryList(NSArray<NSString *> *ids, NSString **why) {
 }
 
 + (void)playerTick:(id)player {
-    if (!sWanted || sStarted || ![player respondsToSelector:@selector(currentVideoID)]) return;
+    if (![player respondsToSelector:@selector(currentVideoID)]) return;
     id now = [(id<MXPlayerScreen>)player currentVideoID];
-    if ([now isKindOfClass:[NSString class]] && [now isEqualToString:sWanted]) sStarted = YES;
+    if (![now isKindOfClass:[NSString class]] || ![now length]) return;
+    if (![now isEqualToString:sNow]) sNow = [now copy];
+    if (sWanted && !sStarted && [now isEqualToString:sWanted]) sStarted = YES;
 }
+
++ (NSString *)playingId { return sNow; }
 
 // The Musicx preview playlist older versions made in the library: removed once.
 + (void)removeOldPreview {
