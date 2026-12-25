@@ -19,7 +19,7 @@ ADDITIONAL_CFLAGS = -Wno-error -Wno-incomplete-umbrella -Wno-module-import-in-im
 $(TWEAK_NAME)_CFLAGS = -fobjc-arc -Wno-deprecated-declarations -Wno-incomplete-umbrella -Wno-error -w -DTWEAK_VERSION=$(PACKAGE_VERSION)
 # The beat finder's network: its loops are worth the compiler's best.
 Source/AIPlaylist/MusicModel/mx_beatnet.c_CFLAGS = -O3
-$(TWEAK_NAME)_FRAMEWORKS = UIKit Foundation AVFoundation CoreMedia QuartzCore AudioToolbox VideoToolbox MediaPlayer Security NaturalLanguage Accelerate
+$(TWEAK_NAME)_FRAMEWORKS = UIKit Foundation AVFoundation CoreMedia QuartzCore AudioToolbox VideoToolbox MediaPlayer Security NaturalLanguage Accelerate Speech
 $(TWEAK_NAME)_OBJ_FILES = $(shell find Source/Utils/lib -name '*.a')
 $(TWEAK_NAME)_LIBRARIES = bz2 c++ iconv z
 ifeq ($(SIDELOADING),1)

@@ -519,10 +519,16 @@ static BOOL IsStopPhrase(NSString *p) {
 static NSArray<NSString *> *Exclusions(NSString *t, NSString **rest) {
     NSMutableString *r = [t ?: @"" mutableCopy];
     NSMutableOrderedSet *out = [NSMutableOrderedSet orderedSet];
-    NSString *next = @"\\bno\\b|\\bnot\\b|\\bnothing\\b|\\bwithout\\b";
+    // "Songs that aren't rap", "that are not in English".
+    ReplaceAll(r, @"\\b(?:(?:that|which)\\s+)?(?:aren'?t|isn'?t|ain'?t|(?:are|is)\\s+not)\\s+(?=(?:in\\s+)?([\\p{L}&-]+(?:\\s+[\\p{L}&-]+)?))", ^NSString *(NSTextCheckingResult *m, NSString *src) {
+        NSString *what = Group(m, 1, src), *word = [what componentsSeparatedByString:@" "].firstObject;
+        return GenreIn(what) || GenreIn(word) || YTMUVocabulary.languages[word.lowercaseString] ? @" no " : nil;
+    });
+    t = [r copy];
+    NSString *next = @"\\bjust\\b|\\bonly\\b|\\bno\\b|\\bnot\\b|\\bnothing\\b|\\bwithout\\b";
     NSArray *patterns = @[
         @"\\b(?:anything|everything|any\\s+\\w+|all(?:\\s+\\w+)?|whatever)\\s+(?:but|except(?:\\s+for)?|besides|other\\s+than|apart\\s+from)\\s+(.+?)(?=\\s*(?:,|;|\\.(?:\\s|$)|!|\\?|\\bplease\\b|\\bthen\\b|$))",
-        @"(?<!beat )(?<!bass )\\b(?:remove|delete|drop|cut|take\\s+out|get\\s+rid\\s+of|exclude|ban|block|kick\\s+out|ditch|no\\s+more|stop\\s+(?:playing|adding|including)|(?:i\\s+)?(?:don'?t|do\\s+not|dont)\\s+(?:add|include|want|play|put|need|like)|(?:i\\s+)?hate)\\s+(?:any\\s+more\\s+|anymore\\s+)?(.+?)(?=\\s*(?:,|;|\\.(?:\\s|$)|!|\\?|\\bbut\\b|\\bplease\\b|\\bthen\\b|\\bthanks?\\b|\\bthank\\s+you\\b|$))",
+        @"(?<!beat )(?<!bass )\\b(?:remove|delete|drop|cut|take\\s+out|get\\s+rid\\s+of|exclude|ban|block|kick\\s+out|ditch|no\\s+more|stop\\s+(?:playing|adding|including)|(?:i\\s+)?(?:don'?t|do\\s+not|dont)\\s+(?:add|include|want|play|put|need|like)|(?:i\\s+)?hate)\\s+(?:any\\s+more\\s+|anymore\\s+)?(.+?)(?=\\s*(?:,|;|\\.(?:\\s|$)|!|\\?|\\bbut\\b|\\bplease\\b|\\bthen\\b|\\bjust\\b|(?<!that )\\bonly\\b|\\bthanks?\\b|\\bthank\\s+you\\b|$))",
         [NSString stringWithFormat:@"\\b(?:no|not|without|nothing|avoid|except|skip|less|fewer|(?:way\\s+)?too\\s+(?:much|many)|minus|never|zero|excluding|other\\s+than|apart\\s+from)\\s+(?:for\\s+|too\\s+|much\\s+|many\\s+|any\\s+|more\\s+|so\\s+|very\\s+|of\\s+the\\s+|overly\\s+|super\\s+|really\\s+|that\\s+)*(.+?)(?=\\s*(?:,|;|\\.(?:\\s|$)|!|\\?|\\band\\b|\\bbut\\b|\\bplease\\b|\\bthen\\b|\\bfor\\b|\\bor\\s+(?:anything|something)\\b|%@|$))", next]];
     for (NSString *p in patterns) {
         NSString *src = [r copy];
@@ -956,6 +962,58 @@ static NSString *Tidy(NSString *prompt) {
     return s;
 }
 
+// Second thoughts: "30 songs, no wait, 20", "Tamil, actually no, English only", "songs in Hindi, no not Hindi, Tamil".
+// What's said last counts, for the things said twice: how many, how long, language, genre, years.
+static NSString *Settled(NSString *text) {
+    static NSString *const kNumber = @"(?:\\d{1,3}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|a\\s+hundred)";
+    static NSString *const kSongs = @"(?:songs?|tracks?|tunes)", *const kTime = @"(?:hours?|hrs?|minutes?|mins?)", *const kFew = @"one|two|three|four|five|six|seven|eight|nine";
+    NSString *turn = [NSString stringWithFormat:
+        @"[\\s,.;]*(?:\\b(?:but|oh|um+|uh+|or|well)\\b[\\s,]*)*(?:\\bno\\b[\\s,]*(?:wait|actually|sorry|scratch\\s+that|i\\s+mean(?:t)?|make\\s+(?:it|that)|not\\s+([\\p{L}&'-]+))|\\bwait\\b(?:[\\s,]*(?:no|actually|sorry)\\b)?|\\b(?:scratch|forget)\\s+that\\b|\\bi\\s+meant?\\b|\\bor\\s+rather\\b|"
+        @"(?<!\\b(?:that|they|is|are|was|were|not|can|i|you|to) )(?<!\\bthat's )(?<!\\bthat are )\\bactually\\b(?:[\\s,]*(?:no|make\\s+(?:it|that))\\b)?|\\b(?:no|sorry)\\b(?=[\\s,]*(?:%@|%@)\\s+(?:%@|%@)\\b))[\\s,]*(?:make\\s+(?:it|that)\\s+|let'?s\\s+(?:do|say|make\\s+it)\\s+)?", kNumber, kFew, kSongs, kTime];
+    NSString *s = text ?: @"";
+    NSUInteger from = 0;
+    for (int turns = 0; turns < 6 && from < s.length; turns++) {
+        NSTextCheckingResult *m = [Regex(turn) firstMatchInString:s options:0 range:NSMakeRange(from, s.length - from)];
+        if (!m) break;
+        NSString *before = [s substringToIndex:m.range.location], *after = [s substringFromIndex:NSMaxRange(m.range)];
+        from = NSMaxRange(m.range);
+        if (!Trim(before).length || !Trim(after).length) continue;
+        // The new words, up to the next change of mind.
+        NSTextCheckingResult *next = [Regex(turn) firstMatchInString:after options:0 range:NSMakeRange(0, after.length)];
+        NSString *said = next ? [after substringToIndex:next.range.location] : after;
+        if (Matches(said, @"^\\s*(?:and\\b|also\\b|add\\b|plus\\b)|\\b(?:too|as\\s+well|also)\\b")) continue; // more of it, not something else
+        // "Make it 20": 20 songs.
+        NSTextCheckingResult *bare = FirstMatch([NSString stringWithFormat:@"^\\s*(?:just\\s+|like\\s+|only\\s+|maybe\\s+)*(%@)(?=\\s*(?:$|[,.;!]|\\b(?:and|but|please)\\b))", kNumber], after);
+        if (bare) {
+            NSUInteger end = NSMaxRange([bare rangeAtIndex:1]);
+            after = [NSString stringWithFormat:@"%@ songs%@", [after substringToIndex:end], [after substringFromIndex:end]];
+            said = after;
+        }
+        NSMutableString *old = [before mutableCopy];
+        BOOL changed = NO;
+        if (CountIn(said) || [YTMURequestParts minutesIn:said]) {
+            if (BlankAll(old, [NSString stringWithFormat:@"\\b(?:an?|half\\s+an|%@|%@)(?:\\s+and\\s+a\\s+half)?[\\s-]+%@(?:\\s+and\\s+a\\s+half)?\\b(?:\\s+long)?", kFew, kNumber, kTime])) changed = YES;
+            if (CountIn(old) && BlankAll(old, [NSString stringWithFormat:@"\\b%@\\b(?=\\s+(?:(?!%@)[\\p{L}&'-]+\\s+){0,5}?%@\\b)", kNumber, kNumber, kSongs])) changed = YES;
+            if (BlankAll(old, [NSString stringWithFormat:@"\\b%@\\s*$", kNumber])) changed = YES;
+        }
+        if (LanguageIn(said)) for (NSTextCheckingResult *w in AllMatches(@"[\\p{L}-]+", [old copy])) {
+            if (!YTMUVocabulary.languages[[[old substringWithRange:w.range] lowercaseString]]) continue;
+            Blank(old, w.range);
+            changed = YES;
+        }
+        NSString *left = nil;
+        if ([YTMUVocabulary genresAskedIn:said rest:NULL].count && [YTMUVocabulary genresAskedIn:old rest:&left].count) { [old setString:left]; changed = YES; }
+        NSInteger a, b;
+        if (EraIn(said, &a, &b) && EraIn(old, &a, &b) &&
+            BlankAll(old, @"\\b(?:(?:from|in|of)\\s+)?(?:the\\s+)?(?:(?:early|mid|late)\\s+)?(?:(?:19|20)?\\d0'?s|(?:19|20)\\d{2}|fifties|sixties|seventies|eighties|nineties)\\b")) changed = YES;
+        if (!changed) continue;
+        NSString *kept = Trim(old);
+        s = [NSString stringWithFormat:@"%@ %@", kept, after];
+        from = kept.length;
+    }
+    return s;
+}
+
 // "The saddest", "at his angriest": sad, angry.
 static NSString *const kMost = @"\\b(?:(sad|chill|calm|soft|slow|wild|dark|loud|fast|mellow|quiet)d?est|(happ|angr|craz|mood|sex|livel|sleep|dream|cos|coz|pepp|catch|lonel|gloom)iest)\\b";
 
@@ -1134,7 +1192,7 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
 + (YTMUVibeQuery *)localInterpret:(NSString *)prompt sources:(NSUInteger)sources {
     YTMUVibeQuery *q = [YTMUVibeQuery defaultQuery];
     q.prompt = prompt ?: @"";
-    NSString *tidy = Tidy(q.prompt);
+    NSString *tidy = Tidy(Settled(q.prompt));
     NSDictionary<NSString *, NSString *> *names = nil;
     NSString *text = [YTMUArtistNames standIns:tidy names:&names], *cased = text;
     q.seeds = ExtractSeeds(text, names, &cased);
@@ -1297,7 +1355,7 @@ static void KeepToLater(YTMUVibeQuery *q, NSDictionary *like) {
     NSDictionary *inList = ArtistsFromTitles(titles);
     NSString *rest = nil;
     __block BOOL guessed = NO;
-    NSArray<YTMUListEdit *> *edits = [YTMUListEdits editsIn:Tidy(text) titles:titles here:here last:last wish:^NSDictionary *(NSString *phrase) { return Likeness(phrase, inList, &guessed); } rest:&rest];
+    NSArray<YTMUListEdit *> *edits = [YTMUListEdits editsIn:Tidy(Settled(text)) titles:titles here:here last:last wish:^NSDictionary *(NSString *phrase) { return Likeness(phrase, inList, &guessed); } rest:&rest];
     YTMURefinement *r = nil;
     if (!edits.count) r = [self nudge:query with:text titles:titles here:here lean:YES];
     else if (rest.length) r = [self nudge:query with:rest titles:titles here:here lean:NO];
@@ -1357,7 +1415,7 @@ static BOOL NoFeeling(NSString *text, NSArray<NSString *> *titles) {
     YTMUVibeQuery *q = [query copy];
     NSDictionary *names = nil;
     NSMutableDictionary *playlist = [ArtistsFromTitles(titles) mutableCopy];
-    text = [YTMUArtistNames standIns:Tidy(text) names:&names];
+    text = [YTMUArtistNames standIns:Tidy(Settled(text)) names:&names];
     [playlist addEntriesFromDictionary:names];
     NSString *t = [NSString stringWithFormat:@" %@ ", text.lowercaseString];
     NSMutableArray<NSString *> *said = [NSMutableArray array];
@@ -1734,7 +1792,7 @@ static NSDictionary *AskAI(NSString *system, NSString *user, NSDictionary *schem
     [d removeObjectForKey:@"discovery"];
     if (usedAI) *usedAI = YES;
     NSDictionary *names = nil;
-    NSString *text = [YTMUArtistNames standIns:Tidy(prompt) names:&names], *withoutSeeds = text;
+    NSString *text = [YTMUArtistNames standIns:Tidy(Settled(prompt)) names:&names], *withoutSeeds = text;
     ExtractSeeds(text, names, &withoutSeeds);
     NSString *t = [NSString stringWithFormat:@" %@ ", [YTMURequestParts digitized:withoutSeeds].lowercaseString];
     return MergeInterpretation(AIQuery(d), local, t, sources);

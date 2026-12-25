@@ -88,10 +88,14 @@ should get, run with the Linux tests, so every change is measured.
   lighter model, stopping at its free limit).
 - **C. Learning from you, on the phone only:** refinements, swaps and saves teach
   it what words mean to this person; their own playlist names become tags.
-- **D. Mic button (not chosen for now):** needs checking that the speech permission can be added in a
-  sideloaded build. Keyboard dictation already works.
+- **D. Mic button (asked for later, being built):** talk to make or change a playlist. The build adds
+  the permission to the app (`tools/ipa/allow-talking.py`, both build files), `Musicx/MXTalk.m` listens
+  with iOS's own speech recognition (music paused meanwhile), `YTMUSpoken` turns what was said into a
+  request ("wrap music" -> rap, "twenty fifteen" -> 2015). What was heard lands in the text box;
+  nothing starts by itself. Left: the button and the listening look on the screens, once shown and
+  OK'd, then a try on a phone (how well it hears artist names, and that the music goes on after).
 
-Agreed: A, B and C, built in that order, after the test set (it measures each one). D stays out for now.
+Agreed: A, B and C, built in that order, after the test set (it measures each one). D came later.
 
 ## 4. AI usage (owner to choose)
 

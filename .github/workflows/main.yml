@@ -132,6 +132,9 @@ jobs:
           unzip -q ytm.ipa -d ytmextracted
           echo "YTM_VERSION=$(grep -A 1 '<key>CFBundleVersion</key>' ytmextracted/Payload/YouTubeMusic.app/Info.plist | grep '<string>' | awk -F'[><]' '{print $3}')" >> $GITHUB_ENV
 
+      - name: Allow the microphone
+        run: python3 main/tools/ipa/allow-talking.py ytm.ipa || echo "Musicx's microphone button won't work in this build; typing does."
+
       - name: Clone YouTubeHeader
         run: |
           if [ -d "$THEOS/include/YouTubeHeader" ]; then

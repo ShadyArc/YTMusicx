@@ -3,6 +3,8 @@
 #import "MXProbe.h"
 #import "../AIPlaylist/YTMUPlayLinks.h"
 #import "../AIPlaylist/YTMUInnerTube.h"
+#import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
 
 // YouTube's own command objects, made by name (they live in the app).
 @protocol MXWatchEndpoint <NSObject>
@@ -34,6 +36,8 @@ static NSString *sWanted;                          // the song the player should
 static NSString *sNow;   // the song the player is on
 static BOOL sStarted;
 static NSUInteger sPlayToken;
+static __weak id sPlayer;       // the app's player
+static CFTimeInterval sTickAt;  // when it last moved on
 
 #pragma mark - Screens
 
@@ -153,11 +157,54 @@ static NSString *TemporaryList(NSArray<NSString *> *ids, NSString **why) {
     if (![player respondsToSelector:@selector(currentVideoID)]) return;
     id now = [(id<MXPlayerScreen>)player currentVideoID];
     if (![now isKindOfClass:[NSString class]] || ![now length]) return;
+    sPlayer = player;
+    sTickAt = CACurrentMediaTime();
     if (![now isEqualToString:sNow]) sNow = [now copy];
     if (sWanted && !sStarted && [now isEqualToString:sWanted]) sStarted = YES;
 }
 
 + (NSString *)playingId { return sNow; }
+
+#pragma mark - Holding the music
+
+// The player's own way to pause and go on, when it has both.
+static NSArray<NSString *> *HoldCalls(void) {
+    for (NSArray *pair in @[@[@"pause", @"play"], @[@"pauseVideo", @"playVideo"]])
+        if ([sPlayer respondsToSelector:NSSelectorFromString(pair[0])] && [sPlayer respondsToSelector:NSSelectorFromString(pair[1])]) return pair;
+    return nil;
+}
+
+static void PlayerCall(NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    ((void (*)(id, SEL))[sPlayer methodForSelector:selector])(sPlayer, selector);
+}
+
+// Else what iOS tells every app that plays when a phone call begins and ends.
+static void Interrupt(BOOL begins) {
+    NSDictionary *info = begins ? @{AVAudioSessionInterruptionTypeKey: @(AVAudioSessionInterruptionTypeBegan)}
+                                : @{AVAudioSessionInterruptionTypeKey: @(AVAudioSessionInterruptionTypeEnded), AVAudioSessionInterruptionOptionKey: @(AVAudioSessionInterruptionOptionShouldResume)};
+    [[NSNotificationCenter defaultCenter] postNotificationName:AVAudioSessionInterruptionNotification object:[AVAudioSession sharedInstance] userInfo:info];
+}
+
++ (BOOL)hold {
+    // It ticks several times a second while it plays; the lock screen says when it's paused.
+    id rate = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate];
+    if (!sPlayer || CACurrentMediaTime() - sTickAt > 1.5) return NO;
+    if ([rate isKindOfClass:[NSNumber class]] && [rate doubleValue] <= 0) return NO;
+    NSArray *calls = HoldCalls();
+    @try { calls ? PlayerCall(calls[0]) : Interrupt(YES); } @catch (__unused NSException *e) { return NO; }
+    MXProbeNote([NSString stringWithFormat:@"Talking: the music was paused (%@)", calls ? calls[0] : @"as for a phone call"]);
+    return YES;
+}
+
++ (void)goOn {
+    NSArray *calls = HoldCalls();
+    @try { calls ? PlayerCall(calls[1]) : Interrupt(NO); } @catch (__unused NSException *e) {}
+    CFTimeInterval asked = CACurrentMediaTime();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        MXProbeNote([NSString stringWithFormat:@"Talking: the music %@ (%@)", sTickAt > asked + 0.3 ? @"plays on" : @"did not start again", calls ? calls[1] : @"as after a phone call"]);
+    });
+}
 
 // The Musicx preview playlist older versions made in the library: removed once.
 + (void)removeOldPreview {

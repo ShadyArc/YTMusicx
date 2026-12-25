@@ -21,6 +21,11 @@
 // The song the player is on, nil when nothing has played yet.
 + (NSString *)playingId;
 
+// Pauses the music while Musicx needs the sound for something else. NO when nothing was playing.
++ (BOOL)hold;
+// Plays on where hold stopped it.
++ (void)goOn;
+
 // Closes Musicx's screens (and only those), then calls done.
 + (void)closeMusicxScreens:(void (^)(void))done;
 

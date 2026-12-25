@@ -58,6 +58,10 @@ workflows:
           version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$HOME/ytmextracted/Payload/YouTubeMusic.app/Info.plist")
           echo "YTM_VERSION=$version" >> $CM_ENV
 
+      - name: Allow the microphone
+        script: |
+          python3 "$CM_BUILD_DIR/tools/ipa/allow-talking.py" "$HOME/ytm.ipa" || echo "Musicx's microphone button won't work in this build; typing does."
+
       - name: Build the tweak
         script: |
           cd "$CM_BUILD_DIR"
