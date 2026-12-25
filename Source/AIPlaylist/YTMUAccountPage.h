@@ -17,8 +17,7 @@ typedef NS_ENUM(NSInteger, YTMUAccountSection) {
     YTMUAccountSectionRepeat,         // the songs you play most lately
     YTMUAccountSectionStarts,         // playlists to make of it with one tap
     YTMUAccountSectionLearns,         // your taste, listen privately, what counts, forget something
-    YTMUAccountSectionAI,             // which AI, the keys
-    YTMUAccountSectionKeyHelp,        // where to get a free Gemini key
+    YTMUAccountSectionAI,             // the AI in use, what it remembers, which one, the keys
     YTMUAccountSectionLibrary,        // analysis progress and its switches
     YTMUAccountSectionPlayback,       // smooth song changes
     YTMUAccountSectionHome,           // the ✨ button in the top bar
@@ -28,7 +27,7 @@ typedef NS_ENUM(NSInteger, YTMUAccountSection) {
 };
 
 typedef NS_OPTIONS(NSUInteger, YTMUAccountHas) {
-    YTMUAccountHasPlays = 1, YTMUAccountHasArtists = 2, YTMUAccountHasRepeat = 4, YTMUAccountHasStarts = 8, YTMUAccountHasGeminiKey = 16,
+    YTMUAccountHasPlays = 1, YTMUAccountHasArtists = 2, YTMUAccountHasRepeat = 4, YTMUAccountHasStarts = 8,
 };
 
 NSString *YTMUAccountTabName(YTMUAccountTab tab);
@@ -42,6 +41,8 @@ NSString *YTMUAccountSummary(NSUInteger realListens, NSUInteger analyzed, NSUInt
 // The lines of the Listening tab and its pages.
 NSString *YTMUCounted(NSUInteger n, NSString *one, NSString *many);        // "1,240 songs"
 NSString *YTMUPrivateNote(NSTimeInterval until, NSTimeInterval now);       // "On until tomorrow morning"
+// Under the AI in use: "Working · 7 requests today". problem: why it can't answer; standIn: who does instead.
+NSString *YTMUAINote(NSString *provider, BOOL hasKey, NSString *problem, NSString *standIn, NSUInteger today);
 NSString *YTMUCountsNote(NSUInteger realListens, NSUInteger leftOut);      // "3,140 real listens, 820 left out"
 NSString *YTMUPlayedNote(NSUInteger times);                                // "played 11 times"
 NSString *YTMULearnNote(NSUInteger accounts);                              // accounts: how many were seen on this phone

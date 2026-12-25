@@ -7,6 +7,7 @@
 #import "MXPage.h"
 #import "MXTalk.h"
 #import "MXTalkCard.h"
+#import "MXTalkOver.h"
 #import "../AIPlaylist/YTMUPlayLinks.h"
 #import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUAccountPage.h"
@@ -20,6 +21,7 @@
 #import "../AIPlaylist/YTMUSongFixes.h"
 #import "../AIPlaylist/YTMUSpoken.h"
 #import "../AIPlaylist/YTMUVibeInterpreter.h"
+#import "../AIPlaylist/YTMURules.h"
 
 
 typedef NS_ENUM(NSInteger, MXStudioState) {
@@ -414,9 +416,10 @@ static const CGFloat kEnergyWidth = 40, kEnergyHeight = 4;
 @property (nonatomic, strong) MXTap *createButton, *micButton, *spareButton; // spare: "Surprise me", or "Clear"
 @property (nonatomic, strong) UILabel *createLabel, *spareLabel;
 @property (nonatomic, strong) UIImageView *micIcon, *spareIcon;
-// While they talk: into the prompt, or into the field under a playlist.
+// While they talk: into the prompt, or (talkOver) into the field under a playlist.
+@property (nonatomic, strong) MXTalkOver *talkOver;
 @property (nonatomic, strong) MXTalk *talk;
-@property (nonatomic, strong) UIView *talkView;  // what shows it: the card, or a shade with the card
+@property (nonatomic, strong) UIView *talkView;  // the card that shows it
 @property (nonatomic, strong) UILabel *talkHint; // under the card on the prompt
 @property (nonatomic, strong) MXTap *changeMic;
 @property (nonatomic, strong) NSTimer *placeholderTimer;
@@ -469,13 +472,25 @@ static MXStudioViewController *Under(UIViewController *page) {
     return nil;
 }
 
-+ (void)make:(YTMUStart *)start from:(UIViewController *)page {
-    if (!start || !page) return;
+// Does it in the studio the page was opened from, else in one over it.
+static void InStudio(UIViewController *page, void (^then)(MXStudioViewController *)) {
     MXStudioViewController *under = Under(page);
-    if (under) { [under dismissViewControllerAnimated:YES completion:^{ [under make:start]; }]; return; }
-    MXStudioViewController *studio = [self studio];
+    if (under) { [under dismissViewControllerAnimated:YES completion:^{ then(under); }]; return; }
+    MXStudioViewController *studio = [MXStudioViewController studio];
     studio.modalPresentationStyle = UIModalPresentationFullScreen;
-    [page presentViewController:studio animated:YES completion:^{ [studio make:start]; }];
+    [page presentViewController:studio animated:YES completion:^{ then(studio); }];
+}
+
++ (void)make:(YTMUStart *)start from:(UIViewController *)page {
+    if (start && page) InStudio(page, ^(MXStudioViewController *studio) { [studio make:start]; });
+}
+
++ (void)makeFor:(NSString *)request from:(UIViewController *)page {
+    if (!Trimmed(request).length || !page) return;
+    InStudio(page, ^(MXStudioViewController *studio) {
+        __weak MXStudioViewController *weakStudio = studio;
+        [studio startOverAsking:^{ [weakStudio setPrompt:Trimmed(request)]; [weakStudio generate]; }];
+    });
 }
 
 + (void)play:(NSArray<YTMUTrack *> *)songs at:(NSUInteger)index from:(UIViewController *)page {
@@ -777,7 +792,7 @@ static MXStudioViewController *Under(UIViewController *page) {
     [self.micButton hold:self.micIcon top:0 side:0 bottom:0];
     self.micButton.layer.cornerRadius = 21;
     self.micButton.accessibilityLabel = @"Talk instead of typing";
-    self.micButton.onTap = ^{ [weakSelf talkForChange:NO]; };
+    self.micButton.onTap = ^{ [weakSelf talkForPrompt]; };
     self.micButton.hidden = ![MXTalk allowedInThisBuild]; // iOS closes an app that asks without saying why
     self.createLabel = MXLabel(@"Create", 15, UIFontWeightSemibold, MXDream.night);
     self.createLabel.numberOfLines = 1;
@@ -1163,7 +1178,7 @@ static MXStudioViewController *Under(UIViewController *page) {
     self.changeMic = [MXTap new];
     [self.changeMic hold:mic top:0 side:0 bottom:0];
     self.changeMic.accessibilityLabel = @"Say a change";
-    self.changeMic.onTap = ^{ [weakSelf talkForChange:YES]; };
+    self.changeMic.onTap = ^{ [weakSelf talkForChange]; };
     self.changeMic.hidden = ![MXTalk allowedInThisBuild];
     self.changeMic.translatesAutoresizingMaskIntoConstraints = NO;
     [field addSubview:self.changeMic];
@@ -1614,18 +1629,27 @@ static MXStudioViewController *Under(UIViewController *page) {
 
 // Listens, shows the words as they come, and leaves them in the box: nothing is made or changed
 // until they say so.
-- (void)talkForChange:(BOOL)change {
-    if (self.talk || self.busy) return;
+- (void)talkForChange {
+    if (self.talk || self.talkOver || self.busy) return;
+    __weak typeof(self) weakSelf = self;
+    self.talkOver = [MXTalkOver on:self typed:self.refineField.text done:^(NSString *text) {
+        weakSelf.talkOver = nil;
+        if (text) weakSelf.refineField.text = text;
+    }];
+}
+
+- (void)talkForPrompt {
+    if (self.talk || self.talkOver || self.busy) return;
     [self.view endEditing:YES];
     MXTalk *talk = [MXTalk new];
     self.talk = talk;
-    NSString *typed = change ? self.refineField.text : self.promptView.text;
+    NSString *typed = self.promptView.text;
     __weak typeof(self) weakSelf = self;
     __block __weak MXTalkCard *card = nil;
     // Not before the microphone is really open: iOS may still be asking whether it may.
     MXTalkCard *(^shown)(void) = ^MXTalkCard *{
         MXStudioViewController *s = weakSelf;
-        if (!card && s.talk && !s.talkView) card = [s showTalk:typed change:change];
+        if (!card && s.talk && !s.talkView) card = [s showTalk:typed];
         return card;
     };
     talk.onLevel = ^(CGFloat level) { [shown() showLevel:level]; };
@@ -1637,86 +1661,45 @@ static MXStudioViewController *Under(UIViewController *page) {
             MXStudioViewController *s = weakSelf;
             if (!s || !weakTalk || s.talk != weakTalk) return;
             [s endTalk];
-            if (problem) { [s sayTalkProblem:problem inSettings:inSettings]; return; }
+            if (problem) { [MXTalkOver say:problem inSettings:inSettings on:s]; return; }
             if (!text.length) { [MXToast show:@"I didn't hear anything" in:s.view]; return; }
             [MXDream success];
-            NSString *whole = [YTMUSpoken adding:text to:typed];
-            if (change) s.refineField.text = whole; else [s setPrompt:whole];
+            [s setPrompt:[YTMUSpoken adding:text to:typed]];
         });
     };
-    [talk startWithArtists:[self artistsToListenFor]];
+    [talk startWithArtists:[MXTalkOver artists]];
 }
 
-// Whose names to expect: who they play most, then who they have most songs of.
-- (NSArray<NSString *> *)artistsToListenFor {
-    NSMutableOrderedSet<NSString *> *names = [NSMutableOrderedSet orderedSet];
-    for (NSArray *a in [[YTMUListenLog shared] topArtists:50]) if ([a.firstObject isKindOfClass:[NSString class]]) [names addObject:a.firstObject];
-    NSCountedSet<NSString *> *counts = [NSCountedSet set];
-    for (YTMUTrack *t in [YTMULibrary shared].tracks) if (t.artist.length) [counts addObject:t.artist];
-    [names addObjectsFromArray:[counts.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        NSUInteger x = [counts countForObject:a], y = [counts countForObject:b];
-        return x == y ? [a compare:b] : x > y ? NSOrderedAscending : NSOrderedDescending;
-    }]];
-    return names.array;
-}
-
-- (MXTalkCard *)showTalk:(NSString *)typed change:(BOOL)change {
-    MXTalkCard *card = [[MXTalkCard alloc] initWithTyped:typed solid:change];
+// In the place of the prompt; the rest of the page steps back.
+- (MXTalkCard *)showTalk:(NSString *)typed {
+    MXTalkCard *card = [[MXTalkCard alloc] initWithTyped:typed solid:NO];
     card.translatesAutoresizingMaskIntoConstraints = NO;
     __weak typeof(self) weakSelf = self;
     __weak MXTalkCard *weakCard = card;
     card.onForget = ^{ [weakSelf endTalk]; };
     card.onDone = ^{ [weakCard showEnding]; [weakSelf.talk stop]; };
-    BOOL still = [MXDream reduceMotion];
-    if (!change) {
-        // In the place of the prompt; the rest of the page steps back.
-        self.talkView = card;
-        [self.promptGlow addSubview:card];
-        UILabel *hint = MXLabel(@"Changed your mind? Just say so: “no wait, make it 30”.", 14, UIFontWeightRegular, MXDream.secondaryText);
-        hint.translatesAutoresizingMaskIntoConstraints = NO;
-        self.talkHint = hint;
-        [self.composer addSubview:hint];
-        [NSLayoutConstraint activateConstraints:@[
-            [card.topAnchor constraintEqualToAnchor:self.promptGlow.topAnchor],
-            [card.bottomAnchor constraintEqualToAnchor:self.promptGlow.bottomAnchor],
-            [card.leadingAnchor constraintEqualToAnchor:self.promptGlow.leadingAnchor],
-            [card.trailingAnchor constraintEqualToAnchor:self.promptGlow.trailingAnchor],
-            [hint.topAnchor constraintEqualToAnchor:self.promptGlow.bottomAnchor constant:14],
-            [hint.leadingAnchor constraintEqualToAnchor:self.promptGlow.leadingAnchor constant:6],
-            [hint.trailingAnchor constraintEqualToAnchor:self.promptGlow.trailingAnchor constant:-6],
-        ]];
-        self.composer.scrollEnabled = NO;
-        [self scrollPromptIntoView];
-        card.alpha = hint.alpha = 0;
-        [UIView animateWithDuration:0.25 animations:^{
-            card.alpha = hint.alpha = 1;
-            [self composerSteppedBack:YES];
-        }];
-        return card;
-    }
-    UIView *shade = [UIView new];
-    shade.backgroundColor = [UIColor colorWithWhite:0 alpha:0.72];
-    shade.accessibilityViewIsModal = YES;
-    self.talkView = shade;
-    [self fill:shade];
-    [shade addSubview:card];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    NSLayoutConstraint *wide = [card.widthAnchor constraintEqualToAnchor:safe.widthAnchor constant:-20];
-    wide.priority = UILayoutPriorityRequired - 1;
+    self.talkView = card;
+    [self.promptGlow addSubview:card];
+    UILabel *hint = MXLabel(@"Changed your mind? Just say so: “no wait, make it 30”.", 14, UIFontWeightRegular, MXDream.secondaryText);
+    hint.translatesAutoresizingMaskIntoConstraints = NO;
+    self.talkHint = hint;
+    [self.composer addSubview:hint];
     [NSLayoutConstraint activateConstraints:@[
-        wide,
-        [card.widthAnchor constraintLessThanOrEqualToConstant:640],
-        [card.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [card.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
-        [card.heightAnchor constraintEqualToConstant:164],
+        [card.topAnchor constraintEqualToAnchor:self.promptGlow.topAnchor],
+        [card.bottomAnchor constraintEqualToAnchor:self.promptGlow.bottomAnchor],
+        [card.leadingAnchor constraintEqualToAnchor:self.promptGlow.leadingAnchor],
+        [card.trailingAnchor constraintEqualToAnchor:self.promptGlow.trailingAnchor],
+        [hint.topAnchor constraintEqualToAnchor:self.promptGlow.bottomAnchor constant:14],
+        [hint.leadingAnchor constraintEqualToAnchor:self.promptGlow.leadingAnchor constant:6],
+        [hint.trailingAnchor constraintEqualToAnchor:self.promptGlow.trailingAnchor constant:-6],
     ]];
-    [self.view layoutIfNeeded];
-    shade.alpha = 0;
-    if (!still) card.transform = CGAffineTransformMakeTranslation(0, 40);
-    [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-        shade.alpha = 1;
-        card.transform = CGAffineTransformIdentity;
-    } completion:nil];
+    self.composer.scrollEnabled = NO;
+    [self scrollPromptIntoView];
+    card.alpha = hint.alpha = 0;
+    [UIView animateWithDuration:0.25 animations:^{
+        card.alpha = hint.alpha = 1;
+        [self composerSteppedBack:YES];
+    }];
     return card;
 }
 
@@ -1731,6 +1714,8 @@ static MXStudioViewController *Under(UIViewController *page) {
 
 // Over: done, forgotten, or the page goes elsewhere. What was said is taken in onEnd.
 - (void)endTalk {
+    [self.talkOver cancel];
+    self.talkOver = nil;
     [self.talk cancel];
     self.talk = nil;
     UIView *view = self.talkView, *hint = self.talkHint;
@@ -1743,16 +1728,6 @@ static MXStudioViewController *Under(UIViewController *page) {
         view.alpha = hint.alpha = 0;
         [self composerSteppedBack:NO];
     } completion:^(BOOL done) { [view removeFromSuperview]; [hint removeFromSuperview]; }];
-}
-
-- (void)sayTalkProblem:(NSString *)problem inSettings:(BOOL)inSettings {
-    [MXDream warning];
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Can't listen" message:problem preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:inSettings ? @"Not now" : @"OK" style:UIAlertActionStyleCancel handler:nil]];
-    if (inSettings) [a addAction:[UIAlertAction actionWithTitle:@"Open Settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
-    }]];
-    [self presentViewController:a animated:YES completion:nil];
 }
 
 #pragma mark - Create
@@ -1818,7 +1793,9 @@ static MXStudioViewController *Under(UIViewController *page) {
                 query = q;
                 return;
             }
-            YTMUVibeQuery *q = [YTMUVibeInterpreter interpret:prompt sources:sources usedAI:&ai];
+            YTMURules *rules = [YTMURules shared]; // their own words, and what to always remember
+            [YTMUVibeInterpreter learnPlaylists:[[YTMULibrary shared] playlistLabels].allKeys];
+            YTMUVibeQuery *q = rules ? [rules interpret:prompt sources:sources usedAI:&ai] : [YTMUVibeInterpreter interpret:prompt sources:sources usedAI:&ai];
             query = q;
             // Named now: another model can take over later if a free limit runs out.
             readBy = ai ? [YTMUAIClient modelName] : nil;
@@ -2027,7 +2004,7 @@ static MXStudioViewController *Under(UIViewController *page) {
         if ([YTMUAIClient isConfigured] && ![YTMUAIClient whyNotWorking])
             report([NSString stringWithFormat:@"%@ is reading your change…", [YTMUAIClient modelName]], 0.05);
         BOOL usedAI = NO;
-        YTMURefinement *r = [YTMUVibeInterpreter refine:engine.query with:text currentTitles:titles facts:[engine factsOf:current] here:here last:[engine lastIn:current] usedAI:&usedAI];
+        YTMURefinement *r = [YTMUVibeInterpreter refine:engine.query with:[[YTMURules shared] changed:text] ?: text currentTitles:titles facts:[engine factsOf:current] here:here last:[engine lastIn:current] usedAI:&usedAI];
         NSString *model = usedAI ? [YTMUAIClient modelName] : nil; // named now: another can take over later
         BOOL understood = r.understood && r.query;
         NSString *summary = nil;
@@ -2251,7 +2228,7 @@ static MXStudioViewController *Under(UIViewController *page) {
     NSArray<YTMUPlaylistItem *> *items = self.items;
     NSMutableArray *ids = [NSMutableArray array];
     for (YTMUPlaylistItem *it in items) [ids addObject:it.track.videoId];
-    NSString *title = self.playlistTitle, *description = self.playlistDescription, *prompt = self.engine.query.prompt;
+    NSString *title = self.playlistTitle, *description = self.playlistDescription, *prompt = self.engine.query.said;
     NSUInteger token = self.generation;
     YTMUAccountPlace *place = [YTMUAccount shared].place; // whose playlist it is, also after a switch
     MXGradientButton *button = self.saveButton;

@@ -393,7 +393,7 @@ static BOOL ApplyTempo(YTMUVibeQuery *q, NSString *t) {
 // "Clean songs", "my kids are in the car"; not "clean the house" or "when I was a kid".
 static BOOL ApplyClean(YTMUVibeQuery *q, NSString *t) {
     if (!Matches(t, @"\\bclean\\s+(?!the\\b|my\\b|up\\b|our\\b|this\\b|your\\b|house\\b|room\\b|kitchen\\b|car\\b)(?:[\\p{L}\\p{N}'&-]+\\s+){1,3}(?:songs?|music|tracks?|playlist|mix|hits|bangers)\\b|\\bclean(?:\\s+(?:versions?|songs?|music|edits?|lyrics|rap|hip\\s*hop|pop|playlist|mix|only|tracks?|stuff|language|ones|please))\\b"
-                    @"|\\b(?:keep\\s+it|make\\s+it|be|are|is|all|only|just|but|and|,)\\s+clean\\b(?!\\s+(?:the|my|up|our|this))|,\\s*clean\\s*(?:,|\\.|$)|^\\s*clean\\s*$"
+                    @"|\\b(?:(?:keep|make|have)\\s+(?:it|them|this|that|everything)(?:\\s+all)?|it'?s|they'?re|be|are|is|all|only|just|but|and|,)\\s+clean\\b(?!\\s+(?:the|my|up|our|this))|,\\s*clean\\s*(?:,|\\.|$)|^\\s*clean\\s*$"
                     @"|\\b(?:family|kids?|child(?:ren)?|school|work|church)[\\s-]?(?:friendly|safe|appropriate)\\b"
                     @"|\\b(?:for|with|around)\\s+(?:the\\s+|my\\s+|our\\s+|some\\s+|little\\s+)*(?:kids?|children|toddlers?|baby|babies|family|nieces?|nephews?|students|grandma|grandparents)\\b"
                     @"|\\bmy\\s+(?:kids|children|\\d+\\s*(?:yo|year\\s*old))\\b|\\b(?:kids?'?|children'?s?|family)\\s+(?:playlist|songs|party|birthday|music|road\\s*trip|disco)\\b"
@@ -752,6 +752,40 @@ static NSString *WithoutNames(NSString *text) {
 // "songs like Coldplay", "similar to Blinding Lights by The Weeknd", "Drake type beat",
 // "in the style of Lana Del Rey and Mazzy Star". Returns the references
 // (names as artists write them) and the text with them taken out.
+static NSArray<NSString *> *sPlaylists; // names of theirs
+
+// "Like my Leg Day playlist", "a twin of Late Drives": the playlist it goes by, taken out of the text.
+static NSString *LikePlaylist(NSMutableString *text) {
+    NSArray<NSString *> *names;
+    @synchronized ([YTMUVibeInterpreter class]) { names = sPlaylists; }
+    NSString *best = nil;
+    NSRange at = NSMakeRange(0, 0);
+    for (NSString *name in names) {
+        NSString *n = NormName(name);
+        if (n.length < 2) continue;
+        NSString *lead = @"\\b(?:(?:songs?|music|tracks?|stuff|something|anything|more|playlist|mix)\\s+)*(?:(?:that|which)\\s+(?:sounds?|feels?|is|are)\\s+)?(?:like|similar\\s+to|(?:a\\s+)?twin\\s+(?:of|for)|in\\s+the\\s+(?:style|vein|spirit)\\s+of|inspired\\s+by|based\\s+on|goes?\\s+with)\\s+"
+                          @"(?:(?:the\\s+)?(?:songs?|ones|music|stuff|tracks?)\\s+(?:in|from|on|of)\\s+)?";
+        NSString *say = [[Escaped(n) componentsSeparatedByString:@" "] componentsJoinedByString:@"[^\\p{L}\\p{N}]+"];
+        // A name that's also a kind of music, or a plain word, has to be called a playlist, or theirs.
+        BOOL plain = IsPlainPhrase(n) || GenreIn(n) || LanguageIn(n);
+        NSString *after = @"[\"“”]?(?!\\s*[\\p{N}])";
+        for (NSString *p in @[[NSString stringWithFormat:@"%@(?:my|the)\\s+(?:playlist\\s+(?:called\\s+|named\\s+)?)?[\"“]?%@%@(?:\\s+(?:playlist|mix|list)\\b)?(?![\\p{L}])", lead, say, after],
+                              [NSString stringWithFormat:@"%@(?:playlist\\s+(?:called\\s+|named\\s+)?)?[\"“]?%@%@\\s+(?:playlist|mix|list)\\b", lead, say, after],
+                              plain ? @"" : [NSString stringWithFormat:@"%@[\"“]?%@%@(?=\\s*(?:[,;.!?]|$|(?:but|for|with|without|and|from|in|no|not|to)\\b))", lead, say, after]]) {
+            NSTextCheckingResult *m = p.length ? FirstMatch(p, text) : nil;
+            if (m && (!best || n.length > NormName(best).length)) { best = name; at = m.range; }
+            if (m) break;
+        }
+    }
+    if (best) {
+        // "30 songs like Leg Day" is still thirty songs.
+        NSTextCheckingResult *noun = FirstMatch(@"^(?:songs?|tracks?)\\b", [text substringWithRange:at]);
+        if (noun) at = NSMakeRange(at.location + noun.range.length, at.length - noun.range.length);
+        Blank(text, at);
+    }
+    return best;
+}
+
 static NSArray<NSString *> *ExtractSeeds(NSString *text, NSDictionary<NSString *, NSString *> *names, NSString **remaining) {
     NSMutableArray<NSArray *> *found = [NSMutableArray array]; // @[place, @[references]]
     // "I love Billie Eilish, give me stuff like her": the name is the reference.
@@ -763,6 +797,8 @@ static NSArray<NSString *> *ExtractSeeds(NSString *text, NSDictionary<NSString *
         text = t;
     }
     NSMutableString *rest = [text ?: @"" mutableCopy];
+    NSString *theirs = LikePlaylist(rest);
+    if (theirs) { [found addObject:@[@0, @[theirs]]]; text = [rest copy]; }
     NSString *like = @"(?:\\b(?:songs?|music|tracks?|stuff|something|anything|playlist|vibes?|artists?|bangers|hits|kinda|more)\\s+(?:(?:that|which)\\s+(?:sounds?|feels?|is|are)\\s+)?like|\\bsimilar\\s+to|\\bin\\s+the\\s+(?:style|vein|spirit)\\s+of|\\bsounds?\\s+(?:just\\s+|kinda\\s+|a\\s+bit\\s+)?like|\\binspired\\s+by|\\bthe\\s+(?:vibe|sound|feel)\\s+of|\\bvibes?\\s+(?:like|of)|\\breminds?\\s+me\\s+of|\\b(?:a|à)\\s+la|\\bif\\s+you\\s+like|(?:^|,)\\s*like)\\s+(?!\\d)(.+?)"
                      @"(?=,\\s*(?!zq)|;|!|\\?|\\.(?:\\s|$)|\\bbut\\b|\\bfor\\b|\\bwith(?:out)?\\b|\\bfrom\\s+(?:my|the)\\b|\\bnothing\\b|\\bno\\b|\\bnot\\b|\\band\\s+(?:make|keep|add|no|not|more|less)\\b|\\bplease\\b|\\bexcept\\b|$)";
     for (NSTextCheckingResult *m in AllMatches(like, text)) {
@@ -780,7 +816,9 @@ static NSArray<NSString *> *ExtractSeeds(NSString *text, NSDictionary<NSString *
             if (s.length >= 2 && s.length <= 80) [refs addObject:s];
         }
         [found addObject:@[@(m.range.location), refs]];
-        Blank(rest, m.range);
+        // "30 songs like Coldplay" is still thirty songs.
+        NSUInteger noun = FirstMatch(@"^(?:songs?|tracks?|bangers|hits)\\b", [text substringWithRange:m.range]).range.length;
+        Blank(rest, NSMakeRange(m.range.location + noun, m.range.length - noun));
     }
     // "My dad, he likes the Eagles": music like theirs, not only theirs.
     for (NSTextCheckingResult *m in AllMatches(@"\\b(?:s?he|they|who|mom|mum|mommy|dad|daddy|mother|father|parents|wife|husband|girlfriend|boyfriend|friends?|brother|sister|kids?|son|daughter|everyone|everybody)(?:'s)?\\s+(?:(?:really|also|just|all|absolutely|both)\\s+)*(?:likes?|loves?|adores?|enjoys?|listens?\\s+to|(?:is\\s+|are\\s+)?(?:(?:really|very|so)\\s+)?into|(?:is\\s+|are\\s+)?(?:a\\s+)?(?:(?:big|huge|massive)\\s+)?fans?\\s+of)\\s+((?:the\\s+)?zq[a-z]{2}(?:\\s*(?:,|and|&|,\\s*and)\\s*(?:the\\s+)?zq[a-z]{2})*)\\b", [rest copy])) {
@@ -897,6 +935,10 @@ static NSArray<NSString *> *NameWords(NSString *text) {
 }
 
 #pragma mark - Artists in the library
+
++ (void)learnPlaylists:(NSArray<NSString *> *)names {
+    @synchronized (self) { sPlaylists = [names copy]; }
+}
 
 + (void)learnArtistsFrom:(NSArray<YTMUTrack *> *)tracks {
     [YTMUArtistNames learnFrom:tracks];
@@ -1199,11 +1241,12 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
     NSString *text = [YTMUArtistNames standIns:tidy names:&names], *cased = text;
     q.seeds = ExtractSeeds(text, names, &cased);
     NSString *t = [NSString stringWithFormat:@" %@ ", [YTMURequestParts digitized:cased].lowercaseString];
-    q.favorites = MeansFavorites(t);
 
     // How the playlist is put together.
     YTMURequestParts *parts = [YTMURequestParts partsOf:t means:^YTMUPhraseSays(NSString *phrase) { return SaysOf(PartWish(phrase, names)); }];
     q.perArtist = parts.perArtist;
+    q.maxSeconds = parts.maxSeconds; q.minSeconds = parts.minSeconds; q.startKnown = parts.startKnown;
+    q.favorites = MeansFavorites(parts.startKnown ? parts.rest : t); // "start with a favourite" is only about the first
     q.popularity = q.favorites ? @"" : parts.popularity;
     q.forgotten = parts.forgotten;
     NSMutableArray *shares = [PartWishes(parts.shares, names) mutableCopy];
@@ -1240,11 +1283,14 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
         if (q.energy < 0 && Matches(positive, @"\\bwarm(?:ing)?[\\s-]?up\\b")) q.energy = 0.5;
         if (q.energy < 0 && Matches(positive, @"\\b(?:wind(?:ing)?|cool(?:ing)?|calm(?:ing)?)(?:\\s+me)?[\\s-]?(?:down|off)\\b")) { q.energy = 0.25; q.moods = Add(q.moods, @"relaxed"); }
     }
+    // "Keep it clean" says nothing about how it feels.
+    NSMutableString *unread = [positive mutableCopy];
+    BlankAll(unread, @"\\b(?:(?:make\\s+sure\\s+)?(?:keep|make|leave|have)\\s+(?:it|them|this|that|things|everything)|make\\s+sure\\s+(?:it'?s|they'?re|it\\s+is|they\\s+are))(?:\\s+all)?\\s+clean\\b");
     BOOL felt = q.moods.count || q.energy >= 0 || q.valence >= 0 || q.maxEnergy >= 0 || q.minValence >= 0 || q.minTempo || q.maxTempo;
     for (NSDictionary *p in q.shares) felt = felt || p[@"energy"] || p[@"valence"] || p[@"moods"];
     if (!felt && !q.stages.count) {
         // In a mix, what it's for comes after the last share.
-        if (!ReadUnknownFeeling(q, positive) && q.shares.count) ReadUnknownFeeling(q, parts.shares.lastObject.text);
+        if (!ReadUnknownFeeling(q, unread) && q.shares.count) ReadUnknownFeeling(q, parts.shares.lastObject.text);
     }
     ApplyClean(q, t);
     for (YTMUFeelingWord *f in YTMUVocabulary.feelings)
@@ -1340,7 +1386,9 @@ static void LeaveOutLater(YTMUVibeQuery *q, YTMUSongPick *pick) {
         else if (!to && !q.yearTo && q.yearFrom < from) q.yearTo = from - 1;
         return;
     }
-    if (like[@"new"] || like[@"known"] || like[@"longer"] || like[@"shorter"] || like[@"vocals"]) return;
+    if (like[@"longer"]) { q.maxSeconds = [like[@"longer"] integerValue]; return; }
+    if (like[@"shorter"]) { q.minSeconds = [like[@"shorter"] integerValue]; return; }
+    if (like[@"new"] || like[@"known"] || like[@"vocals"]) return;
     ApplyKnownNegation(q, CleanPhrase(pick.words ?: @""));
 }
 
@@ -1437,6 +1485,18 @@ static BOOL NoFeeling(NSString *text, NSArray<NSString *> *titles) {
         q.valence = Clamp01((q.valence < 0 ? 0.5 : q.valence) + 0.2); q.minValence = 0.4; [said addObject:@"happier"];
     } else if (brighter < 0) {
         q.valence = Clamp01((q.valence < 0 ? 0.5 : q.valence) - 0.2); q.minValence = -1; [said addObject:@"moodier"];
+    }
+
+    // "Nothing over 5 minutes".
+    NSMutableString *sized = [[YTMURequestParts digitized:t] mutableCopy];
+    NSInteger longest = 0, shortest = 0;
+    if ([YTMURequestParts eachIn:sized most:&longest least:&shortest]) {
+        t = [sized copy];
+        if (longest) q.maxSeconds = longest;
+        if (shortest) q.minSeconds = shortest;
+        YTMUVibeQuery *each = [YTMUVibeQuery defaultQuery];
+        each.maxSeconds = longest; each.minSeconds = shortest;
+        [said addObject:[each.summary stringByReplacingOccurrencesOfString:@" · " withString:@", "]];
     }
 
     // Things to take out: "remove all Juice WRLD songs", "no rap", "without hindi".
@@ -1591,7 +1651,7 @@ static NSDictionary *QuerySchema(void) {
                             @"arc": @{@"type": @"string", @"enum": @[@"steady", @"build", @"peak", @"winddown"]},
                             @"seeds": strs, @"similar_artists": strs, @"favorites": yes,
                             @"styles": strs, @"minutes": intg, @"per_artist": intg, @"popularity": popularity, @"themes": strs, @"forgotten": yes,
-                            @"versions": strs, @"only_that": yes, @"shares": parts, @"stages": parts};
+                            @"versions": strs, @"only_that": yes, @"max_seconds": intg, @"min_seconds": intg, @"start_known": yes, @"shares": parts, @"stages": parts};
     return @{@"type": @"object", @"properties": props, @"required": props.allKeys, @"additionalProperties": @NO};
 }
 
@@ -1643,6 +1703,8 @@ static NSString *const kInterpretPrompt =
     @"- themes: what the words of the songs should be about (\"songs about rain\" is [\"rain\"]), not how they feel; otherwise empty.\n"
     @"- forgotten: true for songs of theirs they haven't played in a long time.\n"
     @"- versions: only when they want just such recordings: remix, live, cover, acoustic, unplugged, piano, orchestral, lofi, a cappella, demo, sped up, slowed, nightcore; otherwise empty.\n"
+    @"- max_seconds, min_seconds: how long each single song may be (\"no endless tracks, 6 minutes tops\" is 360), not the whole playlist; otherwise 0.\n"
+    @"- start_known: true when the first song should be one they already know or love; that isn't a stage.\n"
     @"- only_that: true when they stress that nothing else may be in it (\"only the slow ones\", \"nothing but sad songs\").\n"
     @"Never guess a language, era, artist or vocal type the request doesn't mention.";
 
@@ -1690,7 +1752,8 @@ static void KeepUnsaid(YTMUVibeQuery *q, YTMUVibeQuery *was, YTMUVibeQuery *rule
         @"perArtist": @"\\b(?:artist|singer|band|per|each)", @"popularity": @"\\b(?:hits?|popular|known|famous|big|gems?|underrated|obscure|deep|any)\\b",
         @"themes": @"\\b(?:about|themes?|lyrics|topic)\\b", @"forgotten": @"\\b(?:forgot|while|ages|recent|new|played)",
         @"versions": @"\\b(?:versions?|remix|live|covers?|acoustic|original|normal|regular|sped|slowed|recordings?)", @"onlyThat": @"\\b(?:only|just|strict|some|also|too|others?|mix)\\b",
-        @"styles": @"\\b\\B"};
+        @"maxSeconds": @"\\b(?:minutes?|mins?|long\\w*|short\\w*|length)\\b", @"minSeconds": @"\\b(?:minutes?|mins?|long\\w*|short\\w*|length)\\b",
+        @"startKnown": @"\\b(?:start|open|begin|first)", @"styles": @"\\b\\B"};
     for (NSString *key in about) {
         id before = [was valueForKey:key], ruled = [rules valueForKey:key], now = [q valueForKey:key];
         if (![ruled ?: @0 isEqual:before ?: @0]) { [q setValue:ruled forKey:key]; continue; }
@@ -1705,6 +1768,7 @@ static void KeepUnsaid(YTMUVibeQuery *q, YTMUVibeQuery *was, YTMUVibeQuery *rule
     }
     q.minutes = rules.minutes;
     q.newAsked = rules.newAsked;
+    q.typed = rules.typed;
 }
 
 // The AI reads loose wording; what the user spelled out comes from the rules.
@@ -1735,6 +1799,9 @@ static YTMUVibeQuery *MergeInterpretation(YTMUVibeQuery *ai, YTMUVibeQuery *loca
     if (local.shares.count) q.shares = local.shares;
     if (local.stages.count) q.stages = local.stages;
     if (local.perArtist) q.perArtist = local.perArtist;
+    if (local.maxSeconds || local.minSeconds || !Matches(t, @"\\b(?:minutes?|mins?|seconds?|long\\w*|short\\w*|endless|length)\\b")) { q.maxSeconds = local.maxSeconds; q.minSeconds = local.minSeconds; }
+    q.startKnown = local.startKnown || (ai.startKnown && Matches(t, @"\\b(?:start|open|begin|first|kick)"));
+    q.typed = local.typed;
     if (local.popularity.length) q.popularity = local.popularity;
     if (local.versions.count) q.versions = local.versions;
     q.onlyThat = ai.onlyThat || local.onlyThat;

@@ -1,5 +1,12 @@
 #import <Foundation/Foundation.h>
 
+// One thing a request says: "Tamil", "Not sad".
+@interface YTMUPoint : NSObject
+@property (nonatomic, copy, readonly) NSString *kind; // length, count, artist, like, parts, feel, energy, speed, music, about, version, voice, years, language, known, limit, no, shape, theirs, new, word
+@property (nonatomic, copy, readonly) NSString *text;
++ (instancetype)kind:(NSString *)kind text:(NSString *)text;
+@end
+
 // The structured form of a playlist request ("chill indie for studying,
 // female vocals, nothing too sad"). Produced by YTMUVibeInterpreter, consumed
 // by YTMUPlaylistEngine. Numbers are 0...1 unless noted; a negative value or
@@ -52,6 +59,9 @@
 @property (nonatomic, copy) NSArray<NSDictionary *> *shares;
 @property (nonatomic, copy) NSArray<NSDictionary *> *stages;
 @property (nonatomic) NSInteger perArtist;           // most songs by one artist, 0 = not said
+@property (nonatomic) NSInteger maxSeconds, minSeconds; // how long each song may be, 0 = not said
+@property (nonatomic) BOOL startKnown;               // opens with a song they know
+@property (nonatomic, copy) NSString *typed;         // what they said, where `prompt` has the meaning of their own words in it; else nil
 @property (nonatomic, copy) NSString *popularity;    // "hits", "hidden" or ""
 @property (nonatomic, copy) NSArray<NSString *> *themes; // what the songs are about: "summer"
 @property (nonatomic) BOOL forgotten;                // songs they haven't played for long
@@ -66,6 +76,11 @@
 + (instancetype)queryWithDictionary:(NSDictionary *)dict;
 + (instancetype)defaultQuery;
 
+@property (nonatomic, copy, readonly) NSString *eachText; // "up to 6 min each", nil when any length will do
+@property (nonatomic, copy, readonly) NSString *said; // the request in their words, to show and to name it by
+
+// What it says, piece by piece, to show as chips.
+- (NSArray<YTMUPoint *> *)points;
 // Short human-readable summary, e.g. "low energy · 70–110 BPM · indie · female vocals · not sad".
 - (NSString *)summary;
 @end

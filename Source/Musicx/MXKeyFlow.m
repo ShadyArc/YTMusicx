@@ -5,6 +5,7 @@
 NSString *const MXKeyFlowChangedNotification = @"MXKeyFlowChanged";
 
 static NSString *gChecking; // main thread only
+static NSString *gStandIn;  // the provider a key is wanted for only as the stand-in
 
 static void Changed(void) {
     [[NSNotificationCenter defaultCenter] postNotificationName:MXKeyFlowChangedNotification object:nil];
@@ -65,7 +66,19 @@ static NSString *SavedKey(NSString *provider) {
     [self present:sheet from:host];
 }
 
++ (void)askForStandInKey:(NSString *)provider from:(UIViewController *)host {
+    [self askForKey:provider from:host text:nil];
+    gStandIn = provider;
+}
+
++ (void)removeKey:(NSString *)provider {
+    if (IsGemini(provider)) [YTMUAIClient setGeminiKey:nil]; else [YTMUAIClient setClaudeKey:nil];
+    if ([[YTMUAIClient provider] isEqualToString:provider]) [YTMUAIClient setProvider:YTMUAIProviderDevice];
+    Changed();
+}
+
 + (void)askForKey:(NSString *)provider from:(UIViewController *)host text:(NSString *)text {
+    if (!text.length) gStandIn = nil; // with a text it's another try of the same
     BOOL gemini = IsGemini(provider);
     NSString *title = gemini ? @"Gemini API key (free)" : @"Claude API key (paid)";
     NSString *message = gemini
@@ -82,9 +95,7 @@ static NSString *SavedKey(NSString *provider) {
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     if (SavedKey(provider).length)
         [a addAction:[UIAlertAction actionWithTitle:@"Remove key" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-            if (gemini) [YTMUAIClient setGeminiKey:nil]; else [YTMUAIClient setClaudeKey:nil];
-            if ([[YTMUAIClient provider] isEqualToString:provider]) [YTMUAIClient setProvider:YTMUAIProviderDevice];
-            Changed();
+            [self removeKey:provider];
         }]];
     __weak UIAlertController *weakAlert = a;
     [a addAction:[UIAlertAction actionWithTitle:@"Check and Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
@@ -103,26 +114,30 @@ static NSString *SavedKey(NSString *provider) {
         NSError *error = nil;
         NSArray<NSDictionary *> *models = [YTMUAIClient checkKey:key provider:provider error:&error];
         dispatch_async(dispatch_get_main_queue(), ^{
+            BOOL standIn = [gStandIn isEqualToString:provider];
             if (models) { // it works: save it, even if the screen that asked has closed
+                NSString *used = [YTMUAIClient provider];
                 if (IsGemini(provider)) [YTMUAIClient setGeminiKey:key];
                 else {
                     [YTMUAIClient setClaudeKey:key];
                     if (![[models valueForKey:@"id"] containsObject:[YTMUAIClient model]]) [YTMUAIClient setModel:models.firstObject[@"id"]];
                 }
+                if (standIn) { [YTMUAIClient setProvider:used]; [YTMUAIClient setOtherTakesOver:YES]; gStandIn = nil; }
             }
             gChecking = nil;
             Changed();
             UIViewController *h = weakHost;
-            if (models) [self keyWorksFor:provider models:models from:h];
+            if (models) [self keyWorksFor:provider models:models standIn:standIn from:h];
             else [self key:key failedFor:provider because:error.localizedDescription from:h];
         });
     });
 }
 
-+ (void)keyWorksFor:(NSString *)provider models:(NSArray<NSDictionary *> *)models from:(UIViewController *)host {
++ (void)keyWorksFor:(NSString *)provider models:(NSArray<NSDictionary *> *)models standIn:(BOOL)standIn from:(UIViewController *)host {
     BOOL gemini = IsGemini(provider);
     NSString *reader = [YTMUAIClient modelName], *describer = [YTMUAIClient bulkModelName], *uses;
-    if (!gemini) uses = [NSString stringWithFormat:@"Musicx AI uses %@. You can pick another under “Claude model” in Your Musicx (tap your picture in Musicx AI).", reader];
+    if (standIn) uses = [NSString stringWithFormat:@"It answers when %@ can't.", gemini ? @"Claude" : @"Gemini"];
+    else if (!gemini) uses = [NSString stringWithFormat:@"Musicx AI uses %@. You can pick another under “Claude model” in Your Musicx (tap your picture in Musicx AI).", reader];
     else if ([reader isEqualToString:describer]) uses = [NSString stringWithFormat:@"Musicx AI uses %@.", reader];
     else uses = [NSString stringWithFormat:@"Musicx AI reads your requests with %@ and describes songs with %@. When a model's free daily limit runs out, the next one takes over.", reader, describer];
     NSString *message = [NSString stringWithFormat:@"Models it can use for Musicx AI:\n%@\n\n%@", [[models valueForKey:@"name"] componentsJoinedByString:@"\n"], uses];

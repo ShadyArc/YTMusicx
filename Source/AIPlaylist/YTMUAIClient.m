@@ -9,6 +9,10 @@ static NSString *const kGeminiModelCacheKey = @"YTMUAIPlaylistGeminiModel";   //
 static NSString *const kGeminiLimitsKey = @"YTMUAIPlaylistGeminiLimits";      // model -> when its free limit is back
 static NSString *const kGeminiThinkingKey = @"YTMUAIPlaylistGeminiThinking";  // model -> thinking settings it refused
 static NSString *const kKeyProblemsKey = @"YTMUAIPlaylistKeyProblems";         // provider -> why its saved key doesn't work
+static NSString *const kRequestsKey = @"YTMUAIPlaylistRequests";              // provider -> @{@"n", @"until": when the day is over there}
+static NSString *const kOtherTakesOverKey = @"YTMUAIPlaylistOtherTakesOver";
+static NSString *const kNoSongsKey = @"YTMUAIPlaylistNoSongs";                // the AI may not describe songs
+static NSString *const kNoNamesKey = @"YTMUAIPlaylistNoNames";                // nor name playlists
 static NSString *const kAnthropicVersion = @"2026-10-21";
 static NSString *const kModelDefaultsKey = @"YTMUAIPlaylistModel";
 static NSString *const kDefaultModel = @"claude-opus-5-5";
@@ -171,7 +175,67 @@ static NSArray<NSString *> *GeminiBulkOrder(NSArray<NSString *> *best) {
     });
 }
 
+#pragma mark - What it may do, and who stands in
+
+static BOOL Flag(NSString *key) { return [[NSUserDefaults standardUserDefaults] boolForKey:key]; }
+static void SetFlag(NSString *key, BOOL on) {
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:key];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:YTMUAIModelDidChangeNotification object:nil];
+    });
+}
+
++ (BOOL)mayDescribeSongs { return !Flag(kNoSongsKey); }
++ (void)setMayDescribeSongs:(BOOL)on { SetFlag(kNoSongsKey, !on); }
++ (BOOL)mayNamePlaylists { return !Flag(kNoNamesKey); }
++ (void)setMayNamePlaylists:(BOOL)on { SetFlag(kNoNamesKey, !on); }
++ (BOOL)describesSongs { return [self isConfigured] && [self mayDescribeSongs]; }
++ (BOOL)namesPlaylists { return [self isConfigured] && [self mayNamePlaylists]; }
++ (BOOL)otherTakesOver { return Flag(kOtherTakesOverKey); }
++ (void)setOtherTakesOver:(BOOL)on { SetFlag(kOtherTakesOverKey, on); }
+
+// The other one, when they want it to take over and its key works.
++ (NSString *)other {
+    NSString *p = [self provider];
+    if (![self otherTakesOver] || [p isEqualToString:YTMUAIProviderDevice]) return nil;
+    BOOL gemini = [p isEqualToString:YTMUAIProviderGemini];
+    NSString *other = gemini ? YTMUAIProviderClaude : YTMUAIProviderGemini;
+    return (gemini ? [self claudeKey] : [self geminiKey]).length && ![self keyProblemFor:other] ? other : nil;
+}
+
++ (NSString *)standIn {
+    NSString *p = [self provider], *other = [self other];
+    if (!other || (![self keyProblemFor:p] && ![self limitNote])) return nil;
+    return [other isEqualToString:YTMUAIProviderGemini] && [self geminiLimitNote] ? nil : other;
+}
+
+static NSTimeInterval NextMidnightInCalifornia(void);
+static NSTimeInterval NextMidnight(void) {
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDateComponents *day = [cal components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay fromDate:[NSDate date]];
+    day.day += 1;
+    NSDate *midnight = [cal dateFromComponents:day];
+    return midnight ? midnight.timeIntervalSince1970 : Now() + 86400;
+}
+
++ (NSInteger)requestsTodayFor:(NSString *)provider {
+    NSDictionary *used = provider ? [[NSUserDefaults standardUserDefaults] dictionaryForKey:kRequestsKey][provider] : nil;
+    return [used isKindOfClass:[NSDictionary class]] && [used[@"until"] doubleValue] > Now() ? [used[@"n"] integerValue] : 0;
+}
+
++ (void)countRequestTo:(NSString *)provider {
+    @synchronized (self) {
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        NSMutableDictionary *all = [[d dictionaryForKey:kRequestsKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+        NSInteger n = [self requestsTodayFor:provider];
+        NSTimeInterval until = n ? [all[provider][@"until"] doubleValue] : [provider isEqualToString:YTMUAIProviderGemini] ? NextMidnightInCalifornia() : NextMidnight();
+        all[provider] = @{@"n": @(n + 1), @"until": @(until)};
+        [d setObject:all forKey:kRequestsKey];
+    }
+}
+
 + (NSString *)whyNotWorking {
+    if ([self standIn]) return nil; // the other one answers
     NSString *p = [self provider];
     if ([p isEqualToString:YTMUAIProviderDevice]) return nil;
     NSString *problem = [self keyProblemFor:p];
@@ -181,7 +245,7 @@ static NSArray<NSString *> *GeminiBulkOrder(NSArray<NSString *> *best) {
 }
 
 + (NSString *)providerName {
-    NSString *p = [self provider];
+    NSString *p = [self standIn] ?: [self provider];
     return [p isEqualToString:YTMUAIProviderGemini] ? @"Gemini" : [p isEqualToString:YTMUAIProviderClaude] ? @"Claude" : @"your phone";
 }
 
@@ -218,7 +282,7 @@ static NSString *ClaudeDisplayName(NSString *model) {
 }
 
 + (NSString *)modelName {
-    NSString *p = [self provider];
+    NSString *p = [self standIn] ?: [self provider];
     if ([p isEqualToString:YTMUAIProviderClaude]) {
         NSString *m = [self model];
         for (NSDictionary *d in [self availableModels]) {
@@ -251,14 +315,17 @@ static NSString *ClaudeDisplayName(NSString *model) {
 }
 
 + (NSString *)bulkModelName {
-    NSArray<NSString *> *models = [[self provider] isEqualToString:YTMUAIProviderGemini] ? [self knownGeminiModels] : nil;
+    NSArray<NSString *> *models = [([self standIn] ?: [self provider]) isEqualToString:YTMUAIProviderGemini] ? [self knownGeminiModels] : nil;
     if (!models.count) return [self modelName];
     NSArray<NSString *> *bulk = GeminiBulkOrder(models);
     return GeminiDisplayName([self geminiModelFrom:bulk] ?: bulk.firstObject);
 }
 
 + (NSString *)limitNote {
-    if (![[self provider] isEqualToString:YTMUAIProviderGemini]) return nil; // (only with a key)
+    return [[self provider] isEqualToString:YTMUAIProviderGemini] ? [self geminiLimitNote] : nil; // (only with a key)
+}
+
++ (NSString *)geminiLimitNote {
     NSArray<NSString *> *models = [self knownGeminiModels];
     if (!models.count) return nil;
     NSDictionary *limits = [self geminiLimits];
@@ -389,21 +456,40 @@ static NSString *ClaudeDisplayName(NSString *model) {
 
 #pragma mark - Public helpers
 
+// One provider's answer, counted.
++ (NSDictionary *)ask:(NSString *)provider system:(NSString *)system user:(NSString *)user schema:(NSDictionary *)schema
+               effort:(NSString *)effort bulk:(BOOL)bulk error:(NSError **)error {
+    NSDictionary *out = [provider isEqualToString:YTMUAIProviderGemini]
+        ? [self geminiWithSystem:system user:user schema:schema bulk:bulk error:error]
+        : [self sendWithSystem:@[@{@"type": @"text", @"text": system}] user:user schema:schema effort:effort error:error];
+    if (out) [self countRequestTo:provider];
+    return out;
+}
+
++ (NSDictionary *)askWithSystem:(NSString *)system user:(NSString *)user schema:(NSDictionary *)schema
+                         effort:(NSString *)effort bulk:(BOOL)bulk error:(NSError **)error {
+    NSString *provider = [self provider];
+    if ([provider isEqualToString:YTMUAIProviderDevice]) {
+        if (error) *error = AIError(@"No AI service set up.");
+        return nil;
+    }
+    NSString *standIn = [self standIn];
+    NSError *why = nil;
+    NSDictionary *out = [self ask:standIn ?: provider system:system user:user schema:schema effort:effort bulk:bulk error:&why];
+    // It couldn't after all: the other one, unless it was the other one, or there's no connection.
+    NSString *other = out || standIn || [why.domain isEqualToString:NSURLErrorDomain] ? nil : [self other];
+    if (other) out = [self ask:other system:system user:user schema:schema effort:effort bulk:bulk error:nil];
+    if (!out && error) *error = why;
+    return out;
+}
+
 + (NSDictionary *)jsonWithSystem:(NSString *)system user:(NSString *)user schema:(NSDictionary *)schema
                           effort:(NSString *)effort error:(NSError **)error {
-    NSString *provider = [self provider];
-    if ([provider isEqualToString:YTMUAIProviderGemini])
-        return [self geminiWithSystem:system user:user schema:schema bulk:NO error:error];
-    if ([provider isEqualToString:YTMUAIProviderClaude])
-        return [self sendWithSystem:@[@{@"type": @"text", @"text": system}] user:user schema:schema effort:effort error:error];
-    if (error) *error = AIError(@"No AI service set up.");
-    return nil;
+    return [self askWithSystem:system user:user schema:schema effort:effort bulk:NO error:error];
 }
 
 + (NSDictionary *)bulkJSONWithSystem:(NSString *)system user:(NSString *)user schema:(NSDictionary *)schema error:(NSError **)error {
-    if ([[self provider] isEqualToString:YTMUAIProviderGemini])
-        return [self geminiWithSystem:system user:user schema:schema bulk:YES error:error];
-    return [self jsonWithSystem:system user:user schema:schema effort:@"low" error:error];
+    return [self askWithSystem:system user:user schema:schema effort:@"low" bulk:YES error:error];
 }
 
 #pragma mark - Gemini (free tier)

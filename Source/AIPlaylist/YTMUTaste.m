@@ -183,6 +183,14 @@ static BOOL SameGenre(NSString *a, NSString *b) {
     }
 }
 
+- (void)putBack:(YTMUNever *)never {
+    @synchronized (self) {
+        if (!never || [self.rules containsObject:never]) return;
+        [self.rules addObject:never];
+        [self save];
+    }
+}
+
 - (void)allow:(YTMUNever *)never {
     @synchronized (self) {
         [self.rules removeObject:never];
@@ -198,6 +206,15 @@ static NSString *Bare(NSString *words) {
     return lead.location == 0 ? [w substringFromIndex:lead.length] : w;
 }
 
++ (NSArray<NSString *> *)checkable:(NSArray<NSString *> *)all {
+    NSMutableArray *terms = [NSMutableArray array];
+    for (NSString *t in all) {
+        BOOL sentence = ![t hasPrefix:@"about:"] && ([t componentsSeparatedByString:@" "].count > 3 || [t rangeOfString:@"^(?:songs?|music|tracks?|my|your|his|her|their)\\b" options:NSRegularExpressionSearch].location != NSNotFound);
+        if (!sentence) [terms addObject:t];
+    }
+    return terms;
+}
+
 // The words as a request reads them, only what they rule out; nil when that's nothing a song can be checked for.
 + (YTMUVibeQuery *)read:(NSString *)words {
     NSString *bare = Bare(words);
@@ -208,11 +225,7 @@ static NSString *Bare(NSString *words) {
     if ([all.vocals isEqualToString:@"instrumental"]) return nil;
     q.excludeArtists = all.excludeArtists; q.excludeGenres = all.excludeGenres; q.excludeLanguages = all.excludeLanguages;
     q.minValence = all.minValence; q.maxEnergy = all.maxEnergy;
-    NSMutableArray *terms = [NSMutableArray array];
-    for (NSString *t in all.excludeTerms) {
-        BOOL sentence = ![t hasPrefix:@"about:"] && ([t componentsSeparatedByString:@" "].count > 3 || [t rangeOfString:@"^(?:songs?|music|tracks?)\\b" options:NSRegularExpressionSearch].location != NSNotFound);
-        if (!sentence) [terms addObject:t];
-    }
+    NSArray *terms = [self checkable:all.excludeTerms];
     q.excludeTerms = terms;
     if ([bare rangeOfString:@"\\b(?:explicit|swear\\w*|cuss\\w*|curs\\w*|bad\\s+words|dirty)\\b" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch].location != NSNotFound) q.allowExplicit = NO;
     BOOL says = q.excludeArtists.count || q.excludeGenres.count || q.excludeLanguages.count || terms.count || q.minValence >= 0 || q.maxEnergy >= 0 || !q.allowExplicit;
@@ -263,29 +276,29 @@ static BOOL AsksTerm(YTMUVibeQuery *q, NSString *term) {
     return Said(n, prompt) || Said(one, prompt) || Said([one stringByAppendingString:@"s"], prompt) || Said([one stringByAppendingString:@"es"], prompt);
 }
 
++ (void)rule:(YTMUVibeQuery *)read outOf:(YTMUVibeQuery *)q asked:(YTMUVibeQuery *)query {
+    for (NSString *a in read.excludeArtists) if (!AsksArtist(query, a)) q.excludeArtists = With(q.excludeArtists, a);
+    for (NSString *g in read.excludeGenres) if (!AsksGenre(query, g)) q.excludeGenres = With(q.excludeGenres, g);
+    for (NSString *l in read.excludeLanguages)
+        if (![query.languages containsObject:l] && !Said([YTMUVibeInterpreter languageName:l], Norm(query.prompt))) q.excludeLanguages = With(q.excludeLanguages, l);
+    for (NSString *t in read.excludeTerms) if (!AsksTerm(query, t)) q.excludeTerms = With(q.excludeTerms, t);
+    if (!read.allowExplicit && !Said(@"explicit", Norm(query.prompt))) q.allowExplicit = NO;
+    if (read.minValence >= 0 && !(query.valence >= 0 && query.valence < 0.5)) q.minValence = MAX(q.minValence, read.minValence);
+    if (read.maxEnergy >= 0 && query.energy <= read.maxEnergy) q.maxEnergy = q.maxEnergy >= 0 ? MIN(q.maxEnergy, read.maxEnergy) : read.maxEnergy;
+}
+
 - (YTMUVibeQuery *)followedBy:(YTMUVibeQuery *)query {
     NSArray<YTMUNever *> *rules = self.never;
     if (!rules.count || !query) return query;
     YTMUVibeQuery *q = [query copy];
-    void (^genre)(NSString *) = ^(NSString *g) { if (!AsksGenre(query, g)) q.excludeGenres = With(q.excludeGenres, g); };
-    void (^language)(NSString *) = ^(NSString *l) {
-        if (![query.languages containsObject:l] && !Said([YTMUVibeInterpreter languageName:l], Norm(query.prompt))) q.excludeLanguages = With(q.excludeLanguages, l);
-    };
-    void (^artist)(NSString *) = ^(NSString *a) { if (!AsksArtist(query, a)) q.excludeArtists = With(q.excludeArtists, a); };
     for (YTMUNever *r in rules) {
-        if (r.kind == YTMUNeverArtist) artist(r.name);
+        YTMUVibeQuery *read = r.kind == YTMUNeverWords ? r.read : [YTMUVibeQuery defaultQuery];
+        if (r.kind == YTMUNeverArtist) read.excludeArtists = @[r.name];
         else if (r.kind == YTMUNeverMusic) {
             NSString *what = [r.key substringFromIndex:2];
-            if ([r.key hasPrefix:@"l:"]) language(what); else if ([r.key hasPrefix:@"g:"]) genre(AskedName(what));
-        } else if (r.kind == YTMUNeverWords) {
-            for (NSString *a in r.read.excludeArtists) artist(a);
-            for (NSString *g in r.read.excludeGenres) genre(g);
-            for (NSString *l in r.read.excludeLanguages) language(l);
-            for (NSString *t in r.read.excludeTerms) if (!AsksTerm(query, t)) q.excludeTerms = With(q.excludeTerms, t);
-            if (!r.read.allowExplicit && !Said(@"explicit", Norm(query.prompt))) q.allowExplicit = NO;
-            if (r.read.minValence >= 0 && !(query.valence >= 0 && query.valence < 0.5)) q.minValence = MAX(q.minValence, r.read.minValence);
-            if (r.read.maxEnergy >= 0 && query.energy <= r.read.maxEnergy) q.maxEnergy = q.maxEnergy >= 0 ? MIN(q.maxEnergy, r.read.maxEnergy) : r.read.maxEnergy;
+            if ([r.key hasPrefix:@"l:"]) read.excludeLanguages = @[what]; else if ([r.key hasPrefix:@"g:"]) read.excludeGenres = @[AskedName(what)];
         }
+        [YTMUTaste rule:read outOf:q asked:query];
     }
     return q;
 }

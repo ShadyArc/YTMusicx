@@ -13,6 +13,10 @@ extern NSString *const MXKeyFlowChangedNotification;
 // The key prompt. text: what to put in the field (a key that didn't work, to
 // fix); nil shows the saved key.
 + (void)askForKey:(NSString *)provider from:(UIViewController *)host text:(NSString *)text;
+// The same for one that only answers when the one in use can't (otherTakesOver): the one in use stays.
++ (void)askForStandInKey:(NSString *)provider from:(UIViewController *)host;
+// Takes a key off the phone; without it, the phone does it alone.
++ (void)removeKey:(NSString *)provider;
 // For someone without a key: how to get a free Gemini key, or paste one.
 + (void)offerGeminiKeyFrom:(UIViewController *)host;
 // Google AI Studio's key page.

@@ -23,7 +23,6 @@ NSArray<NSNumber *> *YTMUAccountSections(YTMUAccountTab tab, YTMUAccountHas has)
             break;
         case YTMUAccountTabAI:
             [out addObject:@(YTMUAccountSectionAI)];
-            if (!(has & YTMUAccountHasGeminiKey)) [out addObject:@(YTMUAccountSectionKeyHelp)];
             break;
         case YTMUAccountTabLibrary:
             [out addObject:@(YTMUAccountSectionLibrary)];
@@ -53,6 +52,14 @@ NSString *YTMUAccountSummary(NSUInteger realListens, NSUInteger analyzed, NSUInt
     if (realListens) [parts addObject:YTMUCounted(realListens, @"real listen", @"real listens")];
     if (total && analyzed) [parts addObject:YTMUCounted(MIN(analyzed, total), @"song known", @"songs known")];
     return parts.count ? [parts componentsJoinedByString:@" · "] : @"Playlists from how you really listen";
+}
+
+NSString *YTMUAINote(NSString *provider, BOOL hasKey, NSString *problem, NSString *standIn, NSUInteger today) {
+    if ([provider isEqualToString:@"device"]) return @"No account needed";
+    if (!hasKey) return @"Needs a key";
+    if (standIn.length) return [standIn stringByAppendingString:@" answers for it right now"];
+    if (problem.length) return @"Not answering, your phone does it";
+    return today ? [@"Working · " stringByAppendingString:[YTMUCounted(today, @"request", @"requests") stringByAppendingString:@" today"]] : @"Working";
 }
 
 NSString *YTMUPrivateNote(NSTimeInterval until, NSTimeInterval now) {

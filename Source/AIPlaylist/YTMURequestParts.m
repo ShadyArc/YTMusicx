@@ -46,6 +46,45 @@ static NSInteger MinutesIn(NSString *t, NSMutableArray<NSValue *> *ranges) {
     return MIN(total, 24 * 60);
 }
 
+// How long each song may be: "no songs over 6 minutes", "tracks under 3:30", "max 4 min each".
+// "A playlist under 40 minutes" is about all of it.
+static double SecondsOf(NSTextCheckingResult *m, NSUInteger i, NSString *t) {
+    double minutes = Group(m, i, t).doubleValue, seconds = Group(m, i + 1, t).doubleValue;
+    if (Group(m, i + 2, t)) minutes += 0.5;
+    return minutes * 60 + seconds;
+}
+
+static BOOL EachIn(NSMutableString *t, NSInteger *most, NSInteger *least) {
+    NSString *n = @"(1[0-5]|[1-9](?:\\.\\d+)?)(?::([0-5]\\d)\\b)?(\\s+and\\s+a\\s+half)?(?:\\s*-?\\s*(?:minutes?|mins?|m\\b)|(?<=:\\d\\d))(?:\\s+(?:long|in\\s+length))?";
+    NSString *each = @"(?:\\s+(?:each|per\\s+(?:song|track)|(?:for\\s+)?(?:every|each|a|any|one)\\s+(?:song|track)))";
+    NSString *over = @"(?:over|above|longer\\s+than|more\\s+than|beyond|past|exceeding)", *under = @"(?:under|below|shorter\\s+than|less\\s+than)";
+    NSString *atMost = [NSString stringWithFormat:@"(?:%@|at\\s+most|up\\s+to|max(?:imum)?(?:\\s+of)?|(?:no|not)\\s+(?:longer|more)\\s+than|(?:no|not)\\s+(?:over|above))", under];
+    NSString *songs = @"(?:songs?|tracks?|ones?|tunes?)\\s+(?:(?:that|which)\\s+)?(?:(?:are|is|'?s|should\\s+be|must\\s+be|to\\s+be)\\s+)?";
+    NSString *no = @"\\b(?:no|nothing|none|never|not|without|avoid|skip|remove|exclude|don'?t\\s+(?:want|play|add|include)|do\\s+not\\s+(?:want|play|add|include))\\s+(?:(?:play|add|any|anything|songs?|tracks?|ones?|that|that'?s|which|are|is)\\s+)*";
+    NSString *please = @"(?:\\s+please)?";
+    NSArray *ways = @[ // what's ruled out first: "no songs over" holds "songs over"
+        @[[NSString stringWithFormat:@"%@%@\\s+%@%@?%@", no, over, n, each, please], @YES],
+        @[[NSString stringWithFormat:@"%@%@\\s+%@%@?%@", no, under, n, each, please], @NO],
+        @[[NSString stringWithFormat:@"\\b(?:(?:only|keep|each|every|all)\\s+)*(?:the\\s+)?%@(?:%@)\\s+%@%@?%@", songs, atMost, n, each, please], @YES],
+        @[[NSString stringWithFormat:@"\\b(?:(?:only|each|every|all)\\s+)*(?:the\\s+)?%@(?:%@|at\\s+least)\\s+%@%@?%@", songs, over, n, each, please], @NO],
+        @[[NSString stringWithFormat:@"\\b(?:%@)\\s+%@%@%@", atMost, n, each, please], @YES],
+        @[[NSString stringWithFormat:@"\\b(?:%@|at\\s+least)\\s+%@%@%@", over, n, each, please], @NO]];
+    BOOL any = NO;
+    for (NSArray *w in ways) {
+        NSTextCheckingResult *m = FirstMatch(w[0], t);
+        if (!m) continue;
+        NSInteger seconds = (NSInteger)lround(SecondsOf(m, 1, t));
+        if ([w[1] boolValue]) *most = seconds; else *least = seconds;
+        // "5 songs over 6 minutes" is still five songs; "no songs over" leaves nothing.
+        NSRange gone = m.range;
+        NSTextCheckingResult *noun = [w[0] hasPrefix:@"\\b(?:(?:"] ? FirstMatch(@"^(?:.*?\\s)?(?:songs?|tracks?|tunes?)\\b", [t substringWithRange:gone]) : nil;
+        if (noun) gone = NSMakeRange(gone.location + noun.range.length, gone.length - noun.range.length);
+        Blank(t, gone);
+        any = YES;
+    }
+    return any;
+}
+
 #pragma mark - Shares
 
 // "tamil songs", "of it tamil", "should be english" -> "tamil", "english".
@@ -276,6 +315,8 @@ static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, YTMUPhraseSays (
     return s;
 }
 
++ (BOOL)eachIn:(NSMutableString *)text most:(NSInteger *)most least:(NSInteger *)least { return EachIn(text, most, least); }
+
 + (NSInteger)minutesIn:(NSString *)text {
     return MinutesIn([self digitized:text].lowercaseString, [NSMutableArray array]);
 }
@@ -290,9 +331,24 @@ static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, YTMUPhraseSays (
     NSTextCheckingResult *m = FirstMatch(perArtist, t);
     // "One song each from my favourite artists".
     if (!m) m = FirstMatch(@"\\b(?:(?:only|just)\\s+)?(\\d{1,2}|one|a\\s+single)\\s*(?:songs?|tracks?)?\\s+each\\b(?=.*\\b(?:artists?|singers?|bands?|rappers?|zq[a-z]{2}))", t);
+    // "At most 2 songs by the same artist". "10 songs by one artist" is ten of them.
+    if (!m) {
+        NSString *who = @"(?:by|from|of|for)\\s+(?:(?:the|a|any)\\s+)?(?:same|one|1|single|any(?:\\s+one)?)\\s+(?:artist|singer|band|rapper|musician)s?\\b(?:\\s+please)?";
+        m = FirstMatch([NSString stringWithFormat:@"\\b(?:only|just|max(?:imum)?(?:\\s+of)?|at\\s+most|(?:no|not|never)\\s+more\\s+than|up\\s+to|limit(?:\\s+(?:of|to))?)\\s+(\\d{1,2}|one)\\s*(?:songs?|tracks?)?\\s+%@", who], t)
+         ?: FirstMatch([NSString stringWithFormat:@"\\b(\\d{1,2}|one)\\s*(?:songs?|tracks?)?\\s+(?:max(?:imum)?|at\\s+most|tops)\\s+%@", who], t);
+    }
     if (m) { p.perArtist = MAX(1, Group(m, 1, t).integerValue); Blank(t, m.range); }
     else if (BlankAll(t, @"\\b(?:no|without|don'?t|do\\s+not|never|not|avoid)\\s+(?:any\\s+)?(?:repeat(?:ing|ed|s)?|double|duplicate|the\\s+same|same)\\s+(?:of\\s+)?(?:the\\s+same\\s+|same\\s+)?(?:artists?|singers?|bands?)(?:\\s+(?:twice|again|more\\s+than\\s+once))?\\b"
                          @"|\\b(?:all|each|every(?:\\s+(?:song|track|one))?)\\s+(?:songs?\\s+|one\\s+)?(?:is\\s+|are\\s+|should\\s+be\\s+)?(?:by\\s+|from\\s+)?(?:a\\s+)?different\\s+(?:artists?|singers?|bands?)\\b|\\bdifferent\\s+(?:artist|singer)\\s+(?:each|every)(?:\\s+(?:time|song))?\\b")) p.perArtist = 1;
+
+    NSInteger longest = 0, shortest = 0;
+    EachIn(t, &longest, &shortest);
+    p.maxSeconds = longest; p.minSeconds = shortest;
+
+    // "Start with a song I know": one song, not a part of the list.
+    NSString *known = @"(?:(?:a|an|some|the|one|with)\\s+)*(?:(?:songs?|tracks?|one|something|music)\\s+(?:that\\s+|which\\s+)?i(?:'?ve)?\\s+(?:already\\s+|really\\s+|always\\s+)*(?:know|love|like|heard|play(?:ed)?)(?:\\s+(?:already|well|by\\s+heart|before|a\\s+lot|it))*|(?:(?:one|some)\\s+)?(?:of\\s+)?my\\s+(?:own\\s+)?(?:favou?rites?|faves?|favs?)(?:\\s+(?:songs?|tracks?))?|(?:familiar|well[- ]known)\\s+(?:song|track|one))";
+    p.startKnown = BlankAll(t, [NSString stringWithFormat:@"\\b(?:(?:and|but|always|please|also|then|to)\\s+)*(?:start|begin|open|kick)(?:s|ing)?(?:\\s+(?:it|off|out|the\\s+(?:playlist|mix|list)))*\\s+with\\s+%@\\b(?!\\s+(?:then|and\\s+then|before|followed))", known])
+                 | BlankAll(t, [NSString stringWithFormat:@"\\b(?:the\\s+)?(?:first|opening)\\s+(?:song|track|one)\\s+(?:(?:should|must|has\\s+to|needs\\s+to|to)\\s+)?(?:always\\s+)?(?:be|is|being)\\s+%@\\b", known]);
 
     // Songs they used to play.
     p.forgotten = BlankAll(t, @"\\b(?:that\\s+)?(?:i\\s+|i'?ve\\s+)?(?:have\\s*n[o']?t|haven'?t|didn'?t|not|never)\\s+(?:been\\s+)?(?:play(?:ed|ing)?|listen(?:ed|ing)?(?:\\s+to)?|heard|hear|touched)\\b[^,;]{0,20}?\\b(?:in\\s+(?:an?\\s+|a\\s+very\\s+|the\\s+last\\s+)?(?:ages?|while|long(?:\\s+(?:time|while))?|years?|months?|weeks?|minute|forever|\\d+\\s+\\w+)|for\\s+(?:an?\\s+)?(?:ages|while|long(?:\\s+time)?|years|months|weeks)|lately|recently|since\\s+\\w+)\\b"

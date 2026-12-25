@@ -26,7 +26,9 @@ UITextField *MXSearchField(NSString *hint);                                     
 // A page opened from another. Subclasses fill `stack`; rebuild empties it and has it filled again.
 @interface MXPage : UIViewController
 @property (nonatomic, strong, readonly) UIStackView *stack;
+@property (nonatomic, strong, readonly) UIScrollView *scroll;
 @property (nonatomic, readonly) BOOL titled; // its title is in the bar from the start; NO unless a page says so
+@property (nonatomic, readonly) BOOL asks;   // "Ask or change anything" at its bottom; YES unless a page says no
 - (void)fill;
 - (void)rebuild;
 @end
@@ -54,6 +56,8 @@ UITextField *MXSearchField(NSString *hint);                                     
 - (void)makeRed;
 - (void)setNote:(NSString *)note;
 @end
+// White for the main thing to do, grey for the rest.
+UIControl *MXButton(NSString *title, NSString *symbol, BOOL main, CGFloat height, void (^tapped)(void));
 MXTap *MXDots(NSString *what, void (^tapped)(void)); // the ⋮ of a song
 UISwitch *MXSwitch(BOOL on, id target, SEL action);
 
@@ -92,6 +96,7 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action);
 - (MXRow *)add:(NSString *)name note:(NSString *)note symbol:(NSString *)symbol then:(void (^)(void))then; // closes it first; symbol nil: only text
 - (MXRow *)choose:(NSString *)name note:(NSString *)note symbol:(NSString *)symbol chosen:(BOOL)chosen then:(void (^)(void))then; // one of a few, the one chosen ticked
 - (void)showFrom:(UIViewController *)page;
+- (void)closeThen:(void (^)(void))then;
 @end
 
 // A long list to pick from, with a field to search in.

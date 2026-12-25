@@ -2,6 +2,14 @@
 #import "YTMUVocabulary.h"
 #import "YTMUInnerTube.h"
 
+@implementation YTMUPoint
++ (instancetype)kind:(NSString *)kind text:(NSString *)text {
+    YTMUPoint *p = [self new];
+    p->_kind = [kind copy]; p->_text = [text copy];
+    return p;
+}
+@end
+
 @implementation YTMUVibeQuery
 
 + (instancetype)defaultQuery {
@@ -36,6 +44,7 @@
              @"allow_explicit": @(self.allowExplicit), @"only_that": @(self.onlyThat), @"count": @(self.count), @"arc": self.arc ?: @"steady",
              @"discovery": @(self.discovery), @"sources": @(self.sources), @"favorites": @(self.favorites),
              @"minutes": @(self.minutes), @"shares": self.shares ?: @[], @"stages": self.stages ?: @[], @"per_artist": @(self.perArtist),
+             @"max_seconds": @(self.maxSeconds), @"min_seconds": @(self.minSeconds), @"start_known": @(self.startKnown), @"typed": self.typed ?: @"",
              @"popularity": self.popularity ?: @"", @"themes": self.themes ?: @[], @"forgotten": @(self.forgotten), @"versions": self.versions ?: @[], @"new_asked": @(self.newAsked)};
 }
 
@@ -138,6 +147,10 @@ static NSArray<NSDictionary *> *Parts(id v) {
     q.shares = Parts(d[@"shares"]);
     q.stages = Parts(d[@"stages"]);
     q.perArtist = (NSInteger)MAX(0, MIN(100, Num(d[@"per_artist"], 0)));
+    q.maxSeconds = (NSInteger)MAX(0, MIN(3600, Num(d[@"max_seconds"], 0)));
+    q.minSeconds = (NSInteger)MAX(0, MIN(3600, Num(d[@"min_seconds"], 0)));
+    q.startKnown = Num(d[@"start_known"], 0) > 0;
+    q.typed = Str(d[@"typed"], nil);
     q.popularity = [@[@"hits", @"hidden"] containsObject:Str(d[@"popularity"], @"")] ? d[@"popularity"] : @"";
     q.themes = StrArr(d[@"themes"]);
     q.forgotten = Num(d[@"forgotten"], 0) > 0;
@@ -155,17 +168,38 @@ static NSString *Level(double v, NSArray<NSString *> *words) {
     return words[i];
 }
 
+static NSString *Each(NSInteger seconds) {
+    return seconds % 60 ? [NSString stringWithFormat:@"%ld:%02ld", (long)seconds / 60, (long)seconds % 60] : [NSString stringWithFormat:@"%ld min", (long)seconds / 60];
+}
+
 static NSString *Many(NSInteger minutes) {
     if (minutes < 60 || minutes % 30) return [NSString stringWithFormat:@"%ld min", (long)minutes];
     return minutes == 60 ? @"1 hour" : [NSString stringWithFormat:@"%g hours", minutes / 60.0];
 }
 
-- (NSString *)summary {
-    NSMutableArray *parts = [NSMutableArray array];
+- (NSString *)eachText {
+    if (self.maxSeconds > 0 && self.minSeconds > 0) return [NSString stringWithFormat:@"%@ to %@ each", Each(self.minSeconds), Each(self.maxSeconds)];
+    if (self.maxSeconds > 0) return [NSString stringWithFormat:@"up to %@ each", Each(self.maxSeconds)];
+    return self.minSeconds > 0 ? [NSString stringWithFormat:@"%@ or longer", Each(self.minSeconds)] : nil;
+}
+
+- (NSString *)said { return self.typed.length ? self.typed : self.prompt; }
+
+static NSString *Years(NSInteger from, NSInteger to) {
+    if (!from) return [NSString stringWithFormat:@"up to %ld", (long)to];
+    if (!to) return [NSString stringWithFormat:@"since %ld", (long)from];
+    if (from == to) return [NSString stringWithFormat:@"%ld", (long)from];
+    return from % 10 == 0 && to == from + 9 ? [NSString stringWithFormat:@"%lds", (long)from] : [NSString stringWithFormat:@"%ld–%ld", (long)from, (long)to];
+}
+
+- (NSArray<YTMUPoint *> *)pointsAll:(BOOL)all {
+    NSMutableArray<YTMUPoint *> *points = [NSMutableArray array];
+    void (^add)(NSString *, NSString *) = ^(NSString *kind, NSString *text) { [points addObject:[YTMUPoint kind:kind text:text]]; };
+    if (all && !self.minutes && self.count != 25) add(@"count", self.count == 1 ? @"1 song" : [NSString stringWithFormat:@"%lu songs", (unsigned long)self.count]);
     BOOL (^inParts)(NSString *) = ^BOOL(NSString *key) { for (NSDictionary *p in self.shares) if (p[key]) return YES; return NO; };
-    if (self.minutes > 0) [parts addObject:Many(self.minutes)];
-    if (self.artists.count && !inParts(@"artists")) [parts addObject:[@"by " stringByAppendingString:[self.artists componentsJoinedByString:@", "]]];
-    if (self.seeds.count) [parts addObject:[@"like " stringByAppendingString:[self.seeds componentsJoinedByString:@", "]]];
+    if (self.minutes > 0) add(@"length", Many(self.minutes));
+    if (self.artists.count && !inParts(@"artists")) add(@"artist", [@"by " stringByAppendingString:[self.artists componentsJoinedByString:@", "]]);
+    if (self.seeds.count) add(@"like", [@"like " stringByAppendingString:[self.seeds componentsJoinedByString:@", "]]);
     if (self.shares.count) {
         NSMutableArray *shares = [NSMutableArray array];
         for (NSDictionary *p in self.shares) {
@@ -174,46 +208,59 @@ static NSString *Many(NSInteger minutes) {
             NSString *what = p[@"new"] ? @"new" : p[@"known"] ? @"yours" : [p[@"text"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
             [shares addObject:[NSString stringWithFormat:@"%@ %@", much, what]];
         }
-        [parts addObject:[shares componentsJoinedByString:@", "]];
+        add(@"parts", [shares componentsJoinedByString:@", "]);
     }
     if (self.stages.count) {
         NSMutableArray *stages = [NSMutableArray array];
         for (NSDictionary *p in self.stages) [stages addObject:[p[@"text"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
-        [parts addObject:[stages componentsJoinedByString:@" → "]];
+        add(@"parts", [stages componentsJoinedByString:@" → "]);
     }
-    if (self.moods.count) [parts addObject:[[self.moods subarrayWithRange:NSMakeRange(0, MIN(3, self.moods.count))] componentsJoinedByString:@", "]];
+    if (self.moods.count) add(@"feel", [[self.moods subarrayWithRange:NSMakeRange(0, MIN(3, self.moods.count))] componentsJoinedByString:@", "]);
     NSString *e = Level(self.energy, @[@"very calm", @"low energy", @"medium energy", @"upbeat", @"high energy"]);
-    if (e && !self.stages.count) [parts addObject:e];
-    if (self.onlyThat) [parts addObject:@"nothing else"];
+    if (e && !self.stages.count) add(@"energy", e);
+    if (self.onlyThat) add(@"limit", @"nothing else");
     if (self.minTempo > 0 || self.maxTempo > 0)
-        [parts addObject:[NSString stringWithFormat:@"%@–%@ BPM", self.minTempo > 0 ? @((int)self.minTempo) : @"", self.maxTempo > 0 ? @((int)self.maxTempo) : @""]];
+        add(@"speed", [NSString stringWithFormat:@"%@–%@ BPM", self.minTempo > 0 ? @((int)self.minTempo) : @"", self.maxTempo > 0 ? @((int)self.maxTempo) : @""]);
     NSArray *kinds = self.styles.count ? self.styles : self.genres;
-    if (kinds.count && !inParts(@"genres")) [parts addObject:[kinds componentsJoinedByString:@"/"]];
-    if (self.themes.count) [parts addObject:[@"about " stringByAppendingString:[self.themes componentsJoinedByString:@", "]]];
+    if (kinds.count && !inParts(@"genres")) add(@"music", [kinds componentsJoinedByString:@"/"]);
+    if (self.themes.count) add(@"about", [@"about " stringByAppendingString:[self.themes componentsJoinedByString:@", "]]);
     if (self.versions.count) {
         NSMutableArray *names = [NSMutableArray array];
         for (NSString *v in self.versions) [names addObject:[v isEqualToString:@"remix"] ? @"remixes" : [v isEqualToString:@"cover"] ? @"covers" : [v isEqualToString:@"demo"] ? @"demos" : [v stringByAppendingString:@" versions"]];
-        [parts addObject:[@"only " stringByAppendingString:[names componentsJoinedByString:@", "]]];
+        add(@"version", [@"only " stringByAppendingString:[names componentsJoinedByString:@", "]]);
     }
-    if (![self.vocals isEqualToString:@"any"]) [parts addObject:[self.vocals isEqualToString:@"instrumental"] ? @"instrumental" : [self.vocals stringByAppendingString:@" vocals"]];
-    if (self.yearFrom || self.yearTo) [parts addObject:[NSString stringWithFormat:@"%@–%@", self.yearFrom ? @(self.yearFrom) : @"", self.yearTo ? @(self.yearTo) : @""]];
+    if (![self.vocals isEqualToString:@"any"]) add(@"voice", [self.vocals isEqualToString:@"instrumental"] ? @"instrumental" : [self.vocals stringByAppendingString:@" vocals"]);
+    if (self.yearFrom || self.yearTo) add(@"years", all ? Years(self.yearFrom, self.yearTo) : [NSString stringWithFormat:@"%@–%@", self.yearFrom ? @(self.yearFrom) : @"", self.yearTo ? @(self.yearTo) : @""]);
     NSString *(^language)(NSString *) = ^(NSString *code) { return [YTMUVocabulary.languageNames[code] capitalizedString] ?: code.uppercaseString; };
     NSMutableArray *spoken = [NSMutableArray array];
     for (NSString *l in self.languages) [spoken addObject:language(l)];
-    if (spoken.count && !inParts(@"languages")) [parts addObject:[spoken componentsJoinedByString:@"/"]];
-    if ([self.popularity isEqualToString:@"hits"]) [parts addObject:@"well known"];
-    if ([self.popularity isEqualToString:@"hidden"]) [parts addObject:@"little known"];
-    if (self.forgotten) [parts addObject:@"not played for a while"];
-    if (self.perArtist > 0) [parts addObject:self.perArtist == 1 ? @"one per artist" : [NSString stringWithFormat:@"%ld per artist", (long)self.perArtist]];
-    if (self.minValence >= 0) [parts addObject:@"not sad"];
-    if (self.maxEnergy >= 0) [parts addObject:@"not too intense"];
-    for (NSString *g in self.excludeGenres) [parts addObject:[@"no " stringByAppendingString:g]];
-    for (NSString *a in self.excludeArtists) [parts addObject:[@"no " stringByAppendingString:a.capitalizedString]];
-    for (NSString *l in self.excludeLanguages) [parts addObject:[@"no " stringByAppendingString:language(l)]];
-    for (NSString *w in self.excludeTerms) [parts addObject:[w hasPrefix:@"about:"] ? [@"not about " stringByAppendingString:[w substringFromIndex:6]] : [@"no " stringByAppendingString:w]];
-    if (!self.allowExplicit) [parts addObject:@"clean"];
-    if (![self.arc isEqualToString:@"steady"] && !self.stages.count) [parts addObject:[self.arc isEqualToString:@"build"] ? @"builds up" : [self.arc isEqualToString:@"peak"] ? @"rises and cools down" : @"winds down"];
-    return [parts componentsJoinedByString:@" · "];
+    if (spoken.count && !inParts(@"languages")) add(@"language", [spoken componentsJoinedByString:@"/"]);
+    if ([self.popularity isEqualToString:@"hits"]) add(@"known", @"well known");
+    if ([self.popularity isEqualToString:@"hidden"]) add(@"known", @"little known");
+    if (all && self.favorites) add(@"theirs", @"your favourites");
+    if (all && self.newAsked) add(@"new", @"new to you");
+    if (self.forgotten) add(@"theirs", @"not played for a while");
+    if (self.perArtist > 0) add(@"limit", self.perArtist == 1 ? @"one per artist" : [NSString stringWithFormat:@"%ld per artist", (long)self.perArtist]);
+    if (self.eachText) add(@"length", self.eachText);
+    if (self.startKnown) add(@"known", @"starts with one you know");
+    if (self.minValence >= 0) add(@"no", @"not sad");
+    if (self.maxEnergy >= 0) add(@"no", @"not too intense");
+    for (NSString *g in self.excludeGenres) add(@"no", [@"no " stringByAppendingString:g]);
+    for (NSString *a in self.excludeArtists) add(@"no", [@"no " stringByAppendingString:a.capitalizedString]);
+    for (NSString *l in self.excludeLanguages) add(@"no", [@"no " stringByAppendingString:language(l)]);
+    for (NSString *w in self.excludeTerms) add(@"no", [w hasPrefix:@"about:"] ? [@"not about " stringByAppendingString:[w substringFromIndex:6]] : [@"no " stringByAppendingString:w]);
+    if (!self.allowExplicit) add(@"no", @"clean");
+    if (![self.arc isEqualToString:@"steady"] && !self.stages.count) add(@"shape", [self.arc isEqualToString:@"build"] ? @"builds up" : [self.arc isEqualToString:@"peak"] ? @"rises and cools down" : @"winds down");
+    return points;
+}
+
+- (NSString *)summary { return [[[self pointsAll:NO] valueForKey:@"text"] componentsJoinedByString:@" · "]; }
+
+- (NSArray<YTMUPoint *> *)points {
+    NSMutableArray<YTMUPoint *> *out = [NSMutableArray array];
+    for (YTMUPoint *p in [self pointsAll:YES])
+        if (p.text.length) [out addObject:[YTMUPoint kind:p.kind text:[[p.text substringToIndex:1].uppercaseString stringByAppendingString:[p.text substringFromIndex:1]]]];
+    return out;
 }
 
 @end

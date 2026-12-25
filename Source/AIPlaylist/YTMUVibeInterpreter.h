@@ -48,6 +48,8 @@
 // The artists in the user's music, so "10 Juice WRLD songs" and "no Drake"
 // are read as artists. Call once the library is loaded.
 + (void)learnArtistsFrom:(NSArray<YTMUTrack *> *)tracks;
+// The names of their playlists, so "songs like Leg Day" goes by the playlist: its name is then a seed.
++ (void)learnPlaylists:(NSArray<NSString *> *)names;
 // Reads the request's artists again with the library known (the request is
 // usually read while the library is still loading). YES if the query changed.
 + (BOOL)applyKnownArtistsTo:(YTMUVibeQuery *)query;

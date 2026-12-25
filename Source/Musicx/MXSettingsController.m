@@ -1,10 +1,11 @@
 #import "MXSettingsController.h"
-#import "MXStudioViewController.h"
+#import "MXAITab.h"
 #import "MXDreamUI.h"
 #import "MXKeyFlow.h"
 #import "MXLibraryTab.h"
 #import "MXListeningTab.h"
 #import "MXPrefs.h"
+#import "MXStudioViewController.h"
 #import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUAIClient.h"
 #import "../AIPlaylist/YTMUListenLog.h"
@@ -20,6 +21,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
 @property (nonatomic) YTMUAccountTab tab;
 @property (nonatomic, strong) MXListeningTab *listening;
 @property (nonatomic, strong) MXLibraryTab *library;
+@property (nonatomic, strong) MXAITab *ai;
 @property (nonatomic) NSUInteger realListens;
 // The header: your picture, the summary and the tabs. Made once.
 @property (nonatomic, strong) UIView *header;
@@ -42,6 +44,13 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
     return nav;
 }
 
++ (instancetype)pageOn:(NSInteger)tab {
+    sLastTab = (YTMUAccountTab)tab;
+    MXSettingsController *page = [MXSettingsController new];
+    page.fromStudio = YES; // it leads back
+    return page;
+}
+
 - (NSString *)title { return @"Your Musicx"; }
 
 - (void)viewDidLoad {
@@ -50,6 +59,7 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
     __weak typeof(self) weakSelf = self;
     self.listening.changed = ^{ if (weakSelf.tab == YTMUAccountTabListening) [weakSelf rebuild]; };
     self.library = [[MXLibraryTab alloc] initWithPage:self];
+    self.ai = [[MXAITab alloc] initWithPage:self];
     self.header = [self buildHeader];
     [super viewDidLoad];
 
@@ -97,11 +107,9 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
     [self showSummary];
     [self styleChips];
     [self.stack addArrangedSubview:self.header];
-    YTMUAccountHas has = self.listening.has | ([YTMUAIClient geminiKey].length ? YTMUAccountHasGeminiKey : 0);
-    for (NSNumber *section in YTMUAccountSections(self.tab, has)) {
+    for (NSNumber *section in YTMUAccountSections(self.tab, self.listening.has)) {
         switch ((YTMUAccountSection)section.integerValue) {
-            case YTMUAccountSectionAI: [self fillAI]; break;
-            case YTMUAccountSectionKeyHelp: [self fillKeyHelp]; break;
+            case YTMUAccountSectionAI: [self.ai fill:self.stack]; break;
             case YTMUAccountSectionLibrary: [self.library fill:self.stack]; break;
             case YTMUAccountSectionPlayback: [self fillPlayback]; break;
             case YTMUAccountSectionHome: [self fillHome]; break;
@@ -266,90 +274,6 @@ static YTMUAccountTab sLastTab = YTMUAccountTabListening; // the tab last looked
 }
 
 - (void)head:(NSString *)title { [self.stack addArrangedSubview:MXSectionHead(title, nil, nil)]; }
-
-#pragma mark - AI
-
-- (void)fillAI {
-    NSString *provider = [YTMUAIClient provider];
-    __weak typeof(self) weakSelf = self;
-    [self head:@"Which AI?"];
-    // The model the key really uses, by its name.
-    [self line:@"cpu" title:@"AI to use" note:[provider isEqualToString:YTMUAIProviderDevice] ? @"Phone only" : [YTMUAIClient modelName] tap:^{ [weakSelf pickProvider]; }];
-    if ([provider isEqualToString:YTMUAIProviderClaude] && [YTMUAIClient isConfigured]) {
-        NSString *model = nil;
-        for (NSDictionary *m in [YTMUAIClient availableModels]) if ([m[@"id"] isEqualToString:[YTMUAIClient model]]) model = m[@"title"];
-        [self line:@"slider.horizontal.3" title:@"Claude model" note:model tap:^{ [weakSelf pickModel]; }];
-    }
-    NSString *why = [YTMUAIClient whyNotWorking];
-    if ([YTMUAIClient isConfigured] && why) [self say:why color:[UIColor systemOrangeColor]];
-    if (![YTMUAIClient isConfigured]) {
-        [self say:@"Needed for good results: a free Gemini key lets Musicx AI understand requests the way you'd say them, and know your songs. Without one, your phone reads requests alone."
-            color:MXDream.secondaryText];
-    } else {
-        NSString *reader = [YTMUAIClient modelName], *describer = [YTMUAIClient bulkModelName];
-        NSString *who = [reader isEqualToString:describer]
-            ? [NSString stringWithFormat:@"%@ reads your requests and describes songs.", reader]
-            : [NSString stringWithFormat:@"%@ reads your requests and %@ describes songs.", reader, describer];
-        NSString *gemini = [provider isEqualToString:YTMUAIProviderGemini]
-            ? @" Each Gemini model has a small free daily limit; when one runs out, the next takes over. On Gemini's free tier, Google may use what's sent to improve its products."
-            : @"";
-        [self say:[NSString stringWithFormat:@"%@ Songs are always picked from your music and YouTube Music, so nothing is made up.%@", who, gemini] color:MXDream.secondaryText];
-    }
-    [self head:@"Keys"];
-    [self keyLine:@"Gemini key (free)" provider:YTMUAIProviderGemini saved:[YTMUAIClient geminiKey].length > 0];
-    [self keyLine:@"Claude key (paid)" provider:YTMUAIProviderClaude saved:[YTMUAIClient claudeKey].length > 0];
-}
-
-// Checking, not working, added or not.
-- (void)keyLine:(NSString *)title provider:(NSString *)provider saved:(BOOL)saved {
-    BOOL checking = [[MXKeyFlow checkingProvider] isEqualToString:provider], broken = saved && [YTMUAIClient keyProblemFor:provider];
-    __weak typeof(self) weakSelf = self;
-    MXRow *row = [self line:@"key" title:title note:checking ? @"Checking…" : broken ? @"Not working" : saved ? @"Added" : @"Not added" tap:^{
-        if (![[MXKeyFlow checkingProvider] isEqualToString:provider]) [MXKeyFlow askForKey:provider from:weakSelf text:nil];
-    }];
-    if (checking) {
-        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-        [spinner startAnimating];
-        row.end = spinner;
-    } else if (broken) {
-        row.noteLabel.textColor = [UIColor systemOrangeColor];
-    }
-}
-
-- (void)fillKeyHelp {
-    [self head:@"How to get a free key"];
-    [self line:@"safari" title:@"Get a free Gemini key" note:@"aistudio.google.com" tap:^{ [MXKeyFlow openKeyPage]; }];
-    [self say:@"Sign in with a Google account, tap Get API key and copy it. No card needed. Then tap Gemini key above and paste it. The key stays in this phone's Keychain." color:MXDream.secondaryText];
-}
-
-- (void)pickProvider {
-    MXSheet *sheet = [[MXSheet alloc] initWithTitle:@"Which AI?" text:@"The AI only reads your request and describes songs. Picking and ordering songs always happens on your phone."];
-    NSString *current = [YTMUAIClient provider];
-    __weak typeof(self) weakSelf = self;
-    for (NSArray *o in @[@[YTMUAIProviderGemini, @"Gemini", @"Free, with a key from Google", @"sparkles"],
-                         @[YTMUAIProviderClaude, @"Claude", @"Paid, with your own key", @"text.bubble"],
-                         @[YTMUAIProviderDevice, @"Phone only", @"Private. Understands less", @"iphone"]]) {
-        NSString *provider = o[0];
-        [sheet choose:o[1] note:o[2] symbol:o[3] chosen:[current isEqualToString:provider] then:^{
-            BOOL needsKey = ([provider isEqualToString:YTMUAIProviderGemini] && ![YTMUAIClient geminiKey].length) ||
-                            ([provider isEqualToString:YTMUAIProviderClaude] && ![YTMUAIClient claudeKey].length);
-            if (needsKey) [MXKeyFlow askForKey:provider from:weakSelf text:nil];
-            else { [YTMUAIClient setProvider:provider]; [weakSelf rebuild]; }
-        }];
-    }
-    [sheet showFrom:self];
-}
-
-- (void)pickModel {
-    MXSheet *sheet = [[MXSheet alloc] initWithTitle:@"Claude model" text:nil];
-    __weak typeof(self) weakSelf = self;
-    for (NSDictionary *m in [YTMUAIClient availableModels])
-        [sheet choose:m[@"title"] note:nil symbol:@"text.bubble" chosen:[m[@"id"] isEqualToString:[YTMUAIClient model]] then:^{
-            [YTMUAIClient setModel:m[@"id"]];
-            [weakSelf rebuild];
-        }];
-    [sheet showFrom:self];
-}
 
 #pragma mark - Settings
 

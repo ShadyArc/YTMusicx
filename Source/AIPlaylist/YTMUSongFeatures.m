@@ -619,7 +619,7 @@ static NSString *RecordingOf(YTMUTrack *t) {
 }
 
 - (void)labelWithAI:(NSArray<YTMUTrack *> *)tracks progress:(void (^)(NSUInteger, NSUInteger))progress shouldStop:(BOOL (^)(void))shouldStop {
-    if (![YTMUAIClient isConfigured]) return;
+    if (![YTMUAIClient describesSongs]) return;
     NSMutableArray<YTMUSongFeatures *> *todo = [NSMutableArray array];
     for (YTMUSongFeatures *f in [self baseFeaturesFor:tracks]) if (!f.aiDone) [todo addObject:f];
     if (!todo.count) return;

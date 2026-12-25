@@ -62,9 +62,13 @@ typedef NS_ENUM(NSInteger, YTMUNeverKind) { YTMUNeverArtist, YTMUNeverSong, YTMU
 // "no Christmas songs", "sped-up versions", "Hindi". nil when that's done, else why it can't be.
 - (NSString *)neverPlay:(NSString *)words;
 - (void)allow:(YTMUNever *)never;
+- (void)putBack:(YTMUNever *)never; // one allowed again, as it was
 
 // For the engine: the request with what's never to be played ruled out, but for what it asks for itself.
 - (YTMUVibeQuery *)followedBy:(YTMUVibeQuery *)query;
+// What `read` rules out, added to `q`, but for what was asked for by name. Also for the rules they set (YTMURules).
++ (void)rule:(YTMUVibeQuery *)read outOf:(YTMUVibeQuery *)q asked:(YTMUVibeQuery *)query;
++ (NSArray<NSString *> *)checkable:(NSArray<NSString *> *)terms;     // without those that are only a piece of a sentence
 - (NSSet<NSString *> *)songsLeftOut:(NSString *)prompt;             // ids and recordings (YTMUSongCopies)
 - (NSSet<NSString *> *)artistsAt:(YTMULeaning)leaning;              // normalized names
 - (YTMUTasteLean *)leanFor:(YTMUVibeQuery *)query in:(YTMUDayPart)part;

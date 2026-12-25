@@ -107,6 +107,9 @@ Studio website shows usage, and limits are per Google project, not per key.
 - **B.** A "See usage on Google" button that opens AI Studio's usage page.
 - Or both.
 
+Built with section 14, part 3 (2026-12-25): the AI tab says how many requests it had today, and the
+Gemini key's sheet opens Google's usage page. It doesn't estimate how many are left.
+
 ## 5. Look into 429 errors (to check)
 
 The owner's AI Studio page showed 429 Too Many Requests on a week with only 31
@@ -625,6 +628,17 @@ Four parts, in this order, each pushed when its checks pass.
      again after.
    - The old "Your library" screen and the facts only it showed are gone.
    - **To check on a phone:** all the new pages, and the title that appears in the bar on scrolling.
-3. **Ask box and AI:** questions and changes in plain words with undo, rules to always remember,
-   the owner's own words, Try it, requests used today.
+3. **Ask box and AI (built 2026-12-25, not yet seen on a phone).**
+   - `YTMUAsk` answers questions and makes changes from plain words, several at once, each with its
+     own undo. What can't be taken back is asked first. `MXAskHands` is what it can do in the app;
+     `MXAskPage` is the page and the box on every other one.
+   - `YTMURules` keeps the rules to always remember and the owner's own words, per account. A rule is
+     only taken when it is understood; a request that says otherwise goes before it.
+   - `YTMUReading` is what Try it shows. `-[YTMUVibeQuery points]` is a request as short pieces, and
+     can serve the chips of section 13.
+   - A key added only for "when it can't answer" doesn't become the AI in use.
+   - Talking over a page (`MXTalkOver`) is now one thing, shared with changing a playlist.
+   - Not understood yet, and said so: "is this song Tamil", "play the song I played most this week",
+     "which songs did I add last month".
+   - **To check on a phone:** all of the new pages, the keyboard and the microphone on them.
 4. **Settings:** how songs change, defaults for new playlists, colour, backup, space used.

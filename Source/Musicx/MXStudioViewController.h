@@ -15,6 +15,8 @@
 // (making a new one asks first).
 // Makes the playlist of a tile or a line: back in the studio the page was opened from, else in one over it.
 + (void)make:(YTMUStart *)start from:(UIViewController *)page;
+// The same from words, as if they were typed there.
++ (void)makeFor:(NSString *)request from:(UIViewController *)page;
 // Plays the song at index in YouTube Music's own player, with the songs after it queued.
 + (void)play:(NSArray<YTMUTrack *> *)songs at:(NSUInteger)index from:(UIViewController *)page;
 @end

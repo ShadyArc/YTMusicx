@@ -1,4 +1,6 @@
 #import "MXPage.h"
+#import <objc/runtime.h>
+#import "MXAskPage.h"
 #import "MXDreamUI.h"
 #import "../AIPlaylist/YTMUAccountPage.h"
 
@@ -144,9 +146,7 @@ static BOOL LetsGo(UIView *view) { return ![view isKindOfClass:[UISwitch class]]
 - (BOOL)touchesShouldCancelInContentView:(UIView *)view { return LetsGo(view); }
 @end
 
-@implementation MXPage {
-    MXScrollView *_scroll;
-}
+@implementation MXPage
 
 - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
 
@@ -173,6 +173,7 @@ static BOOL LetsGo(UIView *view) { return ![view isKindOfClass:[UISwitch class]]
         [_stack.widthAnchor constraintLessThanOrEqualToConstant:640], // on an iPad a page doesn't stretch
         wide,
     ]];
+    if (self.asks) [MXAskBar addTo:self];
     MXStyleBar(self);
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(colourChanged) name:MXThemeDidChangeNotification object:nil];
     [self fill];
@@ -187,6 +188,7 @@ static BOOL LetsGo(UIView *view) { return ![view isKindOfClass:[UISwitch class]]
 
 - (void)fill {}
 - (BOOL)titled { return NO; }
+- (BOOL)asks { return YES; }
 
 - (void)rebuild {
     if (!self.isViewLoaded) return;
@@ -331,6 +333,22 @@ MXTap *MXDots(NSString *what, void (^tapped)(void)) {
     dots.accessibilityLabel = [@"More for " stringByAppendingString:what ?: @""];
     dots.onTap = tapped;
     return dots;
+}
+
+@interface MXTapped : NSObject
+@property (nonatomic, copy) void (^block)(void);
+@end
+@implementation MXTapped
+- (void)go { if (self.block) self.block(); }
+@end
+
+UIControl *MXButton(NSString *title, NSString *symbol, BOOL main, CGFloat height, void (^tapped)(void)) {
+    UIControl *b = main ? [[MXGradientButton alloc] initWithTitle:title symbol:symbol height:height] : [[MXGlassButton alloc] initWithTitle:title symbol:symbol height:height];
+    MXTapped *t = [MXTapped new];
+    t.block = tapped;
+    objc_setAssociatedObject(b, @selector(go), t, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [b addTarget:t action:@selector(go) forControlEvents:UIControlEventTouchUpInside];
+    return b;
 }
 
 UISwitch *MXSwitch(BOOL on, id target, SEL action) {
@@ -709,6 +727,19 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action) {
     UIPanGestureRecognizer *pull = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pulled:)];
     pull.cancelsTouchesInView = YES;
     [_panel addGestureRecognizer:pull];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillChangeFrameNotification object:nil];
+}
+
+- (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
+
+// What's in it stays above the keyboard.
+- (void)keyboardMoves:(NSNotification *)n {
+    CGRect board = [self.view convertRect:[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];
+    CGFloat under = self.view.safeAreaInsets.bottom - self.additionalSafeAreaInsets.bottom;
+    CGFloat over = MAX(0, CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(board) - under);
+    self.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, over, 0);
+    [UIView animateWithDuration:[n.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue] ?: 0.25 delay:0
+                        options:[n.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16 animations:^{ [self.view layoutIfNeeded]; } completion:nil];
 }
 
 - (void)viewDidAppear:(BOOL)animated {

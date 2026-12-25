@@ -20,7 +20,7 @@ static NSString *const YTMUAIModelDidChangeNotification = @"YTMUAIModelDidChange
 + (NSString *)provider;                 // YTMUAIProvider*
 + (void)setProvider:(NSString *)provider;
 + (BOOL)isConfigured;                   // a provider with a key is active
-+ (NSString *)providerName;             // "Gemini", "Claude" or "your phone"
++ (NSString *)providerName;             // the one that answers: "Gemini", "Claude" or "your phone"
 // The model that reads requests, e.g. "Gemini 4 Hydrogen" or "Claude Opus 5.5".
 // On Gemini it's the best model the key can use (from Google's own list:
 // Hydrogen, then the newest Flash, then Flash-Lite) whose free limit isn't used
@@ -42,6 +42,24 @@ static NSString *const YTMUAIModelDidChangeNotification = @"YTMUAIModelDidChange
 // Why a provider's saved key doesn't work, from the last time it was used
 // (invalid, expired, refused, out of credit); nil when it works.
 + (NSString *)keyProblemFor:(NSString *)provider;
+
+// When the active one can't answer (its free limit is used up, it's overloaded, its key is refused):
+// the phone does it alone, or with this on the other one is asked, if it has a key.
++ (BOOL)otherTakesOver;                 // off unless they choose it
++ (void)setOtherTakesOver:(BOOL)on;
++ (NSString *)standIn;                  // the provider answering for the active one right now; nil when it answers itself
+
+// Requests a provider answered today, counted on this phone. For Gemini a day ends when its free
+// limit starts over (midnight in California).
++ (NSInteger)requestsTodayFor:(NSString *)provider;
+
+// What the AI may do besides reading requests; both on unless they say no.
++ (BOOL)mayDescribeSongs;               // sends titles and artists
++ (void)setMayDescribeSongs:(BOOL)on;
++ (BOOL)mayNamePlaylists;               // sends some of the playlist's songs
++ (void)setMayNamePlaylists:(BOOL)on;
++ (BOOL)describesSongs;                 // an AI is set up, and it may
++ (BOOL)namesPlaylists;
 
 // Checks a key with Google or Anthropic before it's saved: that it's valid and
 // can really be used. Blocking: run off the main thread. Returns the models

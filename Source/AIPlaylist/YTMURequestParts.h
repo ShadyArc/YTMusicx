@@ -19,6 +19,8 @@ typedef NS_ENUM(NSInteger, YTMUPhraseSays) { YTMUPhraseSaysNothing, YTMUPhraseSa
 @property (nonatomic) NSInteger minutes;    // the length asked for, 0 = none
 @property (nonatomic) NSInteger count;      // from parts with numbers ("10 tamil songs and 5 english songs"), 0 = none
 @property (nonatomic) NSInteger perArtist;  // most songs by one artist, 0 = not said
+@property (nonatomic) NSInteger maxSeconds, minSeconds; // how long each song may be, 0 = not said
+@property (nonatomic) BOOL startKnown;      // "start with a song I know"
 @property (nonatomic, copy) NSString *popularity;           // "hits", "hidden" or ""
 @property (nonatomic, copy) NSArray<NSString *> *themes;    // what the songs are about
 @property (nonatomic, copy) NSArray<NSString *> *notThemes; // "no songs about breakups"
@@ -36,4 +38,8 @@ typedef NS_ENUM(NSInteger, YTMUPhraseSays) { YTMUPhraseSaysNothing, YTMUPhraseSa
 
 // "2 hours", "an hour and a half" -> minutes; 0 when no length is given.
 + (NSInteger)minutesIn:(NSString *)text;
+
+// "No songs over 6 minutes": the longest and shortest each may be, in seconds, taken out of the text.
+// NO, and neither set, when it says neither.
++ (BOOL)eachIn:(NSMutableString *)text most:(NSInteger *)most least:(NSInteger *)least;
 @end
