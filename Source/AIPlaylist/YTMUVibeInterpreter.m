@@ -405,7 +405,9 @@ static BOOL ApplyClean(YTMUVibeQuery *q, NSString *t) {
 static BOOL ApplyArc(YTMUVibeQuery *q, NSString *t) {
     if (Matches(t, @"\\bbuild(?:s|ing)?\\s+up\\b|\\bcrescendo\\b|\\b(?<!to )(?<!me )(?<!us )get(?:s|ting)?\\s+(?:more\\s+)?(?:hyped|hyper|faster|louder|more\\s+intense|crazier)\\b|\\bramps?\\s+(?:it\\s+)?up\\b|\\b(?:slowly|gradually)\\s+(?:faster|build\\w*|speed\\w*|pick\\w*)")) q.arc = @"build";
     else if (Matches(t, @"\\bwinds\\s+down\\b|\\bcools\\s+(?:down|off)\\b|\\bcomes\\s+down\\b|\\bgets?\\s+(?:calmer|slower|softer|quieter|sleepier)\\b|\\b(?:slowly|gradually)\\s+(?:calm\\w*|slow\\w*|wind\\w*|fad\\w*)")) q.arc = @"winddown";
-    else if (Matches(t, @"\\bslow\\s+start\\b|\\b(?:with|has|have|and)\\s+a\\s+peak\\b|\\bjourney\\s+(?:through|from|of)\\b|\\bstory\\s+arc\\b|\\brise\\s+and\\s+fall\\b")) q.arc = @"peak";
+    else if (Matches(t, @"\\b(?:come|comes|coming|go|goes|energy|mix|moves?|flows?|music|playlist)\\s+in\\s+waves\\b|\\b(?:goes|go|going|moves?)\\s+up\\s+and\\s+down\\b|(?<!about )(?<!with )(?<!my )\\bups\\s+and\\s+downs\\b(?!\\s+(?:of|in)\\s+(?:life|love|my))")) q.arc = @"waves";
+    else if (Matches(t, @"\\bpeak(?:s|ing)?\\s+(?:(?:in|at|near|around)\\s+the\\s+(?:middle|cent(?:er|re))|half\\s?way|mid\\s?way)|\\b(?:wildest|craziest|loudest|biggest|hardest|fastest|highest|big|wild|crazy|loud|(?:most\\s+)?intense|high)\\s+in\\s+the\\s+middle\\b"
+                        @"|\\bslow\\s+start\\b|\\b(?:with|has|have|and)\\s+a\\s+peak\\b|\\bjourney\\s+(?:through|from|of)\\b|\\bstory\\s+arc\\b|\\brise\\s+and\\s+fall\\b")) q.arc = @"peak";
     else return NO;
     return YES;
 }
@@ -1649,7 +1651,7 @@ static NSDictionary *QuerySchema(void) {
                             @"artists": strs, @"exclude_artists": strs, @"languages": strs, @"exclude_languages": strs,
                             @"vocals": vocals,
                             @"year_from": intg, @"year_to": intg, @"allow_explicit": @{@"type": @"boolean"}, @"count": intg,
-                            @"arc": @{@"type": @"string", @"enum": @[@"steady", @"build", @"peak", @"winddown"]},
+                            @"arc": @{@"type": @"string", @"enum": @[@"steady", @"build", @"peak", @"winddown", @"waves"]},
                             @"seeds": strs, @"similar_artists": strs, @"favorites": yes,
                             @"styles": strs, @"minutes": intg, @"per_artist": intg, @"popularity": popularity, @"themes": strs, @"forgotten": yes,
                             @"versions": strs, @"only_that": yes, @"max_seconds": intg, @"min_seconds": intg, @"start_known": yes, @"shares": parts, @"stages": parts};
@@ -1688,7 +1690,7 @@ static NSString *const kInterpretPrompt =
     @"\"90s and 2000s\" is 1990 to 2009, \"since 2015\" is 2015 to 0); 0 when it names none.\n"
     @"- vocals: female, male or instrumental only when the request says so; otherwise any.\n"
     @"- allow_explicit: false only if asked for clean music.\n"
-    @"- arc: steady, build, peak (slow start, peak, cool down) or winddown.\n"
+    @"- arc: steady, build, peak (slow start, peak, cool down), winddown or waves (up and down a few times).\n"
     @"- favorites: true when the user wants their own favourite or most played songs, however they say it (\"my top songs\", "
     @"\"my favs\", \"what I play most\", \"my bangers\", \"stuff I keep coming back to\"); the app ranks those by how much they listen. "
     @"False for the best or top songs of a genre, an era or the charts (\"top 10 hits of 2012\").\n"

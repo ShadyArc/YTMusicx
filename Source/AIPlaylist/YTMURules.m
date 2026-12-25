@@ -305,6 +305,40 @@ static NSString *Pattern(NSString *word) {
     return q;
 }
 
+- (YTMUVibeQuery *)read:(NSString *)request sources:(NSUInteger)sources {
+    NSString *meant = [self meant:request] ?: @"";
+    YTMUVibeQuery *q = [YTMUVibeInterpreter localInterpret:meant sources:sources];
+    [YTMUVibeInterpreter applyKnownArtistsTo:q];
+    if (![meant isEqualToString:request ?: @""]) q.typed = request;
+    [self.usual fill:q];
+    return q;
+}
+
+- (YTMUVibeQuery *)interpret:(NSString *)request byHand:(YTMUByHand *)hand sources:(NSUInteger)sources usedAI:(BOOL *)usedAI {
+    if (!hand.any) return [self interpret:request sources:sources usedAI:usedAI];
+    if (usedAI) *usedAI = NO;
+    NSString *words = [hand wordsOf:[self meant:request] ?: @""];
+    YTMUVibeQuery *q = words.length ? [YTMUVibeInterpreter interpret:words sources:sources usedAI:usedAI] : [YTMUVibeInterpreter localInterpret:@"" sources:sources];
+    q.typed = request;
+    [self.usual fill:q];
+    return q;
+}
+
+- (YTMUVibeQuery *)settle:(YTMUVibeQuery *)query byHand:(YTMUByHand *)hand sources:(NSUInteger)sources {
+    if (!hand.any) return query;
+    YTMUVibeQuery *q = [hand over:query];
+    if (query.newAsked && !q.newAsked) { // the words brought songs from everywhere in: back to what they picked
+        q.sources = sources;
+        q.discovery = sources & YTMULibrarySourceEverywhere ? self.usual.newShare : 0;
+    }
+    if (!q.said.length) { // only chips: those are what they said
+        NSMutableArray *all = [NSMutableArray array];
+        for (YTMUChip *c in [YTMUChips in:q usual:self.usual.songs]) [all addObject:all.count ? [[c.text substringToIndex:1].lowercaseString stringByAppendingString:[c.text substringFromIndex:1]] : c.text];
+        q.typed = [all componentsJoinedByString:@", "];
+    }
+    return q;
+}
+
 #pragma mark - For the engine
 
 static BOOL Says(YTMUVibeQuery *q, NSString *word) {

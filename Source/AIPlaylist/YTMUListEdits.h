@@ -19,6 +19,7 @@ typedef NS_ENUM(NSInteger, YTMUEditAct) {
 // Which songs of the list are meant.
 @interface YTMUSongPick : NSObject
 @property (nonatomic, copy) NSIndexSet *places;           // by number or name, from 0
+@property (nonatomic) BOOL pointed;                       // each of those was tapped: also the locked ones are meant
 @property (nonatomic, copy) NSDictionary *like;           // what they're like: settings under YTMUVibeQuery's partKeys, "new"/"known", and
                                                           // "explicit" (yes/no), "longer"/"shorter" (seconds)
 @property (nonatomic, copy) NSString *most;               // the songs with the most of something: "slow", "fast", "sad"… (the orders of YTMUListEdit)

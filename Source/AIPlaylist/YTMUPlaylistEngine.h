@@ -3,6 +3,7 @@
 #import "YTMUSongFeatures.h"
 #import "YTMUVibeQuery.h"
 #import "YTMUVibeInterpreter.h"
+#import "YTMUListEdits.h"
 
 // What is happening and how far along it is, for someone waiting. fraction is
 // 0...1 of the engine's own work. Called on a background thread.
@@ -17,6 +18,19 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 @property (nonatomic, copy) NSString *why; // one short line: why it was picked
 @property (nonatomic) BOOL held;        // locked: changes to the whole playlist leave it in
 - (NSString *)label;                    // "Title — Artist"
+@end
+
+// The list as it was after one change.
+@interface YTMUListVersion : NSObject
+@property (nonatomic, copy, readonly) NSString *text;   // "Swapped 3 songs"
+@property (nonatomic, strong, readonly) NSDate *date;
+@property (nonatomic, readonly) NSUInteger songs;
+@end
+
+// Songs of the list that go together.
+@interface YTMUListSection : NSObject
+@property (nonatomic, copy, readonly) NSString *title;  // "Warm-up"
+@property (nonatomic, readonly) NSRange range;
 @end
 
 // Picks real songs for a YTMUVibeQuery:
@@ -78,6 +92,31 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 - (NSArray<YTMUPlaylistItem *> *)swapItemAt:(NSUInteger)index in:(NSArray<YTMUPlaylistItem *> *)items;
 // A song the user took out: it won't come back in this playlist.
 - (void)dropItem:(YTMUPlaylistItem *)item;
+
+// Done with a finger. Each is a change of its own, to undo; those with `summary` say what they did, or why
+// nothing changed (`changed`). All are blocking; the ones with `progress` may ask YouTube Music.
+// Move (to the top), Lock, Unlock, Swap or Remove for the songs that are ticked, also the locked ones.
+- (NSArray<YTMUPlaylistItem *> *)do:(YTMUEditAct)act with:(NSIndexSet *)places in:(NSArray<YTMUPlaylistItem *> *)items summary:(NSString **)summary progress:(YTMUProgress)progress;
+- (NSArray<YTMUPlaylistItem *> *)remake:(NSArray<YTMUPlaylistItem *> *)items summary:(NSString **)summary progress:(YTMUProgress)progress; // all but the locked ones
+- (NSArray<YTMUPlaylistItem *> *)othersFor:(NSUInteger)index in:(NSArray<YTMUPlaylistItem *> *)items count:(NSUInteger)n progress:(YTMUProgress)progress; // for one place, by different artists; nothing changes yet
+- (NSArray<YTMUPlaylistItem *> *)choose:(YTMUPlaylistItem *)item at:(NSUInteger)index in:(NSArray<YTMUPlaylistItem *> *)items; // one of those
+- (NSArray<YTMUPlaylistItem *> *)fitting:(NSUInteger)n for:(NSArray<YTMUPlaylistItem *> *)items progress:(YTMUProgress)progress; // that could be added
+- (NSArray<YTMUPlaylistItem *> *)add:(NSArray<YTMUTrack *> *)songs to:(NSArray<YTMUPlaylistItem *> *)items at:(NSInteger)index progress:(YTMUProgress)progress; // -1: where each fits best; nil when they're all in it
+- (NSArray<YTMUPlaylistItem *> *)move:(NSUInteger)from to:(NSUInteger)to in:(NSArray<YTMUPlaylistItem *> *)items;
+- (NSArray<YTMUPlaylistItem *> *)pin:(NSUInteger)index first:(BOOL)first in:(NSArray<YTMUPlaylistItem *> *)items; // starts, or ends, with it
+- (NSArray<YTMUPlaylistItem *> *)flow:(NSString *)arc in:(NSArray<YTMUPlaylistItem *> *)items; // the same songs, in another order
+- (NSArray<YTMUPlaylistItem *> *)change:(YTMUVibeQuery *)query in:(NSArray<YTMUPlaylistItem *> *)items as:(NSString *)what summary:(NSString **)summary progress:(YTMUProgress)progress; // what they asked for is changed
+- (NSArray<YTMUPlaylistItem *> *)without:(YTMUPlaylistItem *)item in:(NSArray<YTMUPlaylistItem *> *)items summary:(NSString **)summary progress:(YTMUProgress)progress; // its artist
+- (NSArray<YTMUPlaylistItem *> *)moreLike:(YTMUPlaylistItem *)item in:(NSArray<YTMUPlaylistItem *> *)items summary:(NSString **)summary progress:(YTMUProgress)progress;
+- (NSArray<YTMUPlaylistItem *> *)lessLike:(YTMUPlaylistItem *)item in:(NSArray<YTMUPlaylistItem *> *)items summary:(NSString **)summary progress:(YTMUProgress)progress;
+
+// Every version up to this one, the newest first; and back to the one so many changes ago.
+- (NSArray<YTMUListVersion *> *)versions:(NSArray<YTMUPlaylistItem *> *)items;
+- (NSArray<YTMUPlaylistItem *> *)back:(NSUInteger)changes from:(NSArray<YTMUPlaylistItem *> *)items;
+
+// "Warm-up", "Peak" and "Cool-down" when the list goes that way; else one section of everything.
+- (NSArray<YTMUListSection *> *)sectionsOf:(NSArray<YTMUPlaylistItem *> *)items;
+- (NSTimeInterval)secondsOfAll:(NSArray<YTMUPlaylistItem *> *)items;
 
 // How many of the changes from song to song in the list can likely be mixes, beat to beat.
 + (NSUInteger)mixesIn:(NSArray<YTMUPlaylistItem *> *)items;

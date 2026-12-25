@@ -3,6 +3,7 @@
 #import "YTMUSongFeatures.h"
 #import "YTMUUsual.h"
 #import "YTMUVibeQuery.h"
+#import "YTMUChips.h"
 
 // What someone wants remembered for every new playlist ("no songs over 6 minutes"), and what their own
 // words mean ("when I say gym, I mean fast kuthu"). One per account (rules.json). A request always wins:
@@ -42,6 +43,12 @@
 - (NSString *)changed:(NSString *)change; // the same for a change to a list
 // Reads a request with their words in mind (YTMUVibeInterpreter). `said` is still what they typed.
 - (YTMUVibeQuery *)interpret:(NSString *)request sources:(NSUInteger)sources usedAI:(BOOL *)usedAI;
+// While they type: the phone alone, at once.
+- (YTMUVibeQuery *)read:(NSString *)request sources:(NSUInteger)sources;
+// With chips changed by hand (YTMUChips): the words of what they took out aren't read. What they chose goes on
+// top with settle:, once their library is in and artists are known.
+- (YTMUVibeQuery *)interpret:(NSString *)request byHand:(YTMUByHand *)hand sources:(NSUInteger)sources usedAI:(BOOL *)usedAI;
+- (YTMUVibeQuery *)settle:(YTMUVibeQuery *)query byHand:(YTMUByHand *)hand sources:(NSUInteger)sources;
 
 // For the engine: the request with the rules that apply to it, and what the leaning ones ("more women
 // singing") add to the score of a song, -0.3 to 0.3.

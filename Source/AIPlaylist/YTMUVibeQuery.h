@@ -4,6 +4,7 @@
 @interface YTMUPoint : NSObject
 @property (nonatomic, copy, readonly) NSString *kind; // length, count, artist, like, parts, feel, energy, speed, music, about, version, voice, years, language, known, limit, no, shape, theirs, new, word
 @property (nonatomic, copy, readonly) NSString *text;
+@property (nonatomic, copy, readonly) NSDictionary *without; // the settings (dictionaryValue) that make the request not say it
 + (instancetype)kind:(NSString *)kind text:(NSString *)text;
 @end
 
@@ -48,7 +49,7 @@
 @property (nonatomic) NSUInteger count;              // songs wanted, 1...100
 @property (nonatomic) BOOL countSaid;                // ...in the request, not just how many it usually is
 @property (nonatomic) NSInteger minutes;             // length asked for ("45 min"), 0 = by count
-@property (nonatomic, copy) NSString *arc;           // "steady", "build", "peak", "winddown"
+@property (nonatomic, copy) NSString *arc;           // "steady", "build", "peak", "winddown", "waves"
 @property (nonatomic) double discovery;              // share of songs from outside the library, 0...1 (only with YTMULibrarySourceEverywhere)
 @property (nonatomic) BOOL newAsked;                 // new songs were asked for in words: `discovery` is what's wanted, not just allowed
 @property (nonatomic) NSUInteger sources;            // YTMULibrarySource bits
