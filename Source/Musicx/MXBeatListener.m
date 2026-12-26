@@ -297,7 +297,10 @@ static uint32_t KindOf(CMAudioFormatDescriptionRef format) {
     if (again && before.seconds > h.seconds) return; // its player was faster
     NSString *took = [NSString stringWithFormat:@"%.1f s of it heard in %.1f s, %.1f s of that decoding", h.seconds, found - began, decoded - began];
     if (result > 0) {
+        double sounds = edge == MXSongStart && h.beats.first_bar > 0 ? start + h.beats.first_bar : 0;
         memset(&h.beats, 0, sizeof h.beats);
+        h.beats.first_bar = sounds;
+        h.beats.loud_bar = h.beats.early_bar = -1;
         Note([NSString stringWithFormat:@"%@: no beat to go by; %@", which, took]);
     } else {
         h.beats.start += start;

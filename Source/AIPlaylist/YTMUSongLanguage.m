@@ -34,6 +34,29 @@ NSString *YTMUScriptLanguage(NSString *text) {
     return code;
 }
 
+NSString *YTMULanguageNamed(NSString *title) {
+    static NSDictionary<NSString *, NSString *> *codes; static NSArray<NSRegularExpression *> *ways; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        codes = @{@"english": @"en", @"hindi": @"hi", @"spanish": @"es", @"french": @"fr", @"korean": @"ko", @"japanese": @"ja", @"punjabi": @"pa",
+                  @"tamil": @"ta", @"telugu": @"te", @"urdu": @"ur", @"arabic": @"ar", @"portuguese": @"pt", @"german": @"de", @"italian": @"it",
+                  @"turkish": @"tr", @"russian": @"ru", @"chinese": @"zh", @"mandarin": @"zh", @"bengali": @"bn", @"marathi": @"mr",
+                  @"indonesian": @"id", @"sinhala": @"si", @"sinhalese": @"si", @"malayalam": @"ml", @"kannada": @"kn", @"gujarati": @"gu"};
+        NSString *any = [codes.allKeys componentsJoinedByString:@"|"], *one = @"(version|ver\\.?|songs?|audio|video|cover|dubbed|original)";
+        NSMutableArray *all = [NSMutableArray array];
+        for (NSString *way in @[[NSString stringWithFormat:@"[\\(\\[|]\\s*(?:official\\s+|in\\s+)?(%@)(?:\\s+%@)*\\s*[\\)\\]|]", any, one],
+                                [NSString stringWithFormat:@"\\b(%@)\\s+(?:(?:video|film|movie|album|love|folk|pop|rap)\\s+)?(?:version|ver\\.|songs?)(?![\\p{L}])", any]]) {
+            NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:way options:NSRegularExpressionCaseInsensitive error:nil];
+            if (re) [all addObject:re];
+        }
+        ways = all;
+    });
+    for (NSRegularExpression *re in title.length ? ways : @[]) {
+        NSTextCheckingResult *m = [re firstMatchInString:title options:0 range:NSMakeRange(0, title.length)];
+        if (m) return codes[[title substringWithRange:[m rangeAtIndex:1]].lowercaseString];
+    }
+    return nil;
+}
+
 // Close enough for a song in one to be taken for the other.
 BOOL YTMULanguagesAlike(NSString *a, NSString *b) {
     for (NSString *alike in @[@"sv no da nb nn", @"es pt gl ca", @"id ms", @"cs sk", @"hr sr bs sl", @"de nl af"]) {
@@ -157,7 +180,7 @@ static NSString *ReallyIn(NSString *lyrics) {
     dispatch_once(&once, ^{ answers = [NSCache new]; answers.countLimit = 6000; });
     return Kept(answers, lyrics, ^NSString *{
         NSArray *words = WordsOf(lyrics);
-        return words.count < 20 ? nil : BestOf(SmallWords(), words, 7) ?: BestOf(SpokenWords(), words, 4);
+        return (words.count < 20 ? nil : BestOf(SmallWords(), words, 7)) ?: words.count < 12 ? nil : BestOf(SpokenWords(), words, 4);
     });
 }
 
@@ -173,7 +196,7 @@ static BOOL CanBe(NSString *said, NSString *lyrics) {
         if (small) { // it has hardly any of that language's words
             NSUInteger different = 0;
             double share = ShareOf(small[1], words, &different);
-            return words.count < 20 || (share >= [small[0] doubleValue] / 2 && different >= 4) ? @"yes" : nil;
+            return share >= [small[0] doubleValue] / 2 && different >= (words.count < 20 ? 2 : 4) ? @"yes" : nil;
         }
         // The others all have letters of their own: ş, ł, ä. Tamil and Sinhala in English letters have none.
         NSUInteger own = 0;
@@ -196,6 +219,8 @@ NSString *YTMUSongLanguageBy(YTMUSongFeatures *f, NSString *text, NSString *sear
     YTMULanguageSign unused, *sign = by ?: &unused;
     *sign = YTMULanguageSure;
     if (f.fixed[YTMUFixLanguage]) return Usual([f sungIn]); // they said so
+    NSString *named = YTMULanguageNamed(text);
+    if (named) return named;
     NSString *letters = YTMUScriptLanguage(text), *said = YTMUWordsLanguage(f), *known = f.aiKnown ? Usual(f.aiLanguage) : nil;
     BOOL inItsLetters = !f.lyrics.length || YTMUScriptLanguage(f.lyrics);
     // Letters of one language only settle it; for shared ones, whatever tells those languages apart does.

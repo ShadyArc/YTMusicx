@@ -38,6 +38,22 @@ double mx_fade_end(const float *db, int count);
 // level or comes up again, and a song that fades out as a whole doesn't stop first.
 double mx_echo_start(const float *db, int count);
 
+// How a song ends, all from the levels of its last minute; seconds into it, -1 where there's none.
+#define MX_END_SECONDS 20.0        // its silence and its fade are judged by this much of the end; when there's nothing but silence or hiss, by everything
+#define MX_HISS_DB -45.0
+#define MX_CLICK_SECONDS 3.0       // no more than this after MX_CLICK_GAP of silence (a click, one last hit) doesn't count
+#define MX_CLICK_GAP 8.0
+#define MX_HUSHED_DB 26.0          // next to silence: everything from there on is this far below its loud part...
+#define MX_HUSHED_FALL_DB 8.0      // ...or has gone quiet (MX_GONE_QUIET_DB) and falls this much more
+#define MX_HUSHED_SHORTEST 4.0     // ...for this long at least
+typedef struct {
+    double sound;                  // dead air from here on
+    double fade;                   // mx_fade_end
+    double echo;                   // mx_echo_start
+    double hushed;                 // next to nothing is left to hear from here on
+} mx_song_close;
+mx_song_close mx_song_close_find(const float *db, int count);
+
 // Seconds into the measured part where the sound starts, or -1 if there's none.
 double mx_sound_start(const float *db, int count);
 

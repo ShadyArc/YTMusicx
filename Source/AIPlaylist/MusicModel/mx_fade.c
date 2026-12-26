@@ -109,6 +109,54 @@ double mx_echo_start(const float *db, int count) {
     return stop * MX_LEVEL_WINDOW;
 }
 
+// Where next to nothing is left up to reading `last`.
+static double HushedFrom(const float *db, int last) {
+    const int second = (int)lround(1 / MX_LEVEL_WINDOW), waves = (int)lround(MX_ECHO_WAVES / MX_LEVEL_WINDOW);
+    const int shortest = (int)lround(MX_HUSHED_SHORTEST / MX_LEVEL_WINDOW);
+    double loud = LoudPart(db, last);
+    int still = last, going = last; // from there on all is that far down; gone quiet
+    while (still >= second && PowerLevel(db, still - second, still) < loud - MX_HUSHED_DB) still--;
+    while (going >= second && PowerLevel(db, going - second, going) < loud - MX_GONE_QUIET_DB) going--;
+    int from = still;
+    if (last - going >= shortest && PowerLevel(db, going, going + second) - PowerLevel(db, last - (last - going) / 3, last) >= MX_HUSHED_FALL_DB
+        && DiesAway(db, going, last, last - going >= 2 * waves ? waves : second)) from = going;
+    return last - from >= shortest && from >= second ? from * MX_LEVEL_WINDOW : -1;
+}
+
+mx_song_close mx_song_close_find(const float *db, int count) {
+    mx_song_close c = {-1, -1, -1, -1};
+    if (!db || count <= 0) return c;
+    int window = (int)lround(MX_END_SECONDS / MX_LEVEL_WINDOW), from = count > window ? count - window : 0;
+    c.sound = LoudPart(db + from, count - from) < MX_HISS_DB ? -1 : mx_sound_end(db + from, count - from);
+    if (c.sound >= 0) c.sound += from * MX_LEVEL_WINDOW;
+    else {
+        c.sound = mx_sound_end(db, count);
+        if (c.sound < 0) return c;
+        count = (int)lround(c.sound / MX_LEVEL_WINDOW);
+    }
+    // A click or one last hit long after the rest.
+    float quiet = LoudPart(db, count) - (float)MX_SILENCE_BELOW_LOUD_DB;
+    if (quiet > MX_SILENCE_CEIL_DB) quiet = (float)MX_SILENCE_CEIL_DB;
+    if (quiet < MX_SILENCE_FLOOR_DB) quiet = (float)MX_SILENCE_FLOOR_DB;
+    int last = (int)lround(c.sound / MX_LEVEL_WINDOW), gap = 0, most = (int)lround(MX_CLICK_SECONDS / MX_LEVEL_WINDOW);
+    for (int i = last - 1; i >= 0; i--) {
+        if (db[i] < quiet) { gap++; continue; }
+        if (gap * MX_LEVEL_WINDOW >= MX_CLICK_GAP) {
+            count = last = i + 1;
+            c.sound = last * MX_LEVEL_WINDOW;
+            break;
+        }
+        if (last - i > most) break;
+        gap = 0;
+    }
+    from = count > window ? count - window : 0;
+    c.fade = mx_fade_end(db + from, count - from);
+    if (c.fade >= 0) c.fade += from * MX_LEVEL_WINDOW;
+    c.echo = mx_echo_start(db, count);
+    c.hushed = HushedFrom(db, last);
+    return c;
+}
+
 double mx_sound_start(const float *db, int count) {
     if (!db) return -1;
     for (int i = 0; i < count; i++)

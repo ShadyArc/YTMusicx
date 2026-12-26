@@ -1,6 +1,7 @@
 #import "YTMUSongFeatures.h"
 #import "YTMUListenGate.h"
 #import "YTMUSongCopies.h"
+#import "YTMUSongName.h"
 #import "YTMUSongFixes.h"
 #import "YTMUSongLanguage.h"
 #import "YTMUSongAudio.h"
@@ -27,24 +28,20 @@ static NSString *PrimaryArtist(NSString *artistInfo) {
     return [first stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
 }
 
-// "Song Name (Official Video) [Remastered]" -> "Song Name"
+// "Song Name (Official Video) [Remastered]" -> "Song Name"; which language's version it is stays.
 static NSString *CleanTitle(NSString *title) {
-    NSString *t = title ?: @"";
-    t = [t stringByReplacingOccurrencesOfString:@"\\s*[\\(\\[][^\\)\\]]*(official|video|audio|lyric|remaster|visualizer|live|version|hd|4k)[^\\)\\]]*[\\)\\]]"
-                                     withString:@"" options:NSRegularExpressionSearch | NSCaseInsensitiveSearch range:NSMakeRange(0, t.length)];
+    static NSRegularExpression *groups; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        groups = [NSRegularExpression regularExpressionWithPattern:@"\\s*[\\(\\[][^\\)\\]]*\\b(official|videos?|audio|lyrics?|lyrical|remaster(ed)?|visuali[sz]er|live|version|hd|4k)\\b[^\\)\\]]*[\\)\\]]"
+                                                            options:NSRegularExpressionCaseInsensitive error:nil];
+    });
+    NSString *whole = title ?: @"", *t = whole;
+    for (NSTextCheckingResult *m in [groups matchesInString:t options:0 range:NSMakeRange(0, t.length)].reverseObjectEnumerator)
+        if (!YTMULanguageNamed([t substringWithRange:m.range])) t = [t stringByReplacingCharactersInRange:m.range withString:@""];
     NSRange feat = [t rangeOfString:@" (feat" options:NSCaseInsensitiveSearch];
     if (feat.location != NSNotFound) t = [t substringToIndex:feat.location];
-    return [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-}
-
-static NSString *Normalize(NSString *s) {
-    NSString *folded = [[s ?: @"" lowercaseString] stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:nil];
-    NSMutableString *out = [NSMutableString string];
-    [folded enumerateSubstringsInRange:NSMakeRange(0, folded.length) options:NSStringEnumerationByComposedCharacterSequences
-                            usingBlock:^(NSString *c, NSRange r, NSRange er, BOOL *stop) {
-        if ([c rangeOfCharacterFromSet:[NSCharacterSet alphanumericCharacterSet]].location != NSNotFound) [out appendString:c];
-    }];
-    return out;
+    t = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    return t.length ? t : whole;
 }
 
 // A title's decorations, joined (see YTMUSongCopies).
@@ -52,36 +49,10 @@ static NSString *Decorations(NSString *title, NSString *artist, NSString **base)
     return [YTMUSongCopies decorationsOf:title artist:artist base:base];
 }
 
-// The words in text that mean another recording of a song, in a fixed order:
-// "live", "remix", "live acoustic"… "" when there are none. "Remastered", "radio
-// edit", "feat." and the like are the same recording, or close enough.
-static NSString *VersionWords(NSString *text) {
-    static NSArray<NSArray *> *words; static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSMutableArray *w = [NSMutableArray array];
-        for (NSArray *pair in @[@[@"live", @"\\blive\\b"], @[@"remix", @"\\bremix"], @[@"acoustic", @"\\bacoustic\\b"],
-                                @[@"sped up", @"\\bspee?d[ -]?up\\b"], @[@"slowed", @"\\bslowed\\b"], @[@"nightcore", @"\\bnightcore\\b"],
-                                @[@"instrumental", @"\\binstrumental\\b"], @[@"karaoke", @"\\bkaraoke\\b"], @[@"cover", @"\\bcover\\b"],
-                                @[@"unplugged", @"\\bunplugged\\b"], @[@"demo", @"\\bdemo\\b"], @[@"reprise", @"\\breprise\\b"],
-                                @[@"orchestral", @"\\borchestra"], @[@"piano", @"\\bpiano\\b"], @[@"lofi", @"\\blo[ -]?fi\\b"],
-                                @[@"8d", @"\\b8d\\b"], @[@"a cappella", @"\\ba ?capp?ella\\b"]]) {
-            NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pair[1] options:NSRegularExpressionCaseInsensitive error:nil];
-            if (re) [w addObject:@[pair[0], re]];
-        }
-        words = w;
-    });
-    if (!text.length) return @"";
-    NSMutableArray<NSString *> *found = [NSMutableArray array];
-    for (NSArray *w in words)
-        if ([(NSRegularExpression *)w[1] firstMatchInString:text options:0 range:NSMakeRange(0, text.length)]) [found addObject:w[0]];
-    return [found componentsJoinedByString:@" "];
-}
-
 // Whether Deezer's length (seconds, a number) and the song's own (0 = unknown) are
-// too far apart to be the same recording: more than max(10 s, 8%).
-static BOOL LengthsDiffer(id deezerSeconds, NSUInteger seconds) {
-    NSInteger other = [deezerSeconds isKindOfClass:[NSNumber class]] ? [deezerSeconds integerValue] : 0;
-    return seconds && other > 0 && fabs((double)other - (double)seconds) > MAX(10.0, 0.08 * seconds);
+// too far apart to be the same recording.
+static BOOL LengthsDiffer(id theirs, NSUInteger seconds) {
+    return YTMULengthsDiffer([theirs isKindOfClass:[NSNumber class]] ? [theirs doubleValue] : 0, seconds);
 }
 
 static NSString *EncParam(NSString *s) {
@@ -149,58 +120,6 @@ static YTMUAnswer AnswerFor(NSInteger status) {
     return status == 429 || status >= 500 ? YTMUNoAnswer : YTMUAnswered;
 }
 static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer before a song is given up on
-
-// What a song can be called elsewhere: a title and who it's by. An upload often says both in its title, either way
-// round ("Artist - Song", "Song | Film | Artist"), and has a channel's name where the artist goes.
-@interface YTMUSongName : NSObject
-@property (nonatomic, copy) NSString *title;
-@property (nonatomic, copy) NSArray<NSString *> *artists;
-@property (nonatomic) BOOL split; // read out of the title: only a whole match counts
-@end
-@implementation YTMUSongName
-+ (instancetype)title:(NSString *)title artists:(NSArray<NSString *> *)artists split:(BOOL)split {
-    YTMUSongName *n = [self new];
-    n.title = title; n.artists = artists; n.split = split;
-    return n;
-}
-@end
-
-static NSArray<NSString *> *Pieces(NSString *text, NSArray<NSString *> *between) {
-    NSString *all = text ?: @"";
-    for (NSString *sep in between) all = [all stringByReplacingOccurrencesOfString:sep withString:@"\n" options:NSCaseInsensitiveSearch range:NSMakeRange(0, all.length)];
-    NSMutableArray<NSString *> *out = [NSMutableArray array];
-    for (NSString *p in [all componentsSeparatedByString:@"\n"]) {
-        NSString *piece = [p stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        if (piece.length) [out addObject:piece];
-    }
-    return out;
-}
-
-static NSArray<YTMUSongName *> *NamesOf(YTMUSongFeatures *f) {
-    NSMutableOrderedSet<NSString *> *artists = [NSMutableOrderedSet orderedSet];
-    if (f.artist.length) [artists addObject:f.artist];
-    [artists addObjectsFromArray:Pieces([f.credited componentsSeparatedByString:@" · "].firstObject, @[@", ", @" & ", @" feat. ", @" ft. ", @" and "])];
-    NSMutableArray<YTMUSongName *> *names = [NSMutableArray arrayWithObject:[YTMUSongName title:f.title ?: @"" artists:artists.array split:NO]];
-    NSArray<NSString *> *parts = Pieces(f.title, @[@" - ", @" – ", @" — ", @" | "]);
-    if (parts.count > 1) {
-        NSArray *rest = [parts subarrayWithRange:NSMakeRange(1, parts.count - 1)];
-        [names addObject:[YTMUSongName title:parts[1] artists:Pieces(parts[0], @[@", ", @" & ", @" feat. ", @" ft. "]) split:YES]];
-        [names addObject:[YTMUSongName title:parts[0] artists:rest split:YES]];
-    }
-    return names;
-}
-
-// Whether a song called that, by them, is this one.
-static BOOL IsNamed(YTMUSongName *name, NSString *title, NSString *artist) {
-    NSString *want = Normalize(name.title), *got = Normalize(CleanTitle(title)), *by = Normalize(artist);
-    if (!want.length || !got.length || !by.length) return NO;
-    if (name.split ? ![got isEqualToString:want] : !([got hasPrefix:want] || [want hasPrefix:got])) return NO;
-    for (NSString *a in name.artists) {
-        NSString *who = Normalize(a);
-        if (who.length && ([who isEqualToString:by] || (MIN(who.length, by.length) >= 3 && ([who containsString:by] || [by containsString:who])))) return YES;
-    }
-    return NO;
-}
 
 #pragma mark - YTMUSongFeatures
 
@@ -385,7 +304,7 @@ static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
     [self learnArtistLanguages];
 }
 
-static const NSInteger kLooked = 2; // how songs are looked up now: raised when it finds more
+static const NSInteger kLooked = 3; // how songs are looked up now: raised when it finds more
 
 // Songs saved before lookups got better are looked up once more: words that may be another artist's song
 // of that name, songs not found on Deezer, and songs there was nothing to listen to of. What was heard
@@ -396,7 +315,8 @@ static const NSInteger kLooked = 2; // how songs are looked up now: raised when 
     for (YTMUSongFeatures *f in self.features.allValues) {
         if (before) {
             f.lyricsDone = NO;
-            if (!f.deezerId.length) f.metadataDone = f.detailsDone = NO;
+            f.detailsDone = NO; // its match is checked again
+            if (!f.deezerId.length) f.metadataDone = NO;
         }
         if (f.soundDone && !f.sound && (before || (f.soundAgain > 0 && now >= f.soundAgain))) { f.soundDone = NO; f.soundTries = 0; f.soundAgain = 0; }
     }
@@ -583,14 +503,15 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
             f.title = CleanTitle(t.title);
             f.artist = PrimaryArtist(t.artist);
             f.duration = t.duration;
-            f.version = VersionWords(Decorations(t.title, f.artist, NULL));
+            f.version = YTMUVersionWords(Decorations(t.title, f.artist, NULL));
             [self recompute:f];
             @synchronized (self) { [self applyFixesTo:f of:t]; self.features[t.videoId] = f; self.dirty = YES; }
         } else {
             // Saved by an earlier build, or the length wasn't known then.
             BOOL changed = NO;
             if (!f.duration && t.duration) { f.duration = t.duration; changed = YES; }
-            if (!f.version) { f.version = VersionWords(Decorations(t.title, f.artist, NULL)); if (f.version.length) changed = YES; }
+            if (YTMULanguageNamed(t.title) && !YTMULanguageNamed(f.title)) { f.title = CleanTitle(t.title); changed = YES; }
+            if (!f.version) { f.version = YTMUVersionWords(Decorations(t.title, f.artist, NULL)); if (f.version.length) changed = YES; }
             if (changed) @synchronized (self) { self.dirty = YES; }
         }
         if (t.artist.length) f.credited = t.artist;
@@ -884,60 +805,56 @@ static id DeezerJSON(NSString *url, YTMUAnswer *answer) {
 + (NSDictionary *)pickDeezerHit:(NSArray *)hits title:(NSString *)title version:(NSString *)version
                          artist:(NSString *)artist duration:(NSUInteger)duration {
     if (![hits isKindOfClass:[NSArray class]]) return nil;
-    NSString *wantBase = nil;
-    Decorations(title, artist, &wantBase);
-    NSString *wantFull = Normalize(title), *wantTitle = Normalize(wantBase), *wantArtist = Normalize(artist);
-    NSString *wantVersion = VersionWords(version);
-    if (!wantTitle.length) return nil;
+    if (!YTMUFoldedName(title).length) return nil;
+    YTMUSongName *want = [YTMUSongName new];
+    want.title = title; want.artists = artist.length ? @[artist] : @[];
+    YTMUSongName *read = nil; // "Artist - Song"
+    for (YTMUSongName *n in [YTMUSongName namesOfTitle:title artist:artist credited:nil]) if (n.split) { read = n; break; }
+    NSString *wantVersion = YTMUVersionWords(version);
     NSDictionary *best = nil;
-    int bestScore = 0;
+    NSInteger bestScore = 0;
     for (NSDictionary *t in hits) {
         if (![t isKindOfClass:[NSDictionary class]] || ![t[@"title"] isKindOfClass:[NSString class]]) continue;
         id a = [t[@"artist"] isKindOfClass:[NSDictionary class]] ? t[@"artist"][@"name"] : nil;
-        NSString *name = [a isKindOfClass:[NSString class]] ? a : @"", *hitArtist = Normalize(name);
-        if (wantArtist.length && !(hitArtist.length && ([hitArtist containsString:wantArtist] || [wantArtist containsString:hitArtist]))) continue;
+        NSString *name = [a isKindOfClass:[NSString class]] ? a : @"";
+        if (artist.length && ![want isBy:name]) continue;
         // The same recording: Deezer puts "(Live)" in title_version, or in the title itself.
-        NSString *base = nil, *decor = Decorations(t[@"title"], name, &base);
+        NSString *decor = Decorations(t[@"title"], name, NULL);
         NSString *tv = [t[@"title_version"] isKindOfClass:[NSString class]] ? t[@"title_version"] : @"";
-        if (![VersionWords([NSString stringWithFormat:@"%@ %@", decor, tv]) isEqualToString:wantVersion]) continue;
+        if (![YTMUVersionWords([NSString stringWithFormat:@"%@ %@", decor, tv]) isEqualToString:wantVersion]) continue;
         if (LengthsDiffer(t[@"duration"], duration)) continue;
-        NSString *hitTitle = Normalize(base);
-        if (!hitTitle.length) continue;
-        int score = [Normalize(t[@"title"]) isEqualToString:wantFull] ? 3 : [hitTitle isEqualToString:wantTitle] ? 2
-                  : ([hitTitle hasPrefix:wantTitle] || [wantTitle hasPrefix:hitTitle]) ? 1 : 0;
+        double theirs = [t[@"duration"] isKindOfClass:[NSNumber class]] ? [t[@"duration"] doubleValue] : 0;
+        NSInteger score = YTMUTitlesMatch(title, t[@"title"], duration && theirs > 0 && fabs(theirs - duration) <= 3);
+        if (!score && [read isBy:name] && YTMUTitlesMatch(read.title, t[@"title"], NO) >= 2) score = 1;
         if (score > bestScore) { best = t; bestScore = score; }
         if (score == 3) break;
     }
     return best;
 }
 
-// The hits a name read out of a title is wholly right for.
-static NSArray *HitsNamed(NSArray *hits, YTMUSongName *name) {
-    NSMutableArray *out = [NSMutableArray array];
-    for (NSDictionary *t in hits) {
-        if (![t isKindOfClass:[NSDictionary class]]) continue;
-        NSDictionary *by = [t[@"artist"] isKindOfClass:[NSDictionary class]] ? t[@"artist"] : nil;
-        NSString *title = [t[@"title"] isKindOfClass:[NSString class]] ? t[@"title"] : nil, *artist = [by[@"name"] isKindOfClass:[NSString class]] ? by[@"name"] : nil;
-        if (IsNamed(name, title, artist)) [out addObject:t];
-    }
-    return out;
-}
+static NSArray<YTMUSongName *> *NamesOf(YTMUSongFeatures *f) { return [YTMUSongName namesOfTitle:f.title artist:f.artist credited:f.credited]; }
 
 // The hit that is this song, under any of its names.
 static NSDictionary *HitFor(NSArray *hits, YTMUSongFeatures *f) {
     for (YTMUSongName *name in NamesOf(f)) for (NSString *artist in name.artists.count ? name.artists : @[@""]) {
-        NSDictionary *hit = [YTMUFeatureStore pickDeezerHit:name.split ? HitsNamed(hits, name) : hits title:name.title version:f.version artist:artist duration:f.duration];
+        NSDictionary *hit = [YTMUFeatureStore pickDeezerHit:hits title:name.title version:f.version artist:artist duration:f.duration];
         if (hit) return hit;
     }
     return nil;
 }
 
+// What to look a song up as: its bare title, unless it's another recording than the usual one.
+static NSString *AskedAs(YTMUSongFeatures *f) {
+    return [f.version.length ? f.title ?: @"" : YTMUBareTitle(f.title) stringByReplacingOccurrencesOfString:@"\"" withString:@""];
+}
+
 - (YTMUAnswer)lookUpMetadata:(YTMUSongFeatures *)f {
     NSArray<YTMUSongName *> *names = NamesOf(f);
-    NSMutableArray<NSString *> *questions = [NSMutableArray arrayWithObjects:[NSString stringWithFormat:@"artist:\"%@\" track:\"%@\"", f.artist ?: @"", f.title ?: @""],
-                                             [NSString stringWithFormat:@"%@ %@", f.artist ?: @"", f.title ?: @""], nil];
-    if (names[0].artists.count > 1) [questions addObject:[NSString stringWithFormat:@"%@ %@", names[0].artists[1], f.title ?: @""]];
-    if (names.count > 1) [questions addObject:[NSString stringWithFormat:@"%@ %@", names[1].artists.firstObject ?: @"", names[1].title]];
+    NSString *title = AskedAs(f);
+    NSMutableOrderedSet<NSString *> *questions = [NSMutableOrderedSet orderedSetWithObjects:[NSString stringWithFormat:@"artist:\"%@\" track:\"%@\"", f.artist ?: @"", title],
+                                                  [NSString stringWithFormat:@"%@ %@", f.artist ?: @"", title], nil];
+    if (names[0].artists.count > 1) [questions addObject:[NSString stringWithFormat:@"%@ %@", names[0].artists[1], title]];
+    for (YTMUSongName *n in names) if (n.split && questions.count < 6) [questions addObject:[NSString stringWithFormat:@"%@ %@", n.artists.firstObject ?: @"", YTMUBareTitle(n.title)]];
     NSDictionary *hit = nil;
     YTMUAnswer worst = YTMUAnswered;
     for (NSString *q in questions) {
@@ -1009,6 +926,14 @@ static NSDictionary *HitFor(NSArray *hits, YTMUSongFeatures *f) {
         YTMUAnswer answer;
         NSDictionary *track = [self deezerTrack:f answer:&answer];
         if (answer != YTMUAnswered) return answer;
+        if (!DeezerError(track) && TrackIsOff(track, f)) { // another song's, taken by an earlier build
+            [self forgetDeezerMatch:f];
+            f.sound = nil; f.soundDone = f.speedDone = NO; f.speed = f.speedSteady = 0; f.soundTries = 0; // that was the other song's
+            answer = [self lookUpMetadata:f];
+            if (answer != YTMUAnswered || !f.deezerId.length) return answer;
+            track = [self deezerTrack:f answer:&answer];
+            if (answer != YTMUAnswered) return answer;
+        }
         [self applyTrack:track to:f];
     }
     f.detailsDone = YES;
@@ -1040,12 +965,18 @@ static BOOL PreviewStillWorks(NSString *url) {
 // Matches made by earlier builds never had these checks.
 static BOOL TrackIsOff(NSDictionary *track, YTMUSongFeatures *f) {
     if (LengthsDiffer(track[@"duration"], f.duration)) return YES;
-    if (!f.version) return NO;
     NSString *title = [track[@"title"] isKindOfClass:[NSString class]] ? track[@"title"] : @"";
     NSString *tv = [track[@"title_version"] isKindOfClass:[NSString class]] ? track[@"title_version"] : @"";
     id a = [track[@"artist"] isKindOfClass:[NSDictionary class]] ? track[@"artist"][@"name"] : nil;
-    NSString *decor = Decorations(title, [a isKindOfClass:[NSString class]] ? a : @"", NULL);
-    return ![VersionWords([NSString stringWithFormat:@"%@ %@", decor, tv]) isEqualToString:f.version];
+    NSString *artist = [a isKindOfClass:[NSString class]] ? a : @"";
+    if (title.length && artist.length && f.title.length) {
+        BOOL named = NO;
+        double theirs = [track[@"duration"] isKindOfClass:[NSNumber class]] ? [track[@"duration"] doubleValue] : 0;
+        for (YTMUSongName *n in NamesOf(f)) named = named || [n isTitle:title by:artist seconds:theirs mine:f.duration];
+        if (!named) return YES;
+    }
+    if (!f.version) return NO;
+    return ![YTMUVersionWords([NSString stringWithFormat:@"%@ %@", Decorations(title, artist, NULL), tv]) isEqualToString:f.version];
 }
 
 // Previews come over any connection: Wi-Fi, mobile data, a hotspot, Low Data Mode (the owner's choice).
@@ -1202,21 +1133,27 @@ static void NoteTiming(NSString *line) {
 
 // LRCLIB: lyrics excerpt and the instrumental flag.
 - (YTMUAnswer)lookUpLyrics:(YTMUSongFeatures *)f {
+    if ([f.version containsString:@"instrumental"] || [f.version containsString:@"karaoke"]) { // the words are of the one that's sung
+        f.lyrics = nil; f.language = f.aiKnown ? f.aiLanguage : nil;
+        f.instrumental = 1; f.lyricsDone = YES;
+        return YTMUAnswered;
+    }
     NSInteger status = 0;
-    NSString *url = [NSString stringWithFormat:@"https://lrclib.net/api/get?artist_name=%@&track_name=%@", EncParam(f.artist ?: @""), EncParam(f.title ?: @"")];
+    NSString *url = [NSString stringWithFormat:@"https://lrclib.net/api/get?artist_name=%@&track_name=%@", EncParam(f.artist ?: @""), EncParam(AskedAs(f))];
     NSDictionary *hit = GetJSON(url, 0.1, &status);
     YTMUAnswer answer = AnswerFor(status); // 404: no exact match, which is an answer
     if (answer != YTMUAnswered) return answer;
     NSArray<YTMUSongName *> *names = NamesOf(f);
-    for (NSUInteger i = 0; i < MIN(names.count, (NSUInteger)2) && ![hit isKindOfClass:[NSDictionary class]]; i++) {
-        NSArray *results = GetJSON([NSString stringWithFormat:@"https://lrclib.net/api/search?q=%@", EncParam([NSString stringWithFormat:@"%@ %@", names[i].artists.firstObject ?: @"", names[i].title])], 0.1, &status);
+    for (NSUInteger i = 0; i < MIN(names.count, (NSUInteger)3) && ![hit isKindOfClass:[NSDictionary class]]; i++) {
+        NSArray *results = GetJSON([NSString stringWithFormat:@"https://lrclib.net/api/search?q=%@", EncParam([NSString stringWithFormat:@"%@ %@", names[i].artists.firstObject ?: @"", i ? YTMUBareTitle(names[i].title) : AskedAs(f)])], 0.1, &status);
         answer = AnswerFor(status);
         if (answer != YTMUAnswered) return answer;
         hit = nil;
         // This artist's song, this long: others have songs called the same, in other languages.
         for (NSDictionary *r in ([results isKindOfClass:[NSArray class]] ? results : @[])) {
-            if (![r isKindOfClass:[NSDictionary class]] || ![r[@"trackName"] isKindOfClass:[NSString class]] || ![r[@"artistName"] isKindOfClass:[NSString class]] || LengthsDiffer(r[@"duration"], f.duration)) continue;
-            for (YTMUSongName *name in names) if (IsNamed(name, r[@"trackName"], r[@"artistName"])) { hit = r; break; }
+            if (![r isKindOfClass:[NSDictionary class]] || ![r[@"trackName"] isKindOfClass:[NSString class]] || ![r[@"artistName"] isKindOfClass:[NSString class]]) continue;
+            double theirs = [r[@"duration"] isKindOfClass:[NSNumber class]] ? [r[@"duration"] doubleValue] : 0;
+            for (YTMUSongName *name in names) if ([name isTitle:r[@"trackName"] by:r[@"artistName"] seconds:theirs mine:f.duration]) { hit = r; break; }
             if (hit) break;
         }
     }
@@ -1238,7 +1175,7 @@ static void NoteTiming(NSString *line) {
 
 // MusicBrainz: whether the artist is a woman, a man or a group.
 - (YTMUAnswer)lookUpGender:(YTMUSongFeatures *)f {
-    NSString *key = Normalize(f.artist);
+    NSString *key = YTMUFoldedName(f.artist);
     if (!key.length) { f.genderDone = YES; return YTMUAnswered; }
     NSString *cached;
     @synchronized (self) { cached = self.artistGender[key]; }

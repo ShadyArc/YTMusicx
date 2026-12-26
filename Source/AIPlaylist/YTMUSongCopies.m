@@ -43,6 +43,8 @@ static BOOL Packaging(NSString *part) {
 
 @implementation YTMUSongCopies
 
++ (BOOL)isPackaging:(NSString *)part { return Packaging(part); }
+
 + (NSString *)decorationsOf:(NSString *)title artist:(NSString *)artist base:(NSString **)base {
     static NSRegularExpression *groups; static dispatch_once_t once;
     dispatch_once(&once, ^{ groups = [NSRegularExpression regularExpressionWithPattern:@"[\\(\\[]([^\\)\\]]*)[\\)\\]]" options:0 error:nil]; });

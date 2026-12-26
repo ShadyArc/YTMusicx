@@ -1,4 +1,5 @@
 #include "mx_beats.h"
+#include "mx_change.h"
 #include "mx_beat_table.h"
 
 #include <math.h>
@@ -358,10 +359,37 @@ static double music_end(const float *pcm, int n) {
     double *level = malloc(sizeof(double) * 2 * (size_t)(count + 1)), *sorted = level + count + 1, end = (double)n / MX_BEAT_RATE;
     if (!level || count < 1) { free(level); return end; }
     for (int i = 0; i < count; i++) sorted[i] = level[i] = decibels(pcm, n, i * .25, (i + 1) * .25);
-    double loud = level_at(sorted, count, .75);
+    // A long quiet end can be most of it: then by the loudest tenth.
+    double loud = fmax(level_at(sorted, count, .75), level_at(sorted, count, .9) - 12);
     for (int i = count - 1; i >= 0; i--) if (level[i] > loud - 6) { end = (i + 1) * .25; break; }
     free(level);
     return end;
+}
+
+// Before the music there's silence, this far below its loud part, and maybe an opening that's
+// next to nothing; more than MX_MOST_SKIPPED of that is a quiet opening, and stays.
+#define SILENT_DB 50
+#define NOTHING_DB 30
+
+// How many of the first levels (`each` seconds long) come before the music.
+static int before_music(const double *level, int count, double each, double loud) {
+    int silent = 0, nothing;
+    while (silent < count - 1 && level[silent] < loud - SILENT_DB) silent++;
+    for (nothing = silent; nothing < count - 1 && level[nothing] < loud - NOTHING_DB;) nothing++;
+    return (nothing - silent) * each > MX_MOST_SKIPPED ? silent : nothing;
+}
+
+// Where the music starts, for a song without a beat.
+static double music_start(const float *pcm, int n) {
+    int count = (int)((double)n / MX_BEAT_RATE / .25) - 3;
+    double *level = count > 0 ? malloc(2 * sizeof(double) * (size_t)count) : NULL, start = 0;
+    if (!level) return 0;
+    // Each step with the second after it, so a click in silence isn't the start.
+    for (int i = 0; i < count; i++) level[i] = fmin(decibels(pcm, n, i * .25, i * .25 + .25), decibels(pcm, n, i * .25 + .25, i * .25 + 1));
+    memcpy(level + count, level, sizeof(double) * (size_t)count);
+    start = before_music(level, count, .25, level_at(level + count, count, .9)) * .25;
+    free(level);
+    return start;
 }
 
 // The beats are looked for in the first `heard` samples, the loudness in all n.
@@ -410,13 +438,13 @@ static int find(const mx_beatnet *net, const float *pcm, int n, int heard, mx_so
                 break;
             }
             // Silence before the music isn't part of its opening.
-            int silent = 0;
-            while (silent < count - 1 && levels[silent] < usual - 30) silent++;
-            out->first_bar += silent * 4 * p;
+            usual = fmax(usual, level_at(bars, count, .9)); // a long quiet opening can be most of it
+            out->first_bar += before_music(levels, count, 4 * p, usual) * 4 * p;
             if (out->loud_bar >= 0 && out->loud_bar < out->first_bar + p) out->loud_bar = -1;
         }
         result = 0;
     }
+    if (result == 1) out->first_bar = music_start(pcm, n);
     free(beats);
     return result;
 }

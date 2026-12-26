@@ -20,10 +20,8 @@
 #import "../AIPlaylist/YTMUSongChanges.h"
 
 static const double kKeepSeconds = 80;     // how much of a song's end is kept
-static const double kMeasureSeconds = 20;  // how much of it is measured for silence
-static const double kEchoSeconds = 60;     // ...and for an echo that's all that's left of it
+static const double kMeasureSeconds = 60;  // how much of it is measured: silence, a fade, an echo
 static const int kMeasures = 5;            // a song's end is measured at most this often
-static const double kLongestCut = 12;      // never cut more silence than this
 static const double kLongestSong = 15 * 60; // longer is likely a podcast or a mix: left alone
 static const double kPlanSeconds = 75;     // the change is planned from this long before a song's end
 static const double kPlanLatest = 50;      // ...and in a short song from this long before it at the latest
@@ -92,22 +90,19 @@ static float *LevelsOf(NSData *mono, double rate, int *count) {
     return db;
 }
 
-// Where the sound ends, on the buffers' clock, and where the song's fade should end
-// (earlier, if it fades out by itself); -1 if not known.
-static double SoundEndOf(NSArray *buffers, double *fadeEnd, double *echo) {
-    *fadeEnd = *echo = -1;
+// How the song ends, on the buffers' clock; -1 where that isn't known.
+static mx_song_close CloseOf(NSArray *buffers) {
+    mx_song_close close = {-1, -1, -1, -1};
     double rate = 0, start = 0;
     NSData *mono = MXDecodeMono(buffers, NO, &rate, &start);
-    if (!mono) return -1;
+    if (!mono) return close;
     int count = 0;
     float *db = LevelsOf(mono, rate, &count);
-    int from = MAX(0, count - (int)lround(kMeasureSeconds / MX_LEVEL_WINDOW));
-    double end = mx_sound_end(db + from, count - from), fades = mx_fade_end(db + from, count - from), rings = mx_echo_start(db, count);
+    close = mx_song_close_find(db, count); // all quiet: can't tell silence from a decoder fault
     free(db);
-    if (rings >= 0) *echo = start + rings;
-    start += from * MX_LEVEL_WINDOW;
-    if (fades >= 0) *fadeEnd = start + fades;
-    return end >= 0 ? start + end : -1; // all quiet: can't tell silence from a decoder fault
+    double *each[] = {&close.sound, &close.fade, &close.echo, &close.hushed};
+    for (int i = 0; i < 4; i++) if (*each[i] >= 0) *each[i] += start;
+    return close;
 }
 
 // Where the sound starts, on the buffers' clock; NAN if there's none. `decoded`
@@ -160,6 +155,7 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     double _offset;              // renderer clock minus media time; NAN until known
     double _songEnd, _soundEnd, _startedAt;
     double _lastNow;             // where it was at the last tick
+    double _hushed;              // where next to nothing of it is left to hear; -1: it doesn't end like that
     double _echo;                // where its music stops and only its echo is left; -1: it doesn't end like that
     double _fadeEnd;             // where its music has gone quiet: its sound end, or earlier if it fades out by itself
     BOOL _measuring, _measured, _settled, _armed;
@@ -260,7 +256,7 @@ static double SoundStartOf(NSArray *buffers, BOOL *decoded) {
     _kept = [NSMutableArray array];
     _gain = 1;
     _offset = _songEnd = _keepFrom = _measuredTo = _loadedLeft = _apart = NAN;
-    _soundEnd = _fadeEnd = _echo = -1;
+    _soundEnd = _fadeEnd = _echo = _hushed = -1;
     _keptEnd = -INFINITY;
     _starts = [NSMutableArray array];
     _seeks = [NSMutableArray array];
@@ -453,7 +449,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
                 _measuring = YES;
                 _measures++;
                 _measuredTo = _keptEnd;
-                double from = _songEnd + _offset - kEchoSeconds;
+                double from = _songEnd + _offset - kMeasureSeconds;
                 measure = [self keptFrom:from];
                 measureOffset = _offset;
                 measureEnd = _songEnd;
@@ -468,15 +464,17 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
         NSString *song = videoId;
         double offset = measureOffset, songEnd = measureEnd;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            double fades, echo, end = SoundEndOf(measure, &fades, &echo); // renderer clock
+            mx_song_close close = CloseOf(measure); // renderer clock
             dispatch_async(dispatch_get_main_queue(), ^{
                 @synchronized (self) {
                     if (![song isEqualToString:self->_videoId]) return;
                     self->_measuring = NO;
                     self->_measured = YES;
-                    self->_soundEnd = end > 0 ? MAX(end - offset, songEnd - kLongestCut) : -1;
-                    self->_fadeEnd = self->_soundEnd > 0 && fades > 0 ? MAX(fades - offset, songEnd - kLongestCut) : self->_soundEnd;
-                    self->_echo = self->_soundEnd > 0 && echo >= 0 ? echo - offset : -1;
+                    BOOL known = close.sound > 0;
+                    self->_soundEnd = known ? close.sound - offset : -1;
+                    self->_fadeEnd = known && close.fade > 0 ? close.fade - offset : self->_soundEnd;
+                    self->_echo = known && close.echo >= 0 ? close.echo - offset : -1;
+                    self->_hushed = known && close.hushed >= 0 ? close.hushed - offset : -1;
                     self->_cut = self->_soundEnd > 0 ? songEnd - self->_soundEnd : 0;
                 }
             });
@@ -525,7 +523,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
     }
     _videoId = videoId;
     _offset = NAN;
-    _soundEnd = _fadeEnd = _echo = -1;
+    _soundEnd = _fadeEnd = _echo = _hushed = -1;
     _startedAt = now;
     _measuring = _measured = _settled = _armed = NO;
     _measures = 0;
@@ -959,7 +957,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
 - (mx_change_facts)factsAt:(double)now {
     mx_change_facts facts = {
         .now = now, .started = _startedAt, .song_end = _songEnd <= kLongestSong ? _songEnd : 0,
-        .sound_end = _soundEnd, .loud_end = _fadeEnd, .echo = _echo,
+        .sound_end = _soundEnd, .loud_end = _fadeEnd, .echo = _echo, .hushed = _hushed,
         .old = _oldKnown ? &_oldBeats.beats : NULL, .next = _nextKnown ? &_nextBeats.beats : NULL,
         .lead = _lead, .seek = _seekLead, .exact = [MXOpening isPossible] && !_holdsOff,
     };
@@ -990,7 +988,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
     if (apart > most) return [NSString stringWithFormat:@"their speeds don't match: %.1f and %.1f beats a minute", 60 / a->period, 60 / b->period];
     double quiet = (_soundEnd > 0 ? _soundEnd : _songEnd) - a->last_bar;
     _whyShort = @"a long quiet ending";
-    if (quiet > MX_MOST_CUT) return [NSString stringWithFormat:@"its quiet end of %.0f s is played", quiet];
+    if (quiet > MX_MOST_CUT && _echo < 0 && _hushed < 0) return [NSString stringWithFormat:@"its quiet end of %.0f s is played", quiet];
     _whyShort = @"no time for a mix";
     return @"there wasn't the room for a mix";
 }

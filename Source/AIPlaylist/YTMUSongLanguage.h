@@ -14,6 +14,8 @@ typedef NS_ENUM(NSInteger, YTMULanguageSign) {
 // The language a text is written in, by its letters; nil for English letters, which say nothing.
 FOUNDATION_EXPORT NSString *YTMUScriptLanguage(NSString *text);
 // Languages normally written in English letters.
+// The language a title says it's sung in: "(Tamil Version)", "[Hindi]", "Sinhala Song"; nil when it doesn't.
+FOUNDATION_EXPORT NSString *YTMULanguageNamed(NSString *title);
 FOUNDATION_EXPORT BOOL YTMUWrittenInLatin(NSString *code);
 // Swedish and Norwegian, Spanish and Portuguese: one is easily taken for the other.
 FOUNDATION_EXPORT BOOL YTMULanguagesAlike(NSString *a, NSString *b);

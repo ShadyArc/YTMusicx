@@ -577,6 +577,15 @@ Similar songs next to each other in a playlist would raise that a lot.
    - The test log stopped after 160 lines about song changes, about two hours of listening. Now 1,500.
 4. Similar songs next to each other in playlists.
 
+   - **More hidden cases (owner's wish, 2026-12-26; not yet heard on a phone).** 254 endings (14 real, 240 made
+     from real songs) and 62 openings went through the app's own measuring and planning. Songs that waited over
+     5 s in near-silence before the next one: 108 before, 27 now; what's left is soft music (24 dB or less below the
+     loud part), which is played, and songs that come back loud at the end. The real endings change as they did. Found and fixed:
+     silence over 12 s was only partly cut, over 20 s not at all; a click or last hit after 8 s of silence kept all of
+     it; long fade-outs and ends next to silence (26 dB below the loud part for 4 s or more) were waited out; a song
+     without a beat played all of its silent opening (now up to where it begins). Silence is told from a quiet opening: over 13 s of
+     quiet music is never skipped.
+
 ## 13. The playlist maker, as far as it can go (agreed 2026-12-23, being built)
 
 The owner picked all of this, in this order. Each part is pushed when it's done.
@@ -716,3 +725,11 @@ Four parts, in this order, each pushed when its checks pass.
      another artist's song of the same name; the artist and the length must fit now.
    - Songs saved before are looked up once more by themselves (`looked` in the saved file). What was heard stays.
    - YouTube is asked for one song at a time, and after three refusals in a row not for an hour.
+
+6. **More hidden cases in names and languages (2026-12-26).** 81 made-up titles against what a service might
+   answer: 43 of the first 73 came out right before, now all but four that are right for words (a remix has the
+   same words). Found and fixed: a title that only starts the same, another part, another language's version and another remix
+   were taken for the song; uploads with "Full Video Song" and film names weren't found; "Birthday" was cut out of titles ("hd").
+   Karaoke and instrumentals no longer get the sung one's words. A title that says its language ("Tamil Version")
+   settles it, and short words no longer pass with whatever the phone's reader guessed. Every saved song's match is checked once more; another
+   song's details and sound are thrown away and found again.

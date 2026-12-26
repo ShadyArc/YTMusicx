@@ -35,6 +35,12 @@ static void short_entry(mx_change *c, const mx_song_beats *next, int may_skip) {
     c->enter = has_beat(next) ? fmax(0, next->first_bar) : NAN;
     double loud = !may_skip || !has_beat(next) ? NAN : next->early_bar >= 0 ? next->early_bar : next->loud_bar;
     if (loud > c->enter && loud - c->enter <= MX_MOST_SKIPPED) c->enter = loud;
+    if (next && !has_beat(next) && next->first_bar > 0) { // no beat, but it's known where there's something to hear
+        c->enter = next->first_bar;
+        c->from = fmax(0, c->enter - 0.25);
+        if (may_skip && c->enter > MX_SKIP_FROM) c->skip = fmax(0, c->from - 0.5);
+        return;
+    }
     double pickup = c->echo ? MX_ECHO_PICKUP : MX_PICKUP_SECONDS;
     c->from = c->enter > pickup ? c->enter - pickup : c->enter >= 0 ? 0 : NAN;
     if (may_skip && c->enter > MX_SKIP_FROM) c->skip = fmax(0, c->from - 0.5);
@@ -123,17 +129,23 @@ mx_change mx_change_plan(const mx_change_facts *f) {
         if (has_beat(f->old)) {
             last = f->old->last_bar;
             double bar = 4 * f->old->period;
+            if (last > sound + 0.25) last -= ceil((last - sound - 0.25) / bar) * bar; // heard before the silence was known: a last hit after it
             if (sound - last > MX_MOST_CUT) {
                 cut = 0;
                 // Just past a bar line it's that bar's first beat that rings out.
                 if (f->echo > 0 && f->echo < sound) stops = last + fmax(0, ceil((f->echo - last) / bar - 0.25 - 1e-6)) * bar;
                 last += floor((sound - last) / bar + 1e-6) * bar;
                 if (isfinite(stops)) last = fmin(last, stops + MX_ECHO_BARS * bar);
+                else if (f->hushed > 0) {
+                    double line = fmax(f->old->last_bar, last - floor((last - f->hushed) / bar + 0.25) * bar);
+                    if (line < last + 1e-6) last = line, cut = 1;
+                }
             }
         } else {
             last = sound - PLAIN_LEFT;
             if (f->loud_end > 0 && f->loud_end < last && sound - f->loud_end <= MX_MOST_CUT) last = f->loud_end;
             if (f->echo > 0 && sound - f->echo > MX_MOST_CUT) last = f->echo + MX_ECHO_PLAYED;
+            if (f->hushed > 0 && f->hushed < last) last = f->hushed;
         }
 
         if ((cut || isfinite(stops)) && f->exact && f->song_end >= SHORTEST_MIXED && can_mix(f->old) && !(cut && f->no_mix > 1))

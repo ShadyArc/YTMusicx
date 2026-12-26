@@ -9,6 +9,7 @@
 // - Beat to beat, when the old song's beat stops and a long echo is all that's left: the next song's
 //   first bar lands on the bar line where the beat stops, and the echo fades away under it. When the
 //   two can't do that, it's a short fade soon after: the next song never waits until the echo is gone.
+// A song that fades out, or whose end is next to silence, has the change done by the time that's so.
 // A next song with a long quiet opening starts partway in, so its full sound is there when the old
 // one is gone, but never more than 13 s of music is left out. When the next song isn't ready in time the change moves on by a bar or a beat.
 // Which song is next can change up to the moment YouTube is told to go on (mx_change_again).
@@ -66,6 +67,7 @@ typedef struct {
     double sound_end;           // where dead air begins
     double loud_end;            // where its music ends, by its level only
     double echo;                // where its music stops and only its echo is left, dying away
+    double hushed;              // next to nothing is left to hear from here on
     const mx_song_beats *old;   // its last minute; NULL: not heard yet
     const mx_song_beats *next;  // the next song's first minute; NULL: not heard yet, or it isn't known which song it is
     double lead;                // from telling YouTube to go on until the next song starts
