@@ -37,7 +37,7 @@ static const NSTimeInterval kDay = 86400;
 
 // What's about songs and the phone; what each account has.
 static NSArray<NSString *> *SharedFiles(void) { return @[@"accounts.plist", @"features.plist", @"fixes.plist", @"beats.plist", @"wrongchanges.plist"]; }
-static NSArray<NSString *> *AccountFiles(void) { return @[@"rules.json", @"memory.json", @"taste.json", @"listens.json", @"library.plist", @"playlists.plist"]; }
+static NSArray<NSString *> *AccountFiles(void) { return @[@"rules.json", @"memory.json", @"taste.json", @"listens.json", @"library.plist", @"playlists.plist", @"made.json"]; }
 static NSArray<NSString *> *PhoneSettings(void) {
     return @[@"Musicx", @"YTMUAIPlaylistAutoAnalyze", @"YTMUAIPlaylistProvider", @"YTMUAIPlaylistModel", @"YTMUAIPlaylistOtherTakesOver", @"YTMUAIPlaylistNoSongs", @"YTMUAIPlaylistNoNames"];
 }

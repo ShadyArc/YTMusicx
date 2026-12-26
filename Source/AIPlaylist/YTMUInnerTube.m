@@ -264,7 +264,7 @@ static NSString *ChannelInBody(NSData *body, BOOL *readable) {
 
 // Whether asking again later could help: no internet, or YouTube having trouble.
 static BOOL WorthAskingAgain(NSError *error) {
-    return error && (![error.domain isEqualToString:YTMUInnerTubeErrorDomain] || error.code == 1 || error.code == 429 || error.code >= 500);
+    return error && (![error.domain isEqualToString:YTMUInnerTubeErrorDomain] || error.code == 1 || error.code == 401 || error.code == 403 || error.code == 429 || error.code >= 500);
 }
 
 // Asks YouTube who the sign-in is, by its own ids (never by name or email).
@@ -382,6 +382,8 @@ static BOOL WorthAskingAgain(NSError *error) {
 
 #pragma mark - Requests
 
+static NSString *const kEditPlaylist = @"browse/edit_playlist";
+
 + (NSDictionary *)post:(NSString *)endpoint body:(NSDictionary *)body error:(NSError **)error {
     return [self post:endpoint body:body asWebPlayer:NO error:error];
 }
@@ -455,9 +457,9 @@ static BOOL WorthAskingAgain(NSError *error) {
     }
     id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if (http.statusCode == 401 || http.statusCode == 403) {
-        // The web player's way can refuse a token that's fine in the app's own.
-        if (!asWebPlayer) @synchronized (gLock) { if ([gBearer isEqualToString:bearer]) gBearer = nil; }
-        if (error) *error = ITError(@"YouTube Music rejected the sign-in (it may have expired). Browse the app for a moment, then try again.");
+        // The web player's way can refuse a token that's fine in the app's own, and a playlist that isn't theirs says 403.
+        if (!asWebPlayer && ![endpoint isEqualToString:kEditPlaylist]) @synchronized (gLock) { if ([gBearer isEqualToString:bearer]) gBearer = nil; }
+        if (error) *error = ITErrorCode(@"YouTube Music rejected the sign-in (it may have expired). Browse the app for a moment, then try again.", http.statusCode);
         return nil;
     }
     if (http.statusCode < 200 || http.statusCode >= 300 || ![json isKindOfClass:[NSDictionary class]]) {
@@ -1052,7 +1054,9 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
     return out;
 }
 
-+ (NSArray<NSDictionary<NSString *, id> *> *)theirPlaylists:(NSError **)error {
+
++ (NSArray<NSDictionary<NSString *, id> *> *)theirPlaylists:(BOOL *)all error:(NSError **)error {
+    if (all) *all = NO;
     NSString *preview = [[YTMUAccount shared].place settingFor:kPreviewPlaylistKey];
     NSMutableSet *seen = [NSMutableSet set], *used = [NSMutableSet set], *skip = [NSMutableSet setWithObjects:preview, nil];
     NSMutableArray *out = [NSMutableArray array];
@@ -1060,39 +1064,77 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
     for (int p = 0; p < 20; p++) {
         NSDictionary *reply = [self post:@"browse" body:token ? @{@"continuation": token} : @{@"browseId": @"FEmusic_liked_playlists"} error:p ? NULL : error];
         if (!reply && !p) return nil;
+        if (!reply) break;
         YTMUCollectPlaylists(reply, out, seen, skip, 0);
         NSMutableArray<NSString *> *tokens = [NSMutableArray array];
         YTMUCollectTokens(reply, tokens, 0);
         token = nil;
         for (NSString *t in tokens) if (![used containsObject:t]) { token = t; break; }
-        if (!token) break;
+        if (!token) { if (all) *all = YES; break; }
         [used addObject:token];
     }
     return [out filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"title != %@", @"Musicx preview"]];
 }
 
-+ (NSArray<YTMUTrack *> *)songsOfPlaylist:(NSString *)playlistId page:(void (^)(NSUInteger count))page error:(NSError **)error {
-    NSMutableArray<YTMUTrack *> *songs = [NSMutableArray array];
+// Every entry of a playlist, as far as `most`. own: whether they have ids of their own; the suggestions
+// after them have none, and are left out then. whole: a page that couldn't be read is an error.
++ (NSArray<NSDictionary *> *)entriesOf:(NSString *)playlistId most:(NSUInteger)most whole:(BOOL)whole asWebPlayer:(BOOL)web own:(BOOL *)own
+                                  page:(void (^)(NSUInteger count))page error:(NSError **)error {
+    NSMutableArray<NSDictionary *> *all = [NSMutableArray array];
     NSMutableSet *used = [NSMutableSet set];
     NSString *token = nil;
-    BOOL known = NO; // whether its entries have ids of their own; the suggestions after them have none
-    for (int p = 0; p < 40 && songs.count < 1000; p++) {
-        NSDictionary *reply = [self post:@"browse" body:token ? @{@"continuation": token} : @{@"browseId": [@"VL" stringByAppendingString:playlistId ?: @""]} error:p ? NULL : error];
-        if (!reply && !p) return nil;
-        NSMutableArray<NSDictionary *> *entries = [NSMutableArray array], *own = [NSMutableArray array];
+    BOOL known = NO;
+    while (all.count < most) {
+        NSDictionary *reply = [self post:@"browse" body:token ? @{@"continuation": token} : @{@"browseId": [@"VL" stringByAppendingString:playlistId ?: @""]} asWebPlayer:web error:token && !whole ? NULL : error];
+        if (!reply && (!token || whole)) return nil;
+        NSMutableArray<NSDictionary *> *entries = [NSMutableArray array], *owned = [NSMutableArray array];
         NSMutableArray<NSString *> *tokens = [NSMutableArray array];
         YTMUCollectEntries(reply, entries, tokens, 0);
-        for (NSDictionary *e in entries) if (YTMUFirstString(e, @"playlistSetVideoId", 0)) [own addObject:e];
-        if (own.count) known = YES;
-        if (known) entries = own;
-        for (NSDictionary *e in entries) { YTMUTrack *t = YTMUTrackFromRenderer(e, nil); if (t) [songs addObject:t]; }
-        if (page && entries.count) page(songs.count);
+        for (NSDictionary *e in entries) if (YTMUFirstString(e, @"playlistSetVideoId", 0)) [owned addObject:e];
+        if (owned.count) known = YES;
+        if (known) entries = owned;
+        [all addObjectsFromArray:entries];
+        if (page && entries.count) page(all.count);
         token = nil;
         for (NSString *t in tokens) if (![used containsObject:t]) { token = t; break; }
         if (!token || !entries.count) break;
         [used addObject:token];
     }
+    if (own) *own = known;
+    return all;
+}
+
++ (NSArray<YTMUTrack *> *)songsOfPlaylist:(NSString *)playlistId page:(void (^)(NSUInteger count))page error:(NSError **)error {
+    NSArray<NSDictionary *> *entries = [self entriesOf:playlistId most:1000 whole:YES asWebPlayer:NO own:NULL page:page error:error];
+    if (!entries) return nil;
+    NSMutableArray<YTMUTrack *> *songs = [NSMutableArray array];
+    for (NSDictionary *e in entries) { YTMUTrack *t = YTMUTrackFromRenderer(e, nil); if (t) [songs addObject:t]; }
     return songs;
+}
+
++ (NSArray<NSArray<NSString *> *> *)entriesOfPlaylist:(NSString *)playlistId error:(NSError **)error {
+    for (int web = 0; web < 2; web++) {
+        BOOL own = NO;
+        NSArray<NSDictionary *> *entries = [self entriesOf:playlistId most:6000 whole:YES asWebPlayer:web own:&own page:nil error:error];
+        if (!entries) return nil;
+        if (!own && entries.count) continue;
+        NSMutableArray *out = [NSMutableArray array];
+        for (NSDictionary *e in entries) {
+            NSString *video = YTMUFindVideoId(e, 0);
+            if (video) [out addObject:@[YTMUFirstString(e, @"playlistSetVideoId", 0), video]];
+        }
+        return out;
+    }
+    if (error) *error = ITError(@"YouTube Music didn't say which song is which in this playlist, so nothing was changed. Save it as a new playlist instead.");
+    return nil;
+}
+
++ (BOOL)editPlaylist:(NSString *)playlistId actions:(NSArray<NSDictionary *> *)actions refused:(BOOL *)refused error:(NSError **)error {
+    NSDictionary *reply = [self post:kEditPlaylist body:@{@"playlistId": playlistId ?: @"", @"actions": actions} error:error];
+    BOOL done = [reply[@"status"] isEqual:@"STATUS_SUCCEEDED"];
+    if (refused) *refused = reply && !done;
+    if (reply && !done && error) *error = ITError(@"YouTube Music didn't take the change.");
+    return done;
 }
 
 + (void)noteMadePlaylist:(NSString *)playlistId in:(YTMUAccountPlace *)place {
@@ -1101,6 +1143,11 @@ static void YTMUCollectPlaylists(id node, NSMutableArray *out, NSMutableSet *see
     if (![made containsObject:playlistId]) [made addObject:playlistId];
     if (made.count > 500) [made removeObjectsInRange:NSMakeRange(0, made.count - 500)];
     [place setSetting:made for:kMadePlaylistsKey];
+}
+
++ (NSArray<NSString *> *)madePlaylistsIn:(YTMUAccountPlace *)place {
+    id made = [place settingFor:kMadePlaylistsKey];
+    return [made isKindOfClass:[NSArray class]] ? made : @[];
 }
 
 + (NSDictionary<NSString *, NSArray<NSString *> *> *)fetchPlaylistLabels {

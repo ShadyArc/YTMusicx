@@ -4,6 +4,8 @@
 #import "MXPrefs.h"
 #import "MXProbe.h"
 #import "MXStartPages.h"
+#import "../AIPlaylist/YTMUAccountPage.h"
+#import "../AIPlaylist/YTMUInnerTube.h"
 #import "../AIPlaylist/YTMULibrary.h"
 #import "../AIPlaylist/YTMUListenLog.h"
 #import "../AIPlaylist/YTMUUsual.h"
@@ -169,6 +171,82 @@ static UIColor *RGB(int hex) { return [UIColor colorWithRed:(hex >> 16) / 255.0 
 - (void)startFromPlaylist {
     if (!self.place.name) { [MXToast show:@"Sign in to YouTube Music to see your playlists" in:self.view]; return; }
     [MXStartNav open:[[MXMinePage alloc] initForAccount:self.place] from:self];
+}
+
+#pragma mark - Your Musicx playlists
+
+- (UIView *)buildMade {
+    self.madeHolder = [UIStackView new];
+    self.madeHolder.axis = UILayoutConstraintAxisVertical;
+    self.madeHolder.spacing = 12;
+    [self showMade];
+    return self.madeHolder;
+}
+
+- (void)showMade {
+    if (!self.madeHolder) return;
+    NSArray<YTMUMadeList *> *lists = [YTMUMadeLists shared].shown;
+    for (UIView *v in [self.madeHolder.arrangedSubviews copy]) [v removeFromSuperview];
+    self.madeHolder.hidden = !lists.count;
+    if (!lists.count) return;
+    __weak typeof(self) weakSelf = self;
+    UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[MXStartHead(@"Your Musicx playlists")]];
+    head.alignment = UIStackViewAlignmentCenter;
+    head.spacing = 12;
+    if (lists.count > 2) [head addArrangedSubview:MXSmallButton(@"See all", ^{ [MXStartNav open:[[MXMadePage alloc] initForAccount:weakSelf.place] from:weakSelf]; })];
+    [self.madeHolder addArrangedSubview:head];
+    UIStackView *row = [UIStackView new];
+    row.spacing = 14;
+    row.alignment = UIStackViewAlignmentTop;
+    for (YTMUMadeList *list in [lists subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)10, lists.count))]) {
+        MXPicture *cover = [[MXPicture alloc] initWithSide:132 round:NO];
+        [cover showMade:list];
+        UILabel *name = MXLabel(list.title, 15, UIFontWeightMedium, MXDream.text), *note = MXLabel(list.songs ? YTMUCounted(list.songs, @"song", @"songs") : @" ", 13.5, UIFontWeightRegular, MXDream.secondaryText);
+        name.numberOfLines = note.numberOfLines = 1;
+        UIStackView *in = [[UIStackView alloc] initWithArrangedSubviews:@[cover, name, note]];
+        in.axis = UILayoutConstraintAxisVertical;
+        in.spacing = 1;
+        [in setCustomSpacing:8 afterView:cover];
+        MXTap *tile = [MXTap new];
+        [tile hold:in top:0 side:0 bottom:0];
+        [tile.widthAnchor constraintEqualToConstant:132].active = YES;
+        tile.accessibilityLabel = list.songs ? [NSString stringWithFormat:@"%@, %@", list.title, note.text] : list.title;
+        tile.accessibilityHint = @"Opens it, to play or change";
+        tile.onTap = ^{ [weakSelf make:MXOpenMade(list)]; };
+        [row addArrangedSubview:tile];
+    }
+    MXScrollView *shelf = [MXScrollView new];
+    shelf.showsHorizontalScrollIndicator = NO;
+    shelf.clipsToBounds = NO; // goes on to the edges of the screen
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [shelf addSubview:row];
+    [NSLayoutConstraint activateConstraints:@[
+        [row.topAnchor constraintEqualToAnchor:shelf.contentLayoutGuide.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:shelf.contentLayoutGuide.bottomAnchor],
+        [row.leadingAnchor constraintEqualToAnchor:shelf.contentLayoutGuide.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:shelf.contentLayoutGuide.trailingAnchor],
+        [row.heightAnchor constraintEqualToAnchor:shelf.frameLayoutGuide.heightAnchor],
+    ]];
+    [self.madeHolder addArrangedSubview:shelf];
+}
+
+- (void)refreshMade {
+    static NSTimeInterval last;
+    static __weak YTMUAccountPlace *whose;
+    YTMUAccountPlace *place = [YTMUAccount shared].place;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (!place.name || (whose == place && now - last < 60)) return;
+    if (![YTMUInnerTube madePlaylistsIn:place].count) return; // nothing was ever saved
+    last = now;
+    whose = place;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSArray *all = MXTheirPlaylists(place, nil);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!all && whose == place) last = 0; // no answer: again next time
+            else if (place == [YTMUAccount shared].place) [weakSelf showMade];
+        });
+    });
 }
 
 #pragma mark - Ideas

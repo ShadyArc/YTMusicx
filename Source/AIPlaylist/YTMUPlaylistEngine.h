@@ -69,6 +69,7 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 - (NSArray<YTMUPlaylistItem *> *)make:(YTMUStart *)start for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress;
 // While a list is made: the songs it would have by now. Called a few times, on the thread that makes it.
 @property (nonatomic, copy) void (^soFar)(NSArray<YTMUPlaylistItem *> *songs);
+@property (nonatomic, copy, readonly) NSString *basisName; // the playlist of theirs it started from, nil for any other
 @property (nonatomic, copy) NSString *title; // its name when it has one already ("My evenings")
 
 // Applies a refinement to the current list: first the changes to particular songs ("swap the
@@ -134,6 +135,10 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 // being made (waiting a few seconds at most); otherwise made on the device
 // from the request. Blocking.
 - (NSDictionary *)nameFor:(NSArray<YTMUPlaylistItem *> *)items;
+// The description's numbers: "25 songs · 20 of yours, 5 new finds". `was`: one from before the list
+// changed, its words kept and its numbers right again.
++ (NSString *)describe:(NSArray<YTMUPlaylistItem *> *)items;
++ (NSString *)describe:(NSArray<YTMUPlaylistItem *> *)items was:(NSString *)description;
 
 // variant: another drawing for the same name.
 + (UIImage *)coverWithTitle:(NSString *)title query:(YTMUVibeQuery *)query variant:(NSUInteger)variant;

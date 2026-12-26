@@ -238,6 +238,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     [super viewWillAppear:animated];
     [self reloadRecents];
     [self showStarts];
+    [self refreshMade];
     [self showIdeas];
     [self showTitle];
     [[YTMULibrary shared] refreshCounts]; // the bubble's percentage; it posts progress when counted
@@ -255,6 +256,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     [self endTalk];
+    [self keepLook];
     [self.placeholderTimer invalidate];
     self.placeholderTimer = nil;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [[YTMUFeatureStore shared] save]; });
@@ -451,7 +453,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
         [self.createButton.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-14],
     ]];
 
-    UIView *sources = [self buildSources], *starts = [self buildStarts], *ideas = [self buildIdeas];
+    UIView *sources = [self buildSources], *starts = [self buildStarts], *made = [self buildMade], *ideas = [self buildIdeas];
     UILabel *fromHeader = MXStartHead(@"Start from");
     self.recentHeader = MXStartHead(@"Recent");
     self.recentStack = [UIStackView new];
@@ -474,9 +476,9 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 
     UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[self.bigTitle, self.bubbleStack]];
     head.spacing = 14;
-    UIStackView *rest = [[UIStackView alloc] initWithArrangedSubviews:@[sources, fromHeader, starts, self.recentHeader, self.recentStack, ideas, self.footerLabel]];
+    UIStackView *rest = [[UIStackView alloc] initWithArrangedSubviews:@[sources, fromHeader, starts, made, self.recentHeader, self.recentStack, ideas, self.footerLabel]];
     rest.spacing = 12;
-    for (UIView *v in @[sources, starts, self.recentStack, ideas]) [rest setCustomSpacing:28 afterView:v];
+    for (UIView *v in @[sources, starts, made, self.recentStack, ideas]) [rest setCustomSpacing:28 afterView:v];
     self.headStack = head;
     self.restStack = rest;
     UIView *chips = [self buildChips];
@@ -558,6 +560,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
         if (seen.count >= 4) break;
     }
     self.recentHeader.hidden = self.recentStack.hidden = seen.count == 0;
+    [self showMade]; // with what was just saved, or another account's
 }
 
 - (void)libraryProgress {
@@ -590,6 +593,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     if (me.state != MXStudioStateCompose || me.busy) [me startOver];
     else { [me reloadRecents]; [me setupChanged]; }
     [me readNow]; // other artists, and rules of its own
+    [me refreshMade];
     [[YTMULibrary shared] refreshCounts];
     if (text && me.view.window) [MXToast show:text in:me.view];
 }
@@ -959,7 +963,8 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     self.busy = YES;
     BOOL firstTime = ![[YTMULibrary shared] hasSavedCopy];
     self.findingAccount = YES;
-    NSString *first = start.title.length ? [NSString stringWithFormat:@"Making “%@”…", start.title] : @"Reading your request…";
+    BOOL again = start.kind == YTMUStartAgain;
+    NSString *first = again ? [NSString stringWithFormat:@"Opening “%@”…", start.title] : start.title.length ? [NSString stringWithFormat:@"Making “%@”…", start.title] : @"Reading your request…";
     [self.making beginWith:firstTime ? @"Reading your liked songs and history…" : first];
     // Only the very first time, while the liked songs and history are read for the first time.
     [self.making setHint:firstTime ? @"The first one takes a little longer while I read your liked songs and history." : nil];
@@ -1021,6 +1026,10 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
             if ([library hasSavedCopy]) [s.making setHint:nil];
         });
         if (!library) return; // cancelled
+        // One that's saved: its songs as they are there now, while the library loads.
+        dispatch_group_t opening = dispatch_group_create();
+        __block NSError *gone = nil;
+        if (again) dispatch_group_async(opening, aside, ^{ NSError *why = nil; [start load:&why]; gone = why; });
         NSError *error = nil;
         __block NSUInteger pages = 0;
         NSArray *tracks = [library load:&error progress:^(NSString *text) {
@@ -1032,6 +1041,25 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
         if (tracks.count) [YTMUVibeInterpreter learnArtistsFrom:tracks];
         if (start.reads) dispatch_group_async(reading, aside, read); // knowing their artists by now
         if (tracks && !tracks.count) dispatch_group_wait(reading, DISPATCH_TIME_FOREVER); // new songs may do: the request says so
+        if (again && dispatch_group_wait(opening, DISPATCH_TIME_NOW) != 0) {
+            report(first, 0.1);
+            dispatch_group_wait(opening, DISPATCH_TIME_FOREVER);
+        }
+        if (again && !start.songs.count) {
+            BOOL deleted = gone.code == 404 || gone.code == 400;
+            NSString *text = deleted ? @"“%@” isn't in your library any more." : @"“%@” has no songs in it now.";
+            NSError *why = gone && !deleted ? gone : [NSError errorWithDomain:@"Musicx" code:gone.code userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:text, start.title]}];
+            if (weakSelf.generation == token && deleted) [(YTMUMadeLists *)[[YTMUAccount shared].place personal:[YTMUMadeLists class]] remove:start.list.playlistId];
+            dispatch_async(dispatch_get_main_queue(), ^{ if (weakSelf.generation == token) { [weakSelf failWith:why]; [weakSelf showMade]; } });
+            return;
+        }
+        if (again) { // what's there now is what Update is measured by
+            NSMutableArray<NSString *> *ids = [NSMutableArray array];
+            for (YTMUTrack *t in start.songs) if (t.videoId.length) [ids addObject:t.videoId];
+            YTMUMadeList *list = [start.list copy];
+            list.ids = ids;
+            start.list = list;
+        }
         // A playlist brings its own songs.
         if (!start.songs && (!tracks || (!tracks.count && !(query.sources & YTMULibrarySourceEverywhere)))) {
             dispatch_async(dispatch_get_main_queue(), ^{ if (weakSelf.generation == token) [weakSelf failWith:error]; });
@@ -1066,9 +1094,10 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
         NSDictionary *name = nil;
         UIImage *cover = nil;
         if (items.count && weakSelf.generation == token) {
-            report(@"Giving it a name…", 0.94);
+            if (!start.title.length) report(@"Giving it a name…", 0.94);
             name = [engine nameFor:items];
-            cover = [YTMUPlaylistEngine coverWithTitle:name[@"title"] query:engine.query variant:0];
+            if (again && start.list.details) name = @{@"title": name[@"title"], @"description": [YTMUPlaylistEngine describe:items was:start.list.details]};
+            cover = [YTMUPlaylistEngine coverWithTitle:name[@"title"] query:engine.query variant:start.list.cover];
         }
         MXShownList *list = items.count ? [MXShownList of:items in:engine] : nil;
         NSString *model = readBy;
@@ -1090,11 +1119,10 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
             s.playlistTitle = name[@"title"];
             s.playlistDescription = name[@"description"];
             s.cover = cover;
-            s.coverVariant = 0;
+            s.coverVariant = start.list.cover;
             s.understoodBy = model;
-            s.madeFrom = !start || start.kind == YTMUStartMade ? nil : start.kind == YTMUStartPlaylist ? [NSString stringWithFormat:@"From “%@”", start.playlist] : @"Made from what you play";
-            s.savedPlaylistId = nil;
-            s.savedIds = nil;
+            s.madeFrom = start.kind == YTMUStartAgain ? start.list.from : !start || start.kind == YTMUStartMade || start.kind == YTMUStartAnother ? nil : start.kind == YTMUStartPlaylist ? [NSString stringWithFormat:@"From “%@”", start.playlist] : @"Made from what you play";
+            s.origin = [start.list copy];
             s.fresh = nil;
             s.changeField.text = nil;
             [s show:list];
@@ -1145,7 +1173,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
         return;
     }
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Start a new one?"
-        message:@"This playlist isn't saved yet." preferredStyle:UIAlertControllerStyleAlert];
+        message:self.origin ? @"The changes to this playlist aren't saved yet." : @"This playlist isn't saved yet." preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Keep it" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Start new" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
         [self startOver];
@@ -1155,6 +1183,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 }
 
 - (void)startOver {
+    [self keepLook];
     self.generation++;
     [self.buildingEngine cancel];
     self.buildingEngine = nil;
@@ -1163,8 +1192,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     self.engine = nil;
     self.engineQueue = nil;
     self.shown = nil;
-    self.savedPlaylistId = nil;
-    self.savedIds = nil;
+    self.origin = nil;
     self.changeField.working = NO;
     [self.background setMoodEnergy:-1 valence:-1 animated:YES];
     [self reloadRecents];
@@ -1196,7 +1224,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     }
     if (start == NSNotFound) return;
     [[YTMUListenLog shared] markTryingOut:YTMUPlayOrder(ids, start, 50)];
-    NSString *saved = self.saved ? self.savedPlaylistId : nil;
+    NSString *saved = self.saved ? self.origin.playlistId : nil;
     sKept = self;
     [MXPlayer closeMusicxScreens:^{
         [MXPlayer playIds:ids from:start savedPlaylist:saved done:nil];

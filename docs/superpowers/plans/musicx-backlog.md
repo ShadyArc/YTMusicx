@@ -606,7 +606,6 @@ The owner picked all of this, in this order. Each part is pushed when it's done.
    - Screens: `MXStudioList` (the playlist, its sheets), `MXListEdit` (drag, several at once),
      `MXAddSongs` (songs that fit, search, a link), and their parts in `MXListViews`.
    - **To check on a phone:** the typing screen with the keyboard, dragging, the sheets on a small screen.
-   - Left for 6: "Save as a copy", "Make another like this", and saving changes into the same playlist.
 5. **More ways to start (built 2026-12-25, not yet seen on a phone).**
    - `YTMUStart` is what a playlist can be made from; `YTMUMixes` holds the blend of artists and the mix
      in parts, `YTMUFromPlaylist` what's wrong in a playlist and what a longer or cleaner one starts with.
@@ -616,8 +615,16 @@ The owner picked all of this, in this order. Each part is pushed when it's done.
      `MXPartsPage` in the frame of `MXStartPages`, and `MXMaking` while a playlist is made.
    - **To check on a phone:** dragging parts, the sliders, the songs dropping in, playlists of hundreds of
      songs, and saving a very long copy (all its songs go in one request).
-6. **Keep going after saving:** reopen, change and update a playlist Musicx made. One it didn't make
-   is never changed without asking first.
+6. **Keep going after saving (built 2026-12-26, not yet seen on a phone).** One it didn't make is never
+   changed without asking first.
+   - `YTMUMadeLists` remembers, for each account, what every saved playlist was asked for, its songs, locks
+     and cover. `YTMUPlaylistUpdate` brings one in the library to a list with few requests: new songs go in
+     first, others go out last, and it reads it again until it's right.
+   - Before an update the playlist is read as it is there, so changes made elsewhere are never lost silently.
+   - A long playlist is opened whole or not at all.
+   - Screens: `MXStudioSave` (Save, Saved, Update, copy, another), the shelf in `MXStudioStart`, `MXMadePage`.
+   - **To check on a phone:** that YouTube Music takes the changes (`browse/edit_playlist` was never tried on a
+     real account), an update of a playlist of hundreds of songs, the shelf, the sheets.
 
 ## 14. Your Musicx, as far as it can go (pictures approved 2026-12-25, being built)
 

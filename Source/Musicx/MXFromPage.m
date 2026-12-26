@@ -5,7 +5,7 @@
 #import "../AIPlaylist/YTMUFromPlaylist.h"
 #import "../AIPlaylist/YTMUInnerTube.h"
 
-// "A playlist": their playlists, and what to make of the one they pick. It's only ever read.
+// "A playlist": their playlists, and what to make of the one they pick. Here it's only read; saving is up to them (MXStudioSave).
 
 @implementation MXMinePage {
     YTMUAccountPlace *_place;
@@ -30,7 +30,7 @@
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error = nil;
-        NSArray<NSDictionary<NSString *, id> *> *all = [YTMUInnerTube theirPlaylists:&error];
+        NSArray<NSDictionary<NSString *, id> *> *all = MXTheirPlaylists(place, &error);
         NSMutableArray<MXPick *> *picks = [NSMutableArray array];
         for (NSDictionary *p in all) {
             MXPick *pick = [MXPick new];
@@ -46,10 +46,9 @@
             if (!all) [me say:error.localizedDescription ?: @"Your playlists couldn't be read." button:@"Try again" then:^{ [weakSelf load]; }];
             else if (!picks.count) [me say:@"There are no playlists in your library yet." button:nil then:nil];
             else {
-                NSArray *names = [picks valueForKey:@"title"];
                 me.onPick = ^(MXPick *pick) {
                     [weakSelf.view endEditing:YES];
-                    [weakSelf.navigationController pushViewController:[[MXFromPage alloc] initWithPlaylist:pick.value besides:names] animated:YES];
+                    [weakSelf.navigationController pushViewController:[[MXFromPage alloc] initWithPlaylist:pick.value for:place] animated:YES];
                 };
                 me.groups = @[@[@"", picks]];
             }
@@ -129,18 +128,21 @@
 
 @implementation MXFromPage {
     NSDictionary<NSString *, id> *_playlist;
-    NSArray<NSString *> *_names;
+    YTMUAccountPlace *_place;
+    BOOL _made; // by Musicx
     YTMUFromPlaylist *_from; // nil until its songs are read
+    NSArray<YTMUTrack *> *_all; // those, repeats too
     NSArray<YTMUSongToDrop *> *_drops;
     NSString *_problem;
     NSUInteger _read;
     UILabel *_about;
 }
 
-- (instancetype)initWithPlaylist:(NSDictionary<NSString *, id> *)playlist besides:(NSArray<NSString *> *)names {
+- (instancetype)initWithPlaylist:(NSDictionary<NSString *, id> *)playlist for:(YTMUAccountPlace *)place {
     if ((self = [super initWithNibName:nil bundle:nil])) {
         _playlist = [playlist copy];
-        _names = [names copy];
+        _place = place;
+        _made = [[YTMUInnerTube madePlaylistsIn:place] containsObject:playlist[@"id"]];
         self.title = playlist[@"title"];
     }
     return self;
@@ -170,6 +172,7 @@
             MXFromPage *me = weakSelf;
             if (!me) return;
             me->_from = from;
+            me->_all = songs;
             me->_drops = drops;
             me->_problem = from ? nil : error.localizedDescription ?: @"Its songs couldn't be read.";
             [me rebuild];
@@ -216,7 +219,7 @@
     [self line:@"wand.and.stars" title:@"Clean it up" note:line ?: (_from ? @"No repeats, and nothing you always skip" : @"Repeats, and songs you always skip") tap:^{ [weakSelf clean]; }];
     [self line:@"waveform.path.ecg" title:@"Put it in a better order" note:@"Neighbours that mix well" tap:^{ [weakSelf make:YTMUFromOrder more:0 of:nil]; }];
     [self line:@"bubble.left" title:@"Tell me what to change" note:@"“Take out the sad ones”" tap:^{ [weakSelf change]; }];
-    UILabel *safe = MXLabel(@"Your playlist stays as it is. What you make here is a new one, saved only when you say so.", 14, UIFontWeightRegular, MXDream.secondaryText);
+    UILabel *safe = MXLabel(@"Your playlist stays as it is while you try things. At the end you can update it, or save a copy.", 14, UIFontWeightRegular, MXDream.secondaryText);
     [self.stack addArrangedSubview:MXInset(MXCard(safe), 16, 0, 0)];
 }
 
@@ -236,7 +239,19 @@
 
 - (void)go:(YTMUStart *)start {
     if (!start) return;
-    start.title = [YTMUStart copyOf:start.title besides:_names];
+    YTMUMadeLists *made = [_place personal:[YTMUMadeLists class]];
+    if (start.act == YTMUFromTwin) start.title = [made nameFor:start.title];
+    else {
+        // It's still this one: saving can bring it up to date.
+        YTMUMadeList *list = [[made listFor:_playlist[@"id"]] copy] ?: [YTMUMadeList new];
+        list.playlistId = _playlist[@"id"];
+        list.title = _playlist[@"title"];
+        NSMutableArray<NSString *> *ids = [NSMutableArray array];
+        for (YTMUTrack *t in _all) if (t.videoId.length) [ids addObject:t.videoId];
+        list.ids = ids;
+        list.theirs = !_made;
+        start.list = list;
+    }
     [MXStudioViewController make:start from:self];
 }
 

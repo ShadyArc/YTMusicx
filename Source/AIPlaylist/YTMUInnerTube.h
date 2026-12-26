@@ -98,9 +98,14 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 
 // Every playlist in their library, for choosing one: @"title", @"id", and when YouTube Music says them
 // @"songs" (how many, a number) and @"picture" (a link). nil when it couldn't be read. Blocking.
-+ (NSArray<NSDictionary<NSString *, id> *> *)theirPlaylists:(NSError **)error;
++ (NSArray<NSDictionary<NSString *, id> *> *)theirPlaylists:(BOOL *)all error:(NSError **)error; // all: every page of them could be read
 // Its songs in its order, a song that's in it twice twice. page(n): songs read so far. Blocking.
 + (NSArray<YTMUTrack *> *)songsOfPlaylist:(NSString *)playlistId page:(void (^)(NSUInteger count))page error:(NSError **)error;
+// For changing one (YTMUPlaylistUpdate): its entries, each @[its own id in the playlist, the video id], all of
+// them or nil. Songs that were taken down aren't among them. Blocking.
++ (NSArray<NSArray<NSString *> *> *)entriesOfPlaylist:(NSString *)playlistId error:(NSError **)error;
+// Changes in YouTube's words, done in their order. refused: it answered, and didn't take them. Blocking.
++ (BOOL)editPlaylist:(NSString *)playlistId actions:(NSArray<NSDictionary *> *)actions refused:(BOOL *)refused error:(NSError **)error;
 // Their library's playlists in a browse page: @[@{@"title", @"id"}], without Liked Music,
 // Episodes for Later, repeats or the ids in skip.
 + (NSArray<NSDictionary<NSString *, id> *> *)playlistsIn:(id)page skipping:(NSSet<NSString *> *)skip;
@@ -109,6 +114,7 @@ static const NSUInteger YTMULibrarySourceBoth = YTMULibrarySourceLiked | YTMULib
 + (NSDictionary<NSString *, NSArray<NSString *> *> *)fetchPlaylistLabels;
 // Remembers a playlist the studio saved for this account, so it's never read back as theirs.
 + (void)noteMadePlaylist:(NSString *)playlistId in:(YTMUAccountPlace *)place;
++ (NSArray<NSString *> *)madePlaylistsIn:(YTMUAccountPlace *)place; // their ids, the newest last
 
 // Removes the private "Musicx preview" playlist older versions played the studio through
 // (network; background thread). Playing no longer saves anything.

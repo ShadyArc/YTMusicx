@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import "../AIPlaylist/YTMUListening.h"
+@class MXTap, YTMUMadeList;
 
 // What Musicx's pages are built of, in YouTube Music's look: a page that scrolls on the account's
 // colour, cards, rows, switches with a few choices, bars, pictures, tiles, and sheets that come up
@@ -14,6 +15,7 @@ void MXFill(UIView *view, UIView *in, CGFloat top, CGFloat side, CGFloat bottom)
 UIView *MXCard(UIView *content);                                                     // with the page's margins
 UIView *MXSectionHead(NSString *title, NSString *button, void (^tapped)(void));      // button nil: only the title
 CGFloat MXHeightOf(UIView *view, CGFloat width);                                     // laid out at that width
+MXTap *MXSmallButton(NSString *title, void (^tapped)(void)); // outlined, next to a section's name
 UIImage *MXSymbol(NSString *name, CGFloat size, UIImageSymbolWeight weight);
 UITextField *MXSearchField(NSString *hint);                                          // 44 high, with a magnifying glass
 UITextField *MXWordsField(NSString *hint);                                           // the same for anything else, without it
@@ -52,6 +54,7 @@ UITextField *MXWordsField(NSString *hint);                                      
 - (void)showSong:(NSString *)videoId;
 - (void)showLink:(NSString *)link;
 - (void)showArtist:(NSString *)name song:(NSString *)videoId; // the cover of that song when there's no picture of them
+- (void)showMade:(YTMUMadeList *)list; // a playlist Musicx made: the cover it drew for it
 @end
 
 // A line of a page: a picture or an icon, a title, a line under it, and what's at its end.
@@ -112,6 +115,7 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action);
 // A long list to pick from, with a field to search in.
 @interface MXPick : NSObject
 @property (nonatomic, copy) NSString *title, *note, *videoId, *artist, *picture; // artist: shows theirs; picture: a link
+@property (nonatomic, strong) YTMUMadeList *made; // shows its cover
 @property (nonatomic, strong) id value;
 + (instancetype)artist:(NSString *)name note:(NSString *)note song:(NSString *)videoId;
 + (instancetype)song:(YTMUTrack *)song note:(NSString *)note;

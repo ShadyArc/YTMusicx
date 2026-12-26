@@ -1,5 +1,7 @@
 #import "YTMUStart.h"
+#import "YTMUMadeLists.h"
 #import "YTMUSongCopies.h"
+#import "YTMUVibeInterpreter.h"
 
 static const NSUInteger kLeast = 5, kMost = 30; // songs of one
 
@@ -12,6 +14,10 @@ static const NSUInteger kLeast = 5, kMost = 30; // songs of one
 @property (nonatomic, readwrite) NSUInteger more;
 @property (nonatomic, copy, readwrite) NSString *playlist;
 @property (nonatomic, copy, readwrite) YTMUVibeQuery *(^reads)(NSUInteger, BOOL *);
+@property (nonatomic, copy, readwrite) NSArray<YTMUTrack *> *without;
+@property (nonatomic, readwrite) BOOL likeThem;
+@property (nonatomic, copy) YTMUVibeQuery *asked;
+@property (nonatomic, copy) NSArray<YTMUTrack *> *(^loads)(NSError **error);
 @property (nonatomic, copy) NSArray<NSString *> *artists; // or the song, for YTMUStartSong
 @end
 
@@ -132,6 +138,29 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
     return s;
 }
 
++ (YTMUStart *)again:(YTMUMadeList *)list songs:(NSArray<YTMUTrack *> *(^)(NSError **error))songs {
+    YTMUStart *s = [self kind:YTMUStartAgain name:list.title note:nil title:list.title];
+    s.list = list;
+    s.loads = songs;
+    s.basis = list.basis;
+    if (list.query) s.asked = [YTMUVibeQuery queryWithDictionary:list.query];
+    else if (list.asked.length) s.asked = [YTMUVibeInterpreter localInterpret:list.asked sources:YTMULibrarySourceBoth | YTMULibrarySourceEverywhere];
+    return s;
+}
+
+- (BOOL)load:(NSError **)error {
+    if (!self.songs && self.loads) self.songs = self.loads(error);
+    return self.songs != nil || !self.loads;
+}
+
++ (YTMUStart *)another:(NSString *)title asked:(YTMUVibeQuery *)query of:(NSArray<YTMUTrack *> *)songs {
+    YTMUStart *s = [self kind:YTMUStartAnother name:title.length ? title : @"these songs" note:nil title:title];
+    s.without = songs;
+    s.asked = query;
+    s.likeThem = !query.said.length;
+    return s;
+}
+
 #pragma mark - The start screen
 
 + (NSString *)captionFor:(NSUInteger)sources newShare:(double)share {
@@ -156,19 +185,6 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
              @[@"Calm before sleep", @"calm quiet songs before sleep"]];
 }
 
-+ (NSString *)copyOf:(NSString *)name besides:(NSArray<NSString *> *)names {
-    NSMutableSet<NSString *> *taken = [NSMutableSet set];
-    for (NSString *n in names) [taken addObject:n.lowercaseString];
-    if (![taken containsObject:name.lowercaseString]) return name;
-    // "Leg Day 2" of a "Leg Day 2" is the third.
-    NSRange number = [name rangeOfString:@" [2-9]$" options:NSRegularExpressionSearch];
-    NSString *plain = number.location == NSNotFound ? name : [name substringToIndex:number.location];
-    for (NSUInteger i = 2;; i++) {
-        NSString *next = [NSString stringWithFormat:@"%@ %lu", plain, (unsigned long)i];
-        if (![taken containsObject:next.lowercaseString]) return next;
-    }
-}
-
 + (NSString *)words:(NSString *)words playing:(YTMUTrack *)song about:(BOOL *)about {
     NSString *text = [words ?: @"" stringByReplacingOccurrencesOfString:@"\u2019" withString:@"'"];
     NSRange at = [text rangeOfString:kLikeIt options:NSRegularExpressionSearch | NSCaseInsensitiveSearch];
@@ -179,8 +195,19 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
 }
 
 - (YTMUVibeQuery *)query {
+    if (self.asked && !self.likeThem) return [self.asked copy];
     YTMUVibeQuery *q = [YTMUVibeQuery defaultQuery];
     q.prompt = q.vibeText = @"";
+    if (self.kind == YTMUStartAgain) return q; // nothing is known of what it was asked for
+    if (self.likeThem) {
+        q.prompt = [@"songs like " stringByAppendingString:self.name];
+        q.seeds = @[self.name];
+        q.count = MIN((NSUInteger)100, self.without.count);
+        q.countSaid = YES;
+        q.sources = YTMULibrarySourceBoth | YTMULibrarySourceEverywhere;
+        q.discovery = 0.5;
+        return q;
+    }
     if (self.kind == YTMUStartPlaylist) {
         q.prompt = [@"songs like " stringByAppendingString:self.playlist];
         q.seeds = @[self.playlist];

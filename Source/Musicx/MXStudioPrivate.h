@@ -7,6 +7,7 @@
 #import "MXTalkOver.h"
 #import "../AIPlaylist/YTMUAccount.h"
 #import "../AIPlaylist/YTMUChips.h"
+#import "../AIPlaylist/YTMUMadeLists.h"
 #import "../AIPlaylist/YTMUPlaylistEngine.h"
 
 // The studio in four files: MXStudioViewController (the request, making the playlist, playing it),
@@ -58,7 +59,7 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 @property (nonatomic, strong) UIStackView *bubbleStack; // setup steps still missing
 @property (nonatomic, strong) UILabel *bigTitle;
 @property (nonatomic, strong) MXBubble *libraryBubble, *keyBubble;
-@property (nonatomic, strong) UIStackView *sourceHolder, *startHolder, *ideaHolder; // MXStudioStart fills them
+@property (nonatomic, strong) UIStackView *sourceHolder, *startHolder, *madeHolder, *ideaHolder; // MXStudioStart fills them
 @property (nonatomic, strong) UILabel *sourceCaption;
 @property (nonatomic, strong) MXTap *createButton, *micButton, *spareButton; // spare: "Surprise me", or "Clear"
 @property (nonatomic, strong) UILabel *createLabel, *spareLabel;
@@ -102,8 +103,7 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 @property (nonatomic, strong) dispatch_queue_t engineQueue; // one thing after another
 @property (atomic, strong) YTMUPlaylistEngine *buildingEngine; // the one making a playlist right now, to stop it on cancel
 @property (nonatomic, copy) NSString *playlistTitle, *playlistDescription, *understoodBy;
-@property (nonatomic, copy) NSString *savedPlaylistId;       // once saved, Play uses it
-@property (nonatomic, copy) NSArray<NSString *> *savedIds;   // the songs as they were saved
+@property (nonatomic, strong) YTMUMadeList *origin;          // the playlist in their library this is, as it is there; nil: not saved yet
 @property (nonatomic, strong) UIImage *cover;
 @property (nonatomic) NSUInteger coverVariant;
 @property (nonatomic, strong) YTMUAccountPlace *place; // the account all this is for
@@ -121,6 +121,7 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 - (void)talkForChange;
 - (void)showError:(NSError *)error;
 - (void)reloadRecents;
+- (void)createFor:(NSString *)typed start:(YTMUStart *)start;
 @end
 
 UILabel *MXStartHead(NSString *text); // over a section of the start screen
@@ -128,7 +129,10 @@ UILabel *MXStartHead(NSString *text); // over a section of the start screen
 @interface MXStudioViewController (Start)
 - (UIView *)buildSources;      // Liked, History, New
 - (UIView *)buildStarts;       // this song, a playlist, artists, parts
+- (UIView *)buildMade;        // the playlists Musicx saved
 - (UIView *)buildIdeas;
+- (void)showMade;
+- (void)refreshMade;           // from their library, when that wasn't read just now
 - (void)showSources;
 - (void)showStarts;
 - (void)showIdeas;
@@ -154,7 +158,6 @@ UILabel *MXStartHead(NSString *text); // over a section of the start screen
 - (void)sizeHero;
 - (void)updateTableInsets;
 - (void)updateListButtons;
-- (BOOL)saved; // the list is in their library just as it is
 - (NSArray<NSString *> *)ids;
 // Makes a change, then shows it. then: whether anything changed and what was said, on the main thread.
 - (void)run:(MXListWork)work at:(NSString *)doing then:(void (^)(BOOL changed, NSString *said))then;
@@ -163,6 +166,19 @@ UILabel *MXStartHead(NSString *text); // over a section of the start screen
 - (void)refineWith:(NSString *)text;
 - (void)undo;
 - (void)redo;
-- (void)rename;
 - (void)closeListPages; // what's open about the list goes
+@end
+
+// Its name and cover, and their library: a new playlist, or the one there brought up to date.
+@interface MXStudioViewController (Save)
+- (BOOL)saved;           // it's in their library just as it is here
+- (void)showSaveAct;     // Save, Saved or Update
+- (void)save;
+- (void)saveCopy;
+- (void)makeAnother;     // like this one, with other songs
+- (void)rename;
+- (void)drawCover;
+- (void)newCover;
+- (void)shareCover;
+- (void)keepLook;        // the cover and the locks: Musicx's own, so they need no Update
 @end

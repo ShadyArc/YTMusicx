@@ -126,22 +126,26 @@ static void Tight(UIView *view) {
     [view setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 }
 
-UIView *MXSectionHead(NSString *title, NSString *button, void (^tapped)(void)) {
-    UILabel *name = MXLabel(title, 18, UIFontWeightBold, MXDream.text);
-    name.accessibilityTraits = UIAccessibilityTraitHeader;
-    if (!button.length) return MXInset(name, 26, 16, 8);
+MXTap *MXSmallButton(NSString *title, void (^tapped)(void)) {
     MXTap *more = [MXTap new];
-    UILabel *words = MXLabel(button, 13, UIFontWeightSemibold, MXDream.text);
+    UILabel *words = MXLabel(title, 13, UIFontWeightSemibold, MXDream.text);
     words.numberOfLines = 1;
     Tight(words);
     [more hold:words top:8 side:13 bottom:8];
     more.layer.cornerRadius = 16;
     more.layer.borderWidth = 1;
     more.layer.borderColor = White(0.22).CGColor;
-    more.accessibilityLabel = button;
+    more.accessibilityLabel = title;
     more.onTap = tapped;
     Tight(more);
-    return MXInset(Stack(@[name, more], NO, 12), 22, 16, 6);
+    return more;
+}
+
+UIView *MXSectionHead(NSString *title, NSString *button, void (^tapped)(void)) {
+    UILabel *name = MXLabel(title, 18, UIFontWeightBold, MXDream.text);
+    name.accessibilityTraits = UIAccessibilityTraitHeader;
+    if (!button.length) return MXInset(name, 26, 16, 8);
+    return MXInset(Stack(@[name, MXSmallButton(button, tapped)], NO, 12), 22, 16, 6);
 }
 
 #pragma mark - Scrolling
@@ -888,8 +892,9 @@ UISwitch *MXSwitch(BOOL on, id target, SEL action) {
 }
 - (void)show:(MXPick *)pick picked:(BOOL)picked several:(BOOL)several {
     _round.hidden = !pick.artist;
-    _square.hidden = pick.artist || (!pick.videoId && !pick.picture);
+    _square.hidden = pick.artist || (!pick.videoId && !pick.picture && !pick.made);
     if (pick.artist) [_round showArtist:pick.artist song:pick.videoId];
+    else if (pick.made) [_square showMade:pick.made];
     else if (pick.picture) [_square showLink:pick.picture];
     else if (pick.videoId) [_square showSong:pick.videoId];
     _title.text = pick.title;

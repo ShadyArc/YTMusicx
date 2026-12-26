@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "YTMUListening.h"
 #import "YTMUVibeQuery.h"
+@class YTMUMadeList;
 
 // A playlist to make with one tap on the Listening and artist pages: "Forgotten", "Evenings",
 // "The best of Mira Sol". Either exactly these songs, or a request that's picked for as always.
@@ -12,6 +13,8 @@ typedef NS_ENUM(NSInteger, YTMUStartKind) {
     YTMUStartThese,                                                                      // songs they looked up
     YTMUStartPlaylist,                                                                   // one of their own playlists
     YTMUStartMade,                                                                       // a blend or parts
+    YTMUStartAgain,                                                                      // one that's saved, opened again
+    YTMUStartAnother,                                                                    // like one that's there, with other songs
 };
 
 // What to make of a playlist of theirs: open it as it is, put more songs in, others that feel the same, or
@@ -46,6 +49,17 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 @property (nonatomic, readonly) NSUInteger more;  // songs to put in, for YTMUFromGrow
 @property (nonatomic, copy, readonly) NSString *playlist; // its name
 
+// A saved one as it is in the library now: `songs` reads them, and is run by -load:, off the main thread.
++ (YTMUStart *)again:(YTMUMadeList *)list songs:(NSArray<YTMUTrack *> *(^)(NSError **error))songs;
+- (BOOL)load:(NSError **)error; // YES as well when its songs are there already
+// What a playlist was asked for, with none of its songs. When it came from songs and not from words:
+// songs like those.
++ (YTMUStart *)another:(NSString *)title asked:(YTMUVibeQuery *)query of:(NSArray<YTMUTrack *> *)songs;
+@property (nonatomic, strong) YTMUMadeList *list;                    // the one in the library it is: what's saved goes there
+@property (nonatomic, copy, readonly) NSArray<YTMUTrack *> *without; // of YTMUStartAnother: the songs that don't come back
+@property (nonatomic, readonly) BOOL likeThem;                       // ...and what the new ones have to be like
+@property (nonatomic, copy) NSString *basis;                         // of both: the playlist of theirs its request is about, by name
+
 // "Songs like this one", "same vibe as what's playing": with that song's name in it. As it is when it isn't
 // about the song that's playing; `about` says whether it is, also when nothing plays.
 + (NSString *)words:(NSString *)words playing:(YTMUTrack *)song about:(BOOL *)about;
@@ -54,6 +68,4 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 + (NSString *)captionFor:(NSUInteger)sources newShare:(double)share;
 // Ideas for the time of day: @[on the chip, the request it writes].
 + (NSArray<NSArray<NSString *> *> *)ideasAt:(NSInteger)hour;
-// A name none of `names` has yet: "Leg Day 2".
-+ (NSString *)copyOf:(NSString *)name besides:(NSArray<NSString *> *)names;
 @end

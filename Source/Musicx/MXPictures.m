@@ -1,3 +1,5 @@
+#import "../AIPlaylist/YTMUMadeLists.h"
+#import "../AIPlaylist/YTMUPlaylistEngine.h"
 #import "MXPage.h"
 #import "MXDreamUI.h"
 #import "../AIPlaylist/YTMUAccountPage.h"
@@ -167,6 +169,41 @@ static NSString *Cover(NSString *videoId) { return [NSString stringWithFormat:@"
     NSString *wanted = [@"song " stringByAppendingString:videoId ?: @""];
     [self start:wanted];
     if (videoId.length) [self load:Cover(videoId) for:wanted failed:nil];
+}
+
+// One after the other: each is drawn large, then made small.
+static dispatch_queue_t Drawing(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("musicx.covers", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
+    return q;
+}
+
+- (void)showMade:(YTMUMadeList *)list {
+    if (!list.query && list.picture.length) { [self showLink:list.picture]; return; } // from before Musicx kept what its cover is drawn from
+    NSString *title = list.title;
+    NSUInteger variant = list.cover;
+    NSDictionary *asked = list.query;
+    YTMUVibeQuery *query = asked ? [YTMUVibeQuery queryWithDictionary:asked] : [YTMUVibeQuery defaultQuery];
+    CGFloat side = _side, scale = [UIScreen mainScreen].scale;
+    NSString *wanted = [NSString stringWithFormat:@"made %.0f %lu %.2f %.2f %@", side, (unsigned long)variant, query.energy, query.valence, title];
+    [self start:wanted];
+    UIImage *ready = [Shown() objectForKey:wanted];
+    if (ready) { self.image = ready; return; }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(Drawing(), ^{
+        __block BOOL gone = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{ MXPicture *view = weakSelf; gone = !view || ![view->_wanted isEqualToString:wanted]; }); // scrolled past
+        if (gone) return;
+        UIImage *image;
+        @autoreleasepool { image = Square([YTMUPlaylistEngine coverWithTitle:title query:query variant:variant], side, scale); }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (image) [Shown() setObject:image forKey:wanted];
+            MXPicture *view = weakSelf;
+            if (!view || ![view->_wanted isEqualToString:wanted]) return;
+            [UIView transitionWithView:view duration:0.2 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{ view.image = image; } completion:nil];
+        });
+    });
 }
 
 - (void)showLink:(NSString *)link {

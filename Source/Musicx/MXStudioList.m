@@ -146,8 +146,6 @@ static UILabel *Centred(NSString *text, CGFloat size, UIFontWeight weight, UICol
 
 @implementation MXStudioViewController (List)
 
-- (BOOL)saved { return self.savedPlaylistId.length && self.items.count && [self.savedIds isEqualToArray:[self ids]]; }
-
 - (NSArray<NSString *> *)ids {
     NSMutableArray<NSString *> *ids = [NSMutableArray array];
     for (YTMUPlaylistItem *it in self.items) if (it.track.videoId.length) [ids addObject:it.track.videoId];
@@ -234,7 +232,7 @@ static UILabel *Centred(NSString *text, CGFloat size, UIFontWeight weight, UICol
         ((UIView *)b[0]).alpha = !here ? 0 : can ? 1 : 0.35;
         ((UIControl *)b[0]).enabled = here && can;
     }
-    if (self.saveAct) { BOOL saved = [self saved]; MXSetAct(self.saveAct, saved ? @"checkmark" : @"bookmark", saved ? @"Saved" : @"Save"); }
+    [self showSaveAct];
 }
 
 - (void)rebuildQuick {
@@ -333,7 +331,8 @@ static UILabel *Centred(NSString *text, CGFloat size, UIFontWeight weight, UICol
 
     // The buttons, their circles in line with the larger one to play.
     BOOL saved = [self saved];
-    self.saveAct = MXAct(saved ? @"checkmark" : @"bookmark", saved ? @"Saved" : @"Save", NO, ^{ [weakSelf save]; });
+    self.saveAct = MXAct(@"bookmark", @"Save", NO, ^{ [weakSelf save]; });
+    [self showSaveAct];
     MXTap *play = MXAct(@"play.fill", saved ? @"Play" : @"Play without saving", YES, ^{ [weakSelf playAll]; });
     NSString *list = [UIImage systemImageNamed:@"checklist"] ? @"checklist" : @"list.bullet";
     UIStackView *acts = [[UIStackView alloc] initWithArrangedSubviews:@[
@@ -809,6 +808,8 @@ static UILabel *Centred(NSString *text, CGFloat size, UIFontWeight weight, UICol
     [sheet add:@"Rename" note:nil symbol:@"pencil" then:^{ [weakSelf rename]; }];
     [sheet add:@"Change the cover" note:nil symbol:@"photo" then:^{ [weakSelf newCover]; }];
     [sheet add:@"Share the cover" note:nil symbol:@"square.and.arrow.up" then:^{ [weakSelf shareCover]; }];
+    if (self.origin) [sheet add:@"Save as a copy" note:@"This one stays in your library as it is there" symbol:@"plus.square.on.square" then:^{ [weakSelf saveCopy]; }];
+    [sheet add:@"Make another like this" note:@"The same wishes, all different songs" symbol:@"sparkles" then:^{ [weakSelf makeAnother]; }];
     UILabel *head = MXLabel(@"Changes", 16, UIFontWeightBold, MXDream.text);
     head.accessibilityTraits = UIAccessibilityTraitHeader;
     [sheet addView:MXInset(head, 14, 20, 4)];
@@ -873,92 +874,6 @@ static UILabel *Centred(NSString *text, CGFloat size, UIFontWeight weight, UICol
     UIViewController *open = self.presentedViewController;
     for (Class c in @[[MXSheet class], [MXListEdit class], [MXAddSongs class], [MXStartNav class], [UIAlertController class], [UIActivityViewController class]])
         if ([open isKindOfClass:c]) { [self dismissViewControllerAnimated:NO completion:nil]; return; }
-}
-
-#pragma mark - Name, cover, save
-
-- (void)rename {
-    if (self.busy) return;
-    if ([self saved]) { [MXUndoToast show:@"Already saved. Rename it in your library." in:self.view above:self.changeBar undo:nil]; return; }
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Name your playlist" message:nil preferredStyle:UIAlertControllerStyleAlert];
-    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
-        f.text = self.playlistTitle;
-        f.clearButtonMode = UITextFieldViewModeWhileEditing;
-        f.autocapitalizationType = UITextAutocapitalizationTypeWords;
-    }];
-    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    __weak UIAlertController *weakAlert = a;
-    [a addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        NSString *t = Trimmed(weakAlert.textFields.firstObject.text);
-        if (!t.length) return;
-        self.playlistTitle = t;
-        [self drawCover];
-    }]];
-    [self presentViewController:a animated:YES completion:nil];
-}
-
-- (void)drawCover {
-    self.cover = [YTMUPlaylistEngine coverWithTitle:self.playlistTitle query:self.shown.query variant:self.coverVariant];
-    [self rebuildHero];
-}
-
-- (void)newCover {
-    self.coverVariant++;
-    [UIView transitionWithView:self.tableView duration:0.35 options:UIViewAnimationOptionTransitionCrossDissolve animations:^{ [self drawCover]; } completion:nil];
-    [MXDream success];
-    __weak typeof(self) weakSelf = self;
-    [MXUndoToast show:@"New cover. Not it? Change it again" in:self.view above:self.changeBar undo:^{
-        MXStudioViewController *s = weakSelf;
-        if (!s.coverVariant || !s.engine) return;
-        s.coverVariant--;
-        [s drawCover];
-    }];
-}
-
-- (void)shareCover {
-    if (!self.cover) return;
-    UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:@[self.cover] applicationActivities:nil];
-    vc.popoverPresentationController.sourceView = self.view;
-    vc.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), 120, 1, 1);
-    [self presentViewController:vc animated:YES completion:nil];
-}
-
-- (void)save {
-    if (self.busy || !self.items.count) return;
-    if ([self saved]) { [MXUndoToast show:@"It's in your library already" in:self.view above:self.changeBar undo:nil]; return; }
-    [MXDream tap];
-    self.busy = YES;
-    MXSetAct(self.saveAct, @"ellipsis", @"Saving…");
-    NSArray<YTMUPlaylistItem *> *items = self.items;
-    NSArray<NSString *> *ids = [self ids];
-    NSString *title = self.playlistTitle, *description = self.playlistDescription, *prompt = self.shown.query.said;
-    BOOL before = self.savedPlaylistId.length > 0; // changed since
-    NSUInteger token = self.generation;
-    YTMUAccountPlace *place = [YTMUAccount shared].place; // whose playlist it is, also after a switch
-
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSError *error = nil;
-        NSString *playlistId = [YTMUInnerTube createPlaylistWithTitle:title description:description videoIds:ids
-                                                               privacy:[(YTMUUsual *)[place personal:[YTMUUsual class]] privacy] error:&error];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            BOOL current = self.generation == token;
-            if (current) self.busy = NO;
-            if (!playlistId) { if (current) { [self updateListButtons]; [self showError:error]; } return; }
-            // Kept for the Recent list only: what you listen to is what shapes later playlists.
-            NSMutableArray *kept = [NSMutableArray array];
-            for (YTMUPlaylistItem *it in items) [kept addObject:[it label]];
-            [(YTMUTasteMemory *)[place personal:[YTMUTasteMemory class]] recordSessionWithPrompt:prompt playlistName:title songs:kept];
-            [YTMUInnerTube noteMadePlaylist:playlistId in:place]; // never read back as one of theirs
-            [self reloadRecents];
-            if (!current) return;
-            self.savedPlaylistId = playlistId;
-            self.savedIds = ids;
-            [self updateListButtons];
-            if (!self.view.window) return;
-            [MXDream success];
-            [MXUndoToast show:before ? @"Saved as a new playlist. The one from before is still in your library" : @"Saved to your library" in:self.view above:self.changeBar undo:nil];
-        });
-    });
 }
 
 @end

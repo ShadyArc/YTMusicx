@@ -1,3 +1,4 @@
+#import "YTMUMadeLists.h"
 #import "YTMUPlaylistEngine.h"
 #import "YTMUAIClient.h"
 #import "YTMULibrary.h"
@@ -328,7 +329,7 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
 @property (nonatomic, strong) NSMutableArray<YTMUListState *> *past, *future; // for undo and redo
 @property (nonatomic, copy) NSString *arrived;     // what was done last ("Swapped 3 songs"), and when
 @property (nonatomic, strong) NSDate *arrivedAt;
-@property (nonatomic, copy) NSString *basisName;       // the playlist of theirs it starts from, and its songs
+@property (nonatomic, copy, readwrite) NSString *basisName;       // the playlist of theirs it starts from, and its songs
 @property (nonatomic, copy) NSArray<YTMUTrack *> *basis;
 @property (nonatomic, copy) NSSet<NSString *> *basisIds, *basisRecordings; // for a twin: none of these
 @property (nonatomic) BOOL longer;                 // the list only gets longer: every song in it stays
@@ -1995,23 +1996,20 @@ static BOOL SoundsClassic(NSString *prompt) {
 }
 
 - (NSArray<YTMUPlaylistItem *> *)make:(YTMUStart *)start for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress {
-    self.basisName = start.playlist; self.basis = start.playlist ? start.songs : nil;
+    self.basisName = start.playlist ?: start.basis ?: (start.likeThem ? start.name : nil); self.basis = self.basisName ? start.songs ?: start.without : nil;
     self.basisIds = self.basisRecordings = nil;
-    if (!start.playlist) return start.songs ? [self listOf:start.songs for:query progress:progress] : [self buildFor:query progress:progress];
+    BOOL again = start.kind == YTMUStartAgain, another = start.kind == YTMUStartAnother;
+    if (!start.playlist && !again && !another) return start.songs ? [self listOf:start.songs for:query progress:progress] : [self buildFor:query progress:progress];
     YTMULibrary *library = [YTMULibrary shared];
     [library beginForegroundWork];
     NSArray<YTMUPlaylistItem *> *out = nil;
-    if (start.act == YTMUFromTwin) {
-        if (progress) progress([NSString stringWithFormat:@"Getting to know “%@”…", start.playlist], 0.01);
-        [self lookUp:start.songs lookups:YTMULookupMetadata | YTMULookupLyrics seconds:6 text:nil progress:nil from:0 to:0];
-        NSMutableSet *ids = [NSMutableSet set], *recordings = [NSMutableSet set];
-        for (YTMUTrack *t in start.songs) {
-            if (t.videoId.length) [ids addObject:t.videoId];
-            NSString *k = [YTMUSongCopies keyForTitle:t.title artist:t.artist];
-            if (k.length) [recordings addObject:k];
-        }
-        self.basisIds = ids; self.basisRecordings = recordings;
-        out = [self buildFor:[self query:query like:start.songs] progress:progress];
+    if (another) {
+        out = [self none:start.without for:query like:start.likeThem progress:progress];
+    } else if (again) {
+        out = [self list:start.songs for:query act:YTMUFromOpen theirs:YES progress:progress];
+        for (YTMUPlaylistItem *it in out) it.held = [start.list.kept containsObject:it.track.videoId ?: @""];
+    } else if (start.act == YTMUFromTwin) {
+        out = [self none:start.songs for:query like:YES progress:progress];
     } else {
         out = [self list:start.songs for:query act:start.act theirs:YES progress:progress];
         if (start.act == YTMUFromGrow && out.count) out = [self grow:out by:start.more like:start.songs progress:progress];
@@ -2020,6 +2018,23 @@ static BOOL SoundsClassic(NSString *prompt) {
     [library endForegroundWork];
     [self tell:out];
     return out;
+}
+
+// A playlist without any of these songs; `like`: what they have in common, the new ones have too.
+- (NSArray<YTMUPlaylistItem *> *)none:(NSArray<YTMUTrack *> *)songs for:(YTMUVibeQuery *)query like:(BOOL)like progress:(YTMUProgress)progress {
+    if (like) {
+        if (progress) progress([NSString stringWithFormat:@"Getting to know “%@”…", self.basisName ?: @"these songs"], 0.01);
+        [self lookUp:songs lookups:YTMULookupMetadata | YTMULookupLyrics seconds:6 text:nil progress:nil from:0 to:0];
+        query = [self query:query like:songs];
+    }
+    NSMutableSet *ids = [NSMutableSet set], *recordings = [NSMutableSet set];
+    for (YTMUTrack *t in songs) {
+        if (t.videoId.length) [ids addObject:t.videoId];
+        NSString *k = [YTMUSongCopies keyForTitle:t.title artist:t.artist];
+        if (k.length) [recordings addObject:k];
+    }
+    self.basisIds = ids; self.basisRecordings = recordings;
+    return [self buildFor:query progress:progress];
 }
 
 // More songs like the ones in it, each where it mixes best. The ones there stay in their order.
@@ -4220,12 +4235,29 @@ static NSString *StringIn(NSDictionary *d, NSString *key) {
     return [v isKindOfClass:[NSString class]] ? v : nil;
 }
 
+static NSString *WhereFrom(NSArray<YTMUPlaylistItem *> *items) {
+    NSUInteger found = 0;
+    for (YTMUPlaylistItem *it in items) if (it.discovery) found++;
+    return found ? [NSString stringWithFormat:@"%lu of yours, %lu new finds", (unsigned long)(items.count - found), (unsigned long)found] : @"all from your library";
+}
+
++ (NSString *)describe:(NSArray<YTMUPlaylistItem *> *)items {
+    return [NSString stringWithFormat:@"%lu %@ · %@", (unsigned long)items.count, items.count == 1 ? @"song" : @"songs", WhereFrom(items)];
+}
+
++ (NSString *)describe:(NSArray<YTMUPlaylistItem *> *)items was:(NSString *)description {
+    if (!description.length) return [self describe:items];
+    NSRange from = [description rangeOfString:@"(?:all from your library|\\d+ of yours, \\d+ new finds)(?=\\)?$)" options:NSRegularExpressionSearch];
+    if (from.location == NSNotFound) return description;
+    description = [description stringByReplacingCharactersInRange:from withString:WhereFrom(items)];
+    NSRange count = [description rangeOfString:@"^\\d+ songs?(?= · )" options:NSRegularExpressionSearch];
+    return count.location == NSNotFound ? description
+        : [description stringByReplacingCharactersInRange:count withString:[NSString stringWithFormat:@"%lu %@", (unsigned long)items.count, items.count == 1 ? @"song" : @"songs"]];
+}
+
 - (NSDictionary *)nameFor:(NSArray<YTMUPlaylistItem *> *)items {
     YTMUVibeQuery *q = self.query;
-    NSUInteger fromLibrary = [items filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"discovery == NO"]].count;
-    NSString *source = items.count - fromLibrary ? [NSString stringWithFormat:@"%lu of yours, %lu new finds", (unsigned long)fromLibrary, (unsigned long)(items.count - fromLibrary)]
-                                                 : @"all from your library";
-    if (self.title.length) return @{@"title": self.title, @"description": [NSString stringWithFormat:@"%lu songs · %@", (unsigned long)items.count, source]};
+    if (self.title.length) return @{@"title": self.title, @"description": [YTMUPlaylistEngine describe:items]};
     if ([YTMUAIClient namesPlaylists]) {
         // Usually asked while the songs were looked up; waits a few seconds at most.
         if (!self.naming || self.namingQuery != q) [self startNamingFrom:items];
@@ -4233,7 +4265,7 @@ static NSString *StringIn(NSDictionary *d, NSString *key) {
         if (naming) dispatch_group_wait(naming, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)));
         NSDictionary *named = naming ? self.aiName : nil;
         NSString *title = StringIn(named, @"title"), *description = StringIn(named, @"description");
-        if (title.length) return @{@"title": title, @"description": [NSString stringWithFormat:@"%@ (%@)", description ?: @"", source]};
+        if (title.length) return @{@"title": title, @"description": [NSString stringWithFormat:@"%@ (%@)", description ?: @"", WhereFrom(items)]};
     }
 
     // On the device: title from the strongest words of the request.
@@ -4265,7 +4297,7 @@ static NSString *StringIn(NSDictionary *d, NSString *key) {
     NSString *title = words.count ? [words componentsJoinedByString:@" "] : (q.moods.firstObject.capitalizedString ?: @"Your Mix");
     NSString *summaryText = [q summary];
     NSString *desc = [NSString stringWithFormat:@"%lu songs%@%@ · %@", (unsigned long)items.count,
-                      summaryText.length ? @" · " : @"", summaryText ?: @"", source];
+                      summaryText.length ? @" · " : @"", summaryText ?: @"", WhereFrom(items)];
     return @{@"title": title, @"description": desc};
 }
 
