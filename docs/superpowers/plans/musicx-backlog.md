@@ -658,6 +658,13 @@ The owner picked all of this, in this order. Each part is pushed when it's done.
    - **To check on a phone:** whether the mood map and the feel of songs look right, above all for Tamil,
      Hindi and Sinhala songs: the rated songs are nearly all Western.
 
+**Broad and narrow kinds of music (owner's report and wish, 2026-12-26; not yet tried on a phone).** "Techno" also
+gave Sinhala dance songs, and it shouldn't take listing every kind. Cause: with no language asked, no language was looked at, and stores
+file any dance song under "dance"; in a made-up library half of a techno list was Sinhala and Tamil. Now club kinds leave those out unless
+the language is asked for, and other kinds put them after the rest. A broad word brings what goes with it (`genresWith:`), the
+named kind first; styles and "only …" stay narrow. Nine more styles are known (melodic and hard techno, slap house, …). Known gap: a song whose
+language can't be told (no lyrics found, title in English letters) can still slip in.
+
 ## 14. Your Musicx, as far as it can go (pictures approved 2026-12-25, being built)
 
 Four parts, in this order, each pushed when its checks pass.

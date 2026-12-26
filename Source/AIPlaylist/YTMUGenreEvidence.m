@@ -89,6 +89,18 @@ NSArray<NSString *> *YTMUSceneLanguages(NSString *genre) {
     return @{@"k-pop": @[@"ko"], @"j-pop": @[@"ja"], @"city pop": @[@"ja"], @"bollywood": @[@"hi", @"ur"], @"punjabi": @[@"pa"]}[genre ?: @""];
 }
 
+BOOL YTMUHasOwnScene(NSString *language) {
+    static NSSet *shared; static dispatch_once_t once; // clubs and charts play these side by side
+    dispatch_once(&once, ^{ shared = [NSSet setWithArray:@[@"en", @"es", @"fr", @"de", @"it", @"pt", @"nl", @"sv", @"no", @"da", @"fi", @"pl", @"cs", @"hu", @"ro", @"el", @"uk", @"ru", @"tr", @"he", @"none"]]; });
+    return language.length && ![shared containsObject:language];
+}
+
+BOOL YTMUIsClubMusic(NSArray<NSString *> *genres) {
+    NSArray *club = @[@"edm", @"electronic", @"house", @"techno", @"trance", @"dubstep", @"drum and bass"];
+    for (NSString *g in genres) if (![club containsObject:g]) return NO;
+    return genres.count > 0;
+}
+
 YTMUSays YTMUStoreSays(NSArray<NSString *> *names, NSString *genre) {
     if (!names.count) return YTMUSaysNothing;
     const GenreRow *row = RowOf(genre);

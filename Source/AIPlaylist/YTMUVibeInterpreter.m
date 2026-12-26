@@ -990,6 +990,7 @@ static NSString *Tidy(NSString *prompt) {
                   @[@"\\bbday\\b", @"birthday"], @[@"\\bppl\\b", @"people"], @[@"\\btho\\b", @"though"], @[@"\\bur\\b", @"your"], @[@"\\bcuz\\b|\\bbcoz\\b|\\bcoz\\b", @"because"], @[@"\\bbf\\b", @"boyfriend"], @[@"\\bgf\\b", @"girlfriend"],
                   @[@"\\b(?:song'?z|songz|trax)\\b", @"songs"], @[@"\\bmusik\\b|\\bmuzik\\b|\\bmuzic\\b", @"music"], @[@"\\b(?:playlst|playlis|plylist|plalist|play\\s+list|playist)\\b", @"playlist"],
                   @[@"\\bchil\\b|\\bchillin'?(?!g)\\b", @"chill"], @[@"\\bvibin'?(?!g)\\b", @"vibing"], @[@"\\bwrkout\\b", @"workout"], @[@"\\btmrw\\b", @"tomorrow"], @[@"\\btonite\\b|\\b2nite\\b", @"tonight"], @[@"\\blofi\\s+hip\\s*hop\\b", @"lofi"],
+                  @[@"\\b(?:and|n|or|&)\\s+(?:all\\s+(?:that|this)\\s+)?(?:shit|sh[*]t|crap)(?!\\s+(?:is|was|i|you))(?=\\W|$)", @"and stuff"],
                   @[@"\\b(?:nothing|none|no\\s+one|nobody)\\s+(?:else\\s+)?but\\b", @"only"],
                   // "songs by artists who sound like X": songs like X
                   @[@"\\b(?:by|from)\\s+(?:(?:some|other|more)\\s+)*(?:artists?|bands?|singers?|rappers?|people|acts?|groups?|producers?|musicians?|guys)\\s+(?:(?:who|that|which)\\s+)?(?:(?:all|kinda|really|also|are|sound|sing|rap|play|feel|kind\\s+of|sort\\s+of|a\\s+(?:lot|bit|little))\\s+)*(?:like|similar\\s+to|close\\s+to)\\s+(?!(?:me|us|mine|my|that|this|them|these|those)\\b)", @"like "]];
@@ -1164,6 +1165,7 @@ static BOOL ReadWish(YTMUVibeQuery *q, NSString *text, NSDictionary<NSString *, 
     NSArray<YTMUStyle *> *styles = [YTMUVocabulary stylesAskedIn:plain rest:&left];
     BOOL any = ReadFeelings(q, left);
     NSMutableArray *genres = [[YTMUVocabulary genresAskedIn:left rest:NULL] mutableCopy];
+    if (genres.count == 1 && !styles.count && [YTMUVocabulary isGenre:genres[0] meantBroadlyIn:left]) [genres addObjectsFromArray:[YTMUVocabulary genresWith:genres[0]]];
     q.styles = [styles valueForKey:@"name"];
     for (YTMUStyle *s in styles.reverseObjectEnumerator) { [genres removeObject:s.genre]; [genres insertObject:s.genre atIndex:0]; }
     if ([genres containsObject:@"edm"]) [genres removeObject:@"electronic"];
@@ -1698,6 +1700,8 @@ static NSString *const kInterpretPrompt =
     @"- favorites: true when the user wants their own favourite or most played songs, however they say it (\"my top songs\", "
     @"\"my favs\", \"what I play most\", \"my bangers\", \"stuff I keep coming back to\"); the app ranks those by how much they listen. "
     @"False for the best or top songs of a genre, an era or the charts (\"top 10 hits of 2012\").\n"
+    @"- genres: a broad word stands for all that goes with it, so nobody has to list the kinds: \"techno\" is techno, house and trance; \"rock and stuff\" also alternative and punk. "
+    @"A narrow one (\"deep house\", \"only techno\") stays that.\n"
     @"- styles: narrower than a genre, lowercase, when the request names one: soft rock, deep house, boom bap, death metal; put its genre in genres too.\n"
     @"- minutes: the length when one is given (\"45 min\" is 45, \"2 hours\" is 120); otherwise 0.\n"
     @"- shares: parts mixed side by side (\"half tamil half english\", \"mostly rap with a little r&b\"): two or more, each with its share (all adding up "

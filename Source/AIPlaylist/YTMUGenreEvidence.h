@@ -18,5 +18,9 @@ FOUNDATION_EXPORT YTMUSays YTMUSoundSays(NSArray<NSString *> *styles, NSString *
 FOUNDATION_EXPORT NSString *YTMUGenreStyles(NSString *genre, BOOL andClose);
 // The languages a genre is sung in, when that makes it what it is ("k-pop"); nil for the others.
 FOUNDATION_EXPORT NSArray<NSString *> *YTMUSceneLanguages(NSString *genre);
+// Whether a language has a music scene of its own, which someone asking for "techno" or "rap" would name.
+FOUNDATION_EXPORT BOOL YTMUHasOwnScene(NSString *language);
+// Whether all of these are music for clubs: techno, house, EDM…
+FOUNDATION_EXPORT BOOL YTMUIsClubMusic(NSArray<NSString *> *genres);
 // The words that mean just this genre: "k-pop", "kpop", not "asian music".
 FOUNDATION_EXPORT NSArray<NSString *> *YTMUGenreOwnWords(NSString *genre);

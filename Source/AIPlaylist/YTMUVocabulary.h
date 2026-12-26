@@ -21,6 +21,9 @@
 + (NSDictionary<NSString *, NSArray<NSString *> *> *)genres;
 // The genres a request names, in the order they're looked for. *rest gets the text without them.
 + (NSArray<NSString *> *)genresAskedIn:(NSString *)text rest:(NSString **)rest;
+// The genres that go with one, closest first; and whether a request means it that broadly: "techno", "rock and stuff", not "only techno".
++ (NSArray<NSString *> *)genresWith:(NSString *)genre;
++ (BOOL)isGenre:(NSString *)genre meantBroadlyIn:(NSString *)text;
 
 // The same for styles.
 + (NSArray<YTMUStyle *> *)stylesAskedIn:(NSString *)text rest:(NSString **)rest;

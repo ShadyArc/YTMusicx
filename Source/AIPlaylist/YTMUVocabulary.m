@@ -54,9 +54,18 @@ static const StyleRow kStyles[] = {
     {"electro house", "edm", "(?:electro house|big room)", "electro house|progressive house"},
     {"uk garage", "edm", "(?:uk|speed|2[ -]?step|future) garage|ukg", "uk garage|speed garage|bassline"},
     {"hardstyle", "edm", "hardstyle|hard ?dance", "hardstyle|hard house|jumpstyle|hard trance"},
-    {"hardcore techno", "edm", "gabber|happy hardcore|(?:hardcore|hard) techno", "gabber|happy hardcore|speedcore|hard techno"},
+    {"hardcore techno", "edm", "gabber|happy hardcore|hardcore techno", "gabber|happy hardcore|speedcore|hard techno"},
     {"eurodance", "edm", "euro[ -]?dance|eurobeat", "eurodance|euro house|italodance|eurobeat|hands up"},
     {"minimal techno", "techno", "minimal(?: techno)", "minimal techno|/ minimal$"},
+    {"melodic techno", "techno", "melodic techno", "progressive house|deep techno|progressive trance|tech trance"},
+    {"hard techno", "techno", "hard techno|schranz", "hard techno|schranz"},
+    {"acid techno", "techno", "acid techno", "/ acid$|acid house"},
+    {"detroit techno", "techno", "detroit techno", "deep techno|electronic / techno"},
+    {"melodic house", "house", "melodic house", "progressive house|deep house"},
+    {"french house", "house", "french house|french touch", "nu-disco|electronic / house$"},
+    {"slap house", "house", "slap house|brazilian bass", "deep house|electro house|bassline"},
+    {"future house", "house", "future house", "tech house|electro house|bassline"},
+    {"future bass", "edm", "future bass", "halftime|dubstep|dance-pop|chillwave"},
     {"dub techno", "techno", "dub techno", "dub techno"},
     {"psytrance", "trance", "psy[ -]?trance|goa(?: trance)?", "psy-trance|goa trance"},
     {"progressive trance", "trance", "progressive trance", "progressive trance"},
@@ -147,9 +156,9 @@ static NSArray<NSArray<NSString *> *> *GenreTable(void) {
         t = @[
             @[@"indie", @"indie", @"indie(?:[ -]?(?:rock|pop|folk))?"],
             @[@"alternative", @"alternative,alt,indie", @"alternative(?:[ -]?(?:rock|pop))?|alt[ -]?(?:rock|pop)"],
-            @[@"edm", @"edm,dance,electro,electronic,house,techno,trance,dubstep", @"edm|electronic dance|dance (?:music|tracks?|pop)|club music|eurodance|big room|future bass"],
+            @[@"edm", @"edm,dance,electro,electronic,house,techno,trance,dubstep", @"edm|electronic dance|dance (?:music|tracks?|pop)|club music|eurodance|big room|future bass|club (?:music|songs?|tracks?|bangers|hits|mix)|rave(?: (?:music|songs?|tracks?|bangers|mix|set))|dj (?:set|mix)|festival (?:bangers|anthems|tracks|mix)|(?:play(?:ed|ing)?|hear) (?:in|at) (?:the )?(?:clubs?|raves?)"],
             @[@"electronic", @"electronic,electro,synth", @"electronic(?:a)?|electro|synth[ -]?pop|electropop"],
-            @[@"house", @"house", @"(?:deep|tech|progressive|afro|slap|bass|acid|french|melodic|future) house|house (?:music|songs?|tracks?|bangers|mix|playlist|set|beats)|house(?=\\s*(?:,|/|&|and (?:techno|edm|trance|disco)|$))(?<!the house)(?<!my house)(?<!a house)(?<!our house)(?<!in house)"],
+            @[@"house", @"house", @"(?:deep|tech|progressive|afro|slap|bass|acid|french|melodic|future) house|house (?:music|songs?|tracks?|bangers|mix|playlist|set|beats)|(?<=(?:kinds?|types?|sorts?|styles?) of )house|house(?=\\s*(?:,|/|&|and (?:techno|edm|trance|disco|stuff|things|the like|all that)|$))(?<!the house)(?<!my house)(?<!a house)(?<!our house)(?<!in house)"],
             @[@"techno", @"techno", @"techno"],
             @[@"trance", @"trance", @"trance|psytrance"],
             @[@"dubstep", @"dubstep", @"dubstep|brostep"],
@@ -230,6 +239,39 @@ static NSString *const kNotGenres =
     for (NSTextCheckingResult *m in plain) [t replaceCharactersInRange:m.range withString:[whole substringWithRange:m.range]];
     if (rest) *rest = t;
     return out;
+}
+
+#pragma mark - Broad words
+
+// What goes with a genre when it's meant broadly: "rock and stuff like that".
++ (NSArray<NSString *> *)genresWith:(NSString *)genre {
+    static NSDictionary<NSString *, NSArray<NSString *> *> *with; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        with = @{@"techno": @[@"house", @"trance"], @"house": @[@"techno", @"trance"], @"trance": @[@"techno", @"house"], @"dubstep": @[@"drum and bass", @"edm"],
+                 @"drum and bass": @[@"dubstep", @"edm"], @"electronic": @[@"edm"], @"synthwave": @[@"electronic"], @"phonk": @[@"trap"],
+                 @"rap": @[@"trap", @"drill"], @"trap": @[@"rap", @"drill"], @"drill": @[@"trap", @"rap"],
+                 @"rock": @[@"alternative", @"punk"], @"alternative": @[@"indie", @"rock"], @"indie": @[@"alternative"], @"metal": @[@"rock"], @"punk": @[@"emo", @"rock"],
+                 @"emo": @[@"punk", @"alternative"], @"grunge": @[@"alternative", @"rock"], @"shoegaze": @[@"indie", @"alternative"], @"hyperpop": @[@"pop", @"edm"],
+                 @"r&b": @[@"soul"], @"soul": @[@"r&b", @"funk"], @"funk": @[@"soul", @"disco"], @"disco": @[@"funk", @"house"],
+                 @"jazz": @[@"bossa nova", @"blues"], @"bossa nova": @[@"jazz"], @"blues": @[@"soul", @"rock"], @"country": @[@"folk"], @"folk": @[@"acoustic", @"indie"], @"acoustic": @[@"folk"],
+                 @"lofi": @[@"ambient"], @"ambient": @[@"lofi"], @"classical": @[@"soundtrack"], @"reggae": @[@"dancehall"], @"dancehall": @[@"reggae", @"afrobeats"],
+                 @"reggaeton": @[@"latin"], @"latin": @[@"reggaeton"], @"flamenco": @[@"latin"], @"afrobeats": @[@"amapiano", @"dancehall"], @"amapiano": @[@"afrobeats", @"house"],
+                 @"bollywood": @[@"punjabi"], @"punjabi": @[@"bollywood"]};
+    });
+    return with[genre] ?: @[];
+}
+
+// People say "techno" for all of it. The other wide words ("rock", "rap", "edm") have their kinds in them already.
++ (BOOL)isGenre:(NSString *)genre meantBroadlyIn:(NSString *)text {
+    NSString *name = nil;
+    for (NSArray<NSString *> *row in GenreTable()) if ([row[0] isEqualToString:genre]) name = [NSString stringWithFormat:@"(?<![\\p{L}\\p{N}])(?:%@)(?![\\p{L}\\p{N}])(?:\\s+(?:music|songs?|tracks?|beats|bangers|hits))?", row[2]];
+    if (!name) return NO;
+    if (AllMatches([NSString stringWithFormat:@"\\b(?:only|pure(?:ly)?|strictly|exclusively|proper|real|true|100%%)\\s+(?:good\\s+)?%@|%@\\s+only\\b", name, name], text).count) return NO;
+    if ([genre isEqualToString:@"techno"]) return YES;
+    NSString *before = @"\\b(?:all|any|every|different|various|many|lots\\s+of)\\s+(?:the\\s+)?(?:different\\s+)?(?:kinds?|types?|sorts?|styles?|forms?)\\s+of\\s+(?:good\\s+)?";
+    NSString *after = @"(?:\\s*,?\\s*(?:and|or|n|&)\\s+(?:(?:other|similar|related|all(?:\\s+(?:the|that|this))?)\\s+)*(?:stuff|things?|whatever|whatnot|that|the\\s+like|such|similar|related)\\b(?!\\s+(?:i|you|we|they|he|she|is|are|was|about|one|song)\\b)"
+                      @"|(?:\\s+|-)(?:type|kind(?:\\s+of)?|like|related|adjacent|ish)\\s+(?:stuff|things?|music|songs?|beats|tracks?|vibes?)\\b)";
+    return AllMatches([NSString stringWithFormat:@"%@%@|%@%@", before, name, name, after], text).count > 0;
 }
 
 #pragma mark - Styles

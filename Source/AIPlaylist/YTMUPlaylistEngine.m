@@ -403,13 +403,23 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
     return YTMULanguageMatch(l, by == YTMULanguageByLetters, wanted);
 }
 
+// "Techno" with no language said isn't the dance music of a language with a music scene of its own (Sinhala,
+// Tamil, Hindi…), though the stores file both under "dance". That language's name, or nil: the song is no
+// such, they asked for it, or they said themselves what kind it is.
+- (NSString *)ownScene:(YTMUPlaylistItem *)it for:(YTMUVibeQuery *)q {
+    if (!q.genres.count || q.languages.count || q.artists.count || it.features.fixed[YTMUFixKind] || YTMUInstrumental(it.features) == 1) return nil;
+    for (NSString *g in q.genres) if (YTMUSceneLanguages(g).count) return nil;
+    NSString *lang = [self languageOf:it by:NULL];
+    return lang && YTMUHasOwnScene(lang) ? [YTMUVibeInterpreter languageName:lang].capitalizedString ?: @"another language" : nil;
+}
+
 // Before scoring: learn each artist's language from the songs we're sure about, from the words of the others
 // and from searches in that language, so their other songs (often titled in
 // English letters) count too.
 - (void)prepareLanguages {
     self.artistLanguages = nil;
     BOOL needed = NO;
-    for (YTMUListPart *p in self.parts) needed = needed || p.query.languages.count || p.query.excludeLanguages.count;
+    for (YTMUListPart *p in self.parts) needed = needed || p.query.languages.count || p.query.excludeLanguages.count || (p.query.genres.count && self.saidGenres);
     if (!needed) return;
     NSMutableDictionary<NSString *, NSCountedSet *> *votes = [NSMutableDictionary dictionary];
     for (YTMUPlaylistItem *it in self.candidates) {
@@ -619,6 +629,11 @@ static BOOL SaysSpeed(NSString *prompt) {
         }
         if (m < 0) return YTMUFitNo;
         if (m == 0) also([q.languages containsObject:@"en"] ? YTMUFitUnchecked : YTMUFitIfChecked, nil);
+    }
+    if (self.saidGenres) {
+        NSString *own = [self ownScene:it for:q];
+        if (own && YTMUIsClubMusic(q.genres)) { it.off = @"of another genre"; return YTMUFitNo; }
+        if (own) also(YTMUFitClose, [@"in " stringByAppendingString:own]);
     }
     if (q.excludeLanguages.count) {
         NSInteger m = [self language:it among:q.excludeLanguages];
@@ -933,6 +948,12 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
             YTMUFit genre = YTMUCheckGenre(f, q, [self item:it found:@"g:" anyOf:q.genres], &why);
             if (genre == YTMUFitYes && q.styles.count) genre = MAX(genre, [self styleFitOf:it why:&why]);
             extra += genre == YTMUFitYes ? 0.35 : genre <= YTMUFitClose ? 0 : [why hasPrefix:@"~"] ? -0.05 : -0.2;
+            // "Techno" brings house and trance along, but what they named leads.
+            if (genre <= YTMUFitClose && q.genres.count > 1 && [[YTMUVocabulary genresWith:q.genres[0]] containsObject:q.genres[1]]) {
+                YTMUVibeQuery *named = [q copy]; named.genres = @[q.genres[0]];
+                YTMUFit own = YTMUCheckGenre(f, named, [self item:it found:@"g:" anyOf:named.genres], NULL);
+                extra += own == YTMUFitYes ? 0.4 : own <= YTMUFitClose ? 0.2 : 0;
+            }
         }
         // A genre ruled out that only the music model hears in the song: lower, never left out.
         for (NSString *g in q.excludeGenres) if (YTMUGenreMatches(styles, g)) { extra -= 0.3; break; }
@@ -1485,7 +1506,7 @@ static NSString *NameOfShare(NSDictionary *share) {
         BOOL scene = NO;
         for (NSString *g in q.genres) scene = scene || YTMUSceneLanguages(g).count;
         for (NSString *t in q.excludeTerms) scene = scene || [t hasPrefix:@"about:"];
-        if (q.languages.count || q.excludeLanguages.count || scene || q.themes.count || [q.vocals isEqualToString:@"instrumental"] ||
+        if (q.languages.count || q.excludeLanguages.count || scene || YTMUIsClubMusic(q.genres) || q.themes.count || [q.vocals isEqualToString:@"instrumental"] ||
             (!ai && (q.valence >= 0 || q.minValence >= 0))) l |= YTMULookupLyrics;
         if (q.minTempo > 0 || q.maxTempo > 0 || (!ai && (q.energy >= 0 || q.maxEnergy >= 0))) l |= YTMULookupDetails;
         if ([q.vocals isEqualToString:@"female"] || [q.vocals isEqualToString:@"male"]) l |= YTMULookupGender;
