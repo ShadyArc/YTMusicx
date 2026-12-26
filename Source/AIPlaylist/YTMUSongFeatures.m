@@ -2,6 +2,8 @@
 #import "YTMUListenGate.h"
 #import "YTMUSongCopies.h"
 #import "YTMUSongFixes.h"
+#import "YTMUSongLanguage.h"
+#import "YTMUSongAudio.h"
 #import <NaturalLanguage/NaturalLanguage.h>
 #import "YTMUAIClient.h"
 #import "YTMUSoundModel.h"
@@ -148,6 +150,58 @@ static YTMUAnswer AnswerFor(NSInteger status) {
 }
 static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer before a song is given up on
 
+// What a song can be called elsewhere: a title and who it's by. An upload often says both in its title, either way
+// round ("Artist - Song", "Song | Film | Artist"), and has a channel's name where the artist goes.
+@interface YTMUSongName : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSArray<NSString *> *artists;
+@property (nonatomic) BOOL split; // read out of the title: only a whole match counts
+@end
+@implementation YTMUSongName
++ (instancetype)title:(NSString *)title artists:(NSArray<NSString *> *)artists split:(BOOL)split {
+    YTMUSongName *n = [self new];
+    n.title = title; n.artists = artists; n.split = split;
+    return n;
+}
+@end
+
+static NSArray<NSString *> *Pieces(NSString *text, NSArray<NSString *> *between) {
+    NSString *all = text ?: @"";
+    for (NSString *sep in between) all = [all stringByReplacingOccurrencesOfString:sep withString:@"\n" options:NSCaseInsensitiveSearch range:NSMakeRange(0, all.length)];
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSString *p in [all componentsSeparatedByString:@"\n"]) {
+        NSString *piece = [p stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (piece.length) [out addObject:piece];
+    }
+    return out;
+}
+
+static NSArray<YTMUSongName *> *NamesOf(YTMUSongFeatures *f) {
+    NSMutableOrderedSet<NSString *> *artists = [NSMutableOrderedSet orderedSet];
+    if (f.artist.length) [artists addObject:f.artist];
+    [artists addObjectsFromArray:Pieces([f.credited componentsSeparatedByString:@" · "].firstObject, @[@", ", @" & ", @" feat. ", @" ft. ", @" and "])];
+    NSMutableArray<YTMUSongName *> *names = [NSMutableArray arrayWithObject:[YTMUSongName title:f.title ?: @"" artists:artists.array split:NO]];
+    NSArray<NSString *> *parts = Pieces(f.title, @[@" - ", @" – ", @" — ", @" | "]);
+    if (parts.count > 1) {
+        NSArray *rest = [parts subarrayWithRange:NSMakeRange(1, parts.count - 1)];
+        [names addObject:[YTMUSongName title:parts[1] artists:Pieces(parts[0], @[@", ", @" & ", @" feat. ", @" ft. "]) split:YES]];
+        [names addObject:[YTMUSongName title:parts[0] artists:rest split:YES]];
+    }
+    return names;
+}
+
+// Whether a song called that, by them, is this one.
+static BOOL IsNamed(YTMUSongName *name, NSString *title, NSString *artist) {
+    NSString *want = Normalize(name.title), *got = Normalize(CleanTitle(title)), *by = Normalize(artist);
+    if (!want.length || !got.length || !by.length) return NO;
+    if (name.split ? ![got isEqualToString:want] : !([got hasPrefix:want] || [want hasPrefix:got])) return NO;
+    for (NSString *a in name.artists) {
+        NSString *who = Normalize(a);
+        if (who.length && ([who isEqualToString:by] || (MIN(who.length, by.length) >= 3 && ([who containsString:by] || [by containsString:who])))) return YES;
+    }
+    return NO;
+}
+
 #pragma mark - YTMUSongFeatures
 
 @implementation YTMUSongFeatures
@@ -193,6 +247,7 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
     if (self.rank) d[@"rk"] = @(self.rank);
     if (self.isrc) d[@"isrc"] = self.isrc;
     if (self.soundDone) d[@"sd"] = @YES;
+    if (self.soundAgain > 0) d[@"sg"] = @(self.soundAgain);
     if (self.soundTries) d[@"st"] = @(self.soundTries);
     if (self.lookupTries) d[@"lt"] = @(self.lookupTries);
     if (self.lyrics) d[@"lyrics"] = self.lyrics;
@@ -232,6 +287,7 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
     BOOL otherModel = d[@"snd"] && !f.sound;
     f.soundDone = [d[@"sd"] boolValue] && !otherModel;
     f.soundTries = !otherModel && [d[@"st"] isKindOfClass:[NSNumber class]] ? MAX(0, [d[@"st"] integerValue]) : 0;
+    f.soundAgain = [d[@"sg"] isKindOfClass:[NSNumber class]] ? [d[@"sg"] doubleValue] : 0;
     NSArray *speed = d[@"sp"];
     if ([speed isKindOfClass:[NSArray class]] && speed.count == 2 && [speed[0] isKindOfClass:[NSNumber class]] && [speed[1] isKindOfClass:[NSNumber class]] &&
         [speed[0] doubleValue] >= 0) {
@@ -251,6 +307,7 @@ static const NSInteger kMaxLookupTries = 3; // lookups in a row with no answer b
 @end
 
 static const NSInteger kMaxSoundTries = 3; // failed listens before a song is given up on
+static const NSTimeInterval kAgainAfter = 7 * 86400, kAgainSoon = 86400; // ...and until it's tried again
 
 // Heard before the key was measured: listened to once more for it, while still counting as
 // heard (soundDone stays set). Given up on, labels kept, after a few failed tries.
@@ -263,7 +320,7 @@ static BOOL NeedsSound(YTMUSongFeatures *f) {
     return !f.soundDone || NeedsKey(f);
 }
 
-// Not for a song that isn't on Deezer, or that was given up on.
+// Not for a song that was given up on.
 static BOOL NeedsSpeed(YTMUSongFeatures *f) {
     return !f.speedDone && f.soundTries < kMaxSoundTries && !(f.soundDone && !f.sound) && [[YTMUSoundModel shared] hearsBeats];
 }
@@ -323,7 +380,46 @@ static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
     self.albumGenres = [root[@"albums"] mutableCopy] ?: [NSMutableDictionary dictionary];
     self.albumYears = [root[@"albumYears"] mutableCopy] ?: [NSMutableDictionary dictionary];
     self.artistGender = [root[@"artists"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    [self lookAgainAt:root];
     [self loadFixes];
+    [self learnArtistLanguages];
+}
+
+static const NSInteger kLooked = 2; // how songs are looked up now: raised when it finds more
+
+// Songs saved before lookups got better are looked up once more: words that may be another artist's song
+// of that name, songs not found on Deezer, and songs there was nothing to listen to of. What was heard
+// stays. And the ones given up on, when it's time to try again.
+- (void)lookAgainAt:(NSDictionary *)root {
+    BOOL before = root && [root[@"looked"] integerValue] < kLooked;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    for (YTMUSongFeatures *f in self.features.allValues) {
+        if (before) {
+            f.lyricsDone = NO;
+            if (!f.deezerId.length) f.metadataDone = f.detailsDone = NO;
+        }
+        if (f.soundDone && !f.sound && (before || (f.soundAgain > 0 && now >= f.soundAgain))) { f.soundDone = NO; f.soundTries = 0; f.soundAgain = 0; }
+    }
+    if (before) self.dirty = YES;
+}
+
+// From the songs whose language is sure to the same artist's others, whose words say nothing (or fooled the reader).
+- (void)learnArtistLanguages {
+    NSArray<YTMUSongFeatures *> *all;
+    @synchronized (self) { all = self.features.allValues; }
+    NSMutableDictionary<NSString *, NSCountedSet *> *votes = [NSMutableDictionary dictionary];
+    for (YTMUSongFeatures *f in all) {
+        NSString *artist = f.artist.lowercaseString;
+        if (!artist.length || f.instrumental == 1) continue;
+        YTMULanguageSign by;
+        NSString *lang = YTMUSongLanguageBy(f, [NSString stringWithFormat:@"%@ %@", f.title ?: @"", f.artist], nil, nil, &by);
+        if (!lang || by == YTMULanguageByArtist) continue;
+        if (!votes[artist]) votes[artist] = [NSCountedSet set];
+        [votes[artist] addObject:lang];
+        if (by > YTMULanguageByWords) [votes[artist] addObject:lang]; // words in English letters count half
+    }
+    NSDictionary *sings = YTMUArtistLanguages(votes);
+    for (YTMUSongFeatures *f in all) f.artistSings = sings[f.artist.lowercaseString ?: @""];
 }
 
 - (void)save {
@@ -334,7 +430,7 @@ static BOOL NeedsLookup(YTMUSongFeatures *f, YTMULookup lookups) {
             if (!self.dirty) return;
             NSMutableDictionary *songs = [NSMutableDictionary dictionaryWithCapacity:self.features.count];
             for (NSString *vid in self.features) songs[vid] = [self.features[vid] dictionaryValue];
-            root = @{@"songs": songs, @"albums": [self.albumGenres copy], @"albumYears": [self.albumYears copy],
+            root = @{@"looked": @(kLooked), @"songs": songs, @"albums": [self.albumGenres copy], @"albumYears": [self.albumYears copy],
                      @"artists": [self.artistGender copy]};
             self.dirty = NO;
         }
@@ -497,6 +593,7 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
             if (!f.version) { f.version = VersionWords(Decorations(t.title, f.artist, NULL)); if (f.version.length) changed = YES; }
             if (changed) @synchronized (self) { self.dirty = YES; }
         }
+        if (t.artist.length) f.credited = t.artist;
         [out addObject:f];
     }
     return out;
@@ -566,6 +663,7 @@ static NSString *RecordingOf(YTMUTrack *t) {
         else [self.fixes removeObjectForKey:key];
         [self saveFixes];
     }
+    if ([what isEqualToString:YTMUFixLanguage]) [self learnArtistLanguages];
 }
 
 - (void)pick:(YTMUTrack *)copy {
@@ -813,17 +911,41 @@ static id DeezerJSON(NSString *url, YTMUAnswer *answer) {
     return best;
 }
 
+// The hits a name read out of a title is wholly right for.
+static NSArray *HitsNamed(NSArray *hits, YTMUSongName *name) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *t in hits) {
+        if (![t isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *by = [t[@"artist"] isKindOfClass:[NSDictionary class]] ? t[@"artist"] : nil;
+        NSString *title = [t[@"title"] isKindOfClass:[NSString class]] ? t[@"title"] : nil, *artist = [by[@"name"] isKindOfClass:[NSString class]] ? by[@"name"] : nil;
+        if (IsNamed(name, title, artist)) [out addObject:t];
+    }
+    return out;
+}
+
+// The hit that is this song, under any of its names.
+static NSDictionary *HitFor(NSArray *hits, YTMUSongFeatures *f) {
+    for (YTMUSongName *name in NamesOf(f)) for (NSString *artist in name.artists.count ? name.artists : @[@""]) {
+        NSDictionary *hit = [YTMUFeatureStore pickDeezerHit:name.split ? HitsNamed(hits, name) : hits title:name.title version:f.version artist:artist duration:f.duration];
+        if (hit) return hit;
+    }
+    return nil;
+}
+
 - (YTMUAnswer)lookUpMetadata:(YTMUSongFeatures *)f {
-    NSString *q1 = [NSString stringWithFormat:@"artist:\"%@\" track:\"%@\"", f.artist ?: @"", f.title ?: @""];
-    NSString *q2 = [NSString stringWithFormat:@"%@ %@", f.artist ?: @"", f.title ?: @""];
+    NSArray<YTMUSongName *> *names = NamesOf(f);
+    NSMutableArray<NSString *> *questions = [NSMutableArray arrayWithObjects:[NSString stringWithFormat:@"artist:\"%@\" track:\"%@\"", f.artist ?: @"", f.title ?: @""],
+                                             [NSString stringWithFormat:@"%@ %@", f.artist ?: @"", f.title ?: @""], nil];
+    if (names[0].artists.count > 1) [questions addObject:[NSString stringWithFormat:@"%@ %@", names[0].artists[1], f.title ?: @""]];
+    if (names.count > 1) [questions addObject:[NSString stringWithFormat:@"%@ %@", names[1].artists.firstObject ?: @"", names[1].title]];
     NSDictionary *hit = nil;
     YTMUAnswer worst = YTMUAnswered;
-    for (NSString *q in @[q1, q2]) {
+    for (NSString *q in questions) {
         YTMUAnswer answer;
         id res = DeezerJSON([NSString stringWithFormat:@"https://api.deezer.com/search?limit=10&q=%@", EncParam(q)], &answer);
         if (answer != YTMUAnswered) { worst = MAX(worst, answer); if (answer == YTMUOffline) break; continue; }
-        hit = [YTMUFeatureStore pickDeezerHit:([res isKindOfClass:[NSDictionary class]] ? res[@"data"] : nil)
-                                        title:f.title version:f.version artist:f.artist duration:f.duration];
+        id hits = [res isKindOfClass:[NSDictionary class]] ? res[@"data"] : nil;
+        hit = [hits isKindOfClass:[NSArray class]] ? HitFor(hits, f) : nil;
         if (hit) break;
     }
     if (!hit && worst != YTMUAnswered) return worst; // not "not on Deezer": looked up again later
@@ -981,11 +1103,18 @@ static void NoteTiming(NSString *line) {
 - (YTMUListened)failedTry:(YTMUSongFeatures *)f {
     f.soundTries++;
     f.previewURL = nil; // a link that didn't work isn't used again
-    if (f.soundTries >= kMaxSoundTries) f.soundDone = YES;
+    if (f.soundTries >= kMaxSoundTries) return [self giveUpSound:f for:kAgainAfter];
     return YTMUListenedDone;
 }
 
-// The music model listens to the song's 30-second Deezer preview, and the beat finder
+- (YTMUListened)giveUpSound:(YTMUSongFeatures *)f for:(NSTimeInterval)time {
+    f.soundDone = YES;
+    if (!f.sound) f.soundAgain = [NSDate timeIntervalSinceReferenceDate] + time;
+    return YTMUListenedDone;
+}
+
+// The music model listens to the song's 30-second Deezer preview, or to as much of YouTube's own
+// copy when Deezer has none (YTMUSongAudio), and the beat finder
 // measures its speed there, whichever is asked for. The preview is
 // deleted once it's been listened to.
 - (YTMUListened)lookUpSound:(YTMUSongFeatures *)f lookups:(YTMULookup)lookups shouldStop:(BOOL (^)(void))shouldStop {
@@ -999,8 +1128,7 @@ static void NoteTiming(NSString *line) {
     // A preview link that still works is used as it is; else the track page gives a
     // fresh one, and shows whether the match is really this song.
     NSString *link = PreviewStillWorks(f.previewURL) ? f.previewURL : nil;
-    for (int round = 0; !link && round < 2; round++) {
-        if (!f.deezerId.length) { f.soundDone = YES; return YTMUListenedDone; } // not on Deezer: nothing to listen to
+    for (int round = 0; !link && round < 2 && f.deezerId.length; round++) {
         YTMUAnswer answer;
         NSDictionary *track = [self deezerTrack:f answer:&answer];
         // Deezer can't be reached, or is too busy (4) or busy (700): later, and no more listening this run.
@@ -1013,7 +1141,7 @@ static void NoteTiming(NSString *line) {
             if (answer != YTMUAnswered) { f.metadataDone = NO; return ListenedFor(answer); }
             continue;
         }
-        if (error || !track) break; // anything else: a failed try
+        if (error || !track) break;
         if (TrackIsOff(track, f)) {
             if (round) break; // looked up again, and still not it
             [self forgetDeezerMatch:f];
@@ -1026,16 +1154,23 @@ static void NoteTiming(NSString *line) {
         link = f.previewURL.length ? f.previewURL : nil;
         if (!link) break; // Deezer has no preview of it
     }
-    if (!link) return [self failedTry:f];
-
     if (shouldStop && shouldStop()) return YTMUListenedLater;
     NSTimeInterval t0 = Clock();
     BOOL offline = NO;
-    NSData *audio = DownloadPreview(link, &offline);
-    if (!audio) return offline ? YTMUListenedNoNetwork : [self failedTry:f];
+    NSData *audio = link ? DownloadPreview(link, &offline) : nil;
+    if (!audio && offline) return YTMUListenedNoNetwork;
+    BOOL own = !audio;
+    if (own) {
+        YTMUSongAudioAnswer answer;
+        audio = [YTMUSongAudio pieceOf:f.videoId answer:&answer];
+        if (answer == YTMUSongAudioOffline) return YTMUListenedNoNetwork;
+        // A preview that couldn't be had may be there the next time.
+        if (!audio && (f.deezerId.length || answer == YTMUSongAudioNotNow)) return [self failedTry:f];
+        if (!audio) return [self giveUpSound:f for:answer == YTMUSongAudioBlocked ? kAgainSoon : kAgainAfter];
+    }
     NSTimeInterval t1 = Clock();
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                      [NSString stringWithFormat:@"musicx-preview-%@.mp3", [NSUUID UUID].UUIDString]];
+                      [NSString stringWithFormat:@"musicx-preview-%@.%@", [NSUUID UUID].UUIDString, own ? @"caf" : @"mp3"]];
     BOOL listen = (lookups & YTMULookupSound) && NeedsSound(f), measure = (lookups & YTMULookupSpeed) && NeedsSpeed(f);
     YTMUSoundLabels *labels = nil;
     double speed = 0, steady = 0;
@@ -1056,8 +1191,8 @@ static void NoteTiming(NSString *line) {
         [gate leave];
     }
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
-    NoteTiming([NSString stringWithFormat:@"listened: download %.1f s (%lu KB), waited %.1f s, model %.1f s, speed %.1f s%@%@%@",
-                t1 - t0, (unsigned long)(audio.length / 1024), t2 - t1, t3 - t2, t4 - t3, quiet ? @", in the background" : @"",
+    NoteTiming([NSString stringWithFormat:@"listened%@: download %.1f s (%lu KB), waited %.1f s, model %.1f s, speed %.1f s%@%@%@",
+                own ? @" (YouTube's copy)" : @"", t1 - t0, (unsigned long)(audio.length / 1024), t2 - t1, t3 - t2, t4 - t3, quiet ? @", in the background" : @"",
                 labels || !listen ? @"" : @", no labels", measured || !measure ? @"" : @", no speed"]);
     if (labels) { f.sound = labels; f.soundDone = YES; }
     if (measured) { f.speed = speed; f.speedSteady = steady; f.speedDone = YES; }
@@ -1072,17 +1207,24 @@ static void NoteTiming(NSString *line) {
     NSDictionary *hit = GetJSON(url, 0.1, &status);
     YTMUAnswer answer = AnswerFor(status); // 404: no exact match, which is an answer
     if (answer != YTMUAnswered) return answer;
-    if (![hit isKindOfClass:[NSDictionary class]]) {
-        NSArray *results = GetJSON([NSString stringWithFormat:@"https://lrclib.net/api/search?q=%@", EncParam([NSString stringWithFormat:@"%@ %@", f.artist ?: @"", f.title ?: @""])], 0.1, &status);
+    NSArray<YTMUSongName *> *names = NamesOf(f);
+    for (NSUInteger i = 0; i < MIN(names.count, (NSUInteger)2) && ![hit isKindOfClass:[NSDictionary class]]; i++) {
+        NSArray *results = GetJSON([NSString stringWithFormat:@"https://lrclib.net/api/search?q=%@", EncParam([NSString stringWithFormat:@"%@ %@", names[i].artists.firstObject ?: @"", names[i].title])], 0.1, &status);
         answer = AnswerFor(status);
         if (answer != YTMUAnswered) return answer;
-        NSString *wantTitle = Normalize(f.title);
+        hit = nil;
+        // This artist's song, this long: others have songs called the same, in other languages.
         for (NSDictionary *r in ([results isKindOfClass:[NSArray class]] ? results : @[])) {
-            NSString *title = Normalize(r[@"trackName"]);
-            if (title.length && ([title hasPrefix:wantTitle] || [wantTitle hasPrefix:title])) { hit = r; break; }
+            if (![r isKindOfClass:[NSDictionary class]] || ![r[@"trackName"] isKindOfClass:[NSString class]] || ![r[@"artistName"] isKindOfClass:[NSString class]] || LengthsDiffer(r[@"duration"], f.duration)) continue;
+            for (YTMUSongName *name in names) if (IsNamed(name, r[@"trackName"], r[@"artistName"])) { hit = r; break; }
+            if (hit) break;
         }
     }
     f.lyricsDone = YES;
+    // Looked up again: what the words before said goes with them.
+    if (f.lyrics.length && f.instrumental == 0) f.instrumental = -1;
+    f.lyrics = nil;
+    f.language = f.aiKnown ? f.aiLanguage : nil;
     if (![hit isKindOfClass:[NSDictionary class]]) return YTMUAnswered;
     if ([hit[@"instrumental"] isKindOfClass:[NSNumber class]]) f.instrumental = [hit[@"instrumental"] boolValue] ? 1 : 0;
     NSString *plain = [hit[@"plainLyrics"] isKindOfClass:[NSString class]] ? hit[@"plainLyrics"] : nil;
@@ -1255,6 +1397,7 @@ static void NoteTiming(NSString *line) {
     // heard sees the run is over and is left for later.
     [queue addBarrierBlock:^{ [self save]; }];
     [listening addBarrierBlock:^{ [self save]; }];
+    [self learnArtistLanguages];
     BOOL none;
     @synchronized (lock) { none = noNetwork; }
     return none;

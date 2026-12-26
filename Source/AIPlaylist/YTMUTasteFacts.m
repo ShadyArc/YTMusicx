@@ -3,6 +3,7 @@
 #import "YTMUGenreEvidence.h"
 #import "YTMUSongChecks.h"
 #import "YTMUSongFixes.h"
+#import "YTMUSongLanguage.h"
 #import "YTMUVibeInterpreter.h"
 #import "YTMUVocabulary.h"
 
@@ -59,7 +60,7 @@ static NSString *InPart(YTMUDayPart part) { return @[@"at night", @"in the morni
 
 + (NSArray<NSString *> *)kindsOf:(YTMUSongFeatures *)f {
     NSString *filed = f.kinds.firstObject ?: f.aiGenres.firstObject ?: [[f.sound genreWords].firstObject componentsSeparatedByString:@" / "].firstObject;
-    NSString *genre = [YTMULibraryInsights genreName:filed], *lang = f.fixed[YTMUFixLanguage] || f.language.length ? f.sungIn : f.aiLanguage;
+    NSString *genre = [YTMULibraryInsights genreName:filed], *lang = YTMULanguageHeard(f);
     if ([lang isEqualToString:@"en"] || ![YTMUVibeInterpreter languageName:lang ?: @""]) lang = nil;
     if (!lang) return genre && !(Vague(genre) && ![genre isEqualToString:@"Film & Game Music"]) ? @[[@"g:" stringByAppendingString:genre]] : @[];
     NSString *said = [@"l:" stringByAppendingString:lang];

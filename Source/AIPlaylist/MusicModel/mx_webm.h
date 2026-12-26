@@ -25,6 +25,10 @@ typedef struct {
 // `max`, up to the first gap. Returns how many; -1 when it isn't WebM with opus.
 int mx_webm_packets(const uint8_t *file, size_t length, mx_webm_packet *out, int max, mx_webm_info *info);
 
+// Where the first whole stretch of sound begins in a part cut out of the middle of a file: put after the
+// file's beginning, the packets can be read from there. `length` when there is none.
+size_t mx_webm_stretch(const uint8_t *part, size_t length);
+
 #ifdef __cplusplus
 }
 #endif

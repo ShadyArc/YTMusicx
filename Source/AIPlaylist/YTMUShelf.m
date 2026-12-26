@@ -3,6 +3,7 @@
 #import "YTMUSongChecks.h"
 #import "YTMUSongCopies.h"
 #import "YTMUSongFixes.h"
+#import "YTMUSongLanguage.h"
 #import "YTMULibraryInsights.h"
 #import "YTMUVibeInterpreter.h"
 #import "YTMUVocabulary.h"
@@ -35,7 +36,7 @@ static NSString *FinerKind(NSString *kind) {
 
 NSString *YTMUWordsOf(YTMUSongFeatures *f) {
     if (YTMUInstrumental(f) == 1 || [f.fixed[YTMUFixLanguage] isEqual:@"none"]) return @"none";
-    NSString *lang = f.sungIn.length ? f.sungIn : f.aiLanguage;
+    NSString *lang = YTMULanguageHeard(f);
     return LanguageName(lang) ? lang.lowercaseString : nil;
 }
 

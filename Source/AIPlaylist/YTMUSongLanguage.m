@@ -91,6 +91,63 @@ static NSDictionary<NSString *, NSArray *> *SmallWords(void) {
     return all;
 }
 
+// Languages the phone's reader doesn't know in English letters, or mixes up: Tamil comes out as Indonesian, Sinhala
+// as Finnish. Theirs are looked for once it isn't one of the six above.
+static NSDictionary<NSString *, NSArray *> *SpokenWords(void) {
+    static NSDictionary *all; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *d = [NSMutableDictionary dictionary];
+        void (^add)(NSString *, NSString *) = ^(NSString *code, NSString *words) {
+            d[code] = @[@12, [NSSet setWithArray:[words componentsSeparatedByString:@" "]]];
+        };
+        add(@"ta", @"naan nan nee ni en un enna yenna unnai unna ennai enai unai oru illai illa ille intha indha antha andha vaa vaada vaadi poda podi po da di naal nenjil nenju manasu manasula kanne kannu kadhal kaadhal kaathal uyir uyire unakku enakku unnoda ennoda pola than thaan dhan dhaan ada ean yen ellam ellaam yaaru yaar indru endru endral ondru vaazhkai kanavu penne anbe azhage illaamal vandhu vanthu vandhen pogum");
+        add(@"si", @"mage oyage mama oya oyata mata numba numbe obe oba obata api ape hitha hithe hitata mage adare adarei adaren adareyi nathi nathuwa nathuwama na ne naha neda nam wage vage thiyena tiyena eka ekak eken dan den mokada kiyala kiyanna wela wenna wenne yanna enna inna ahasa gaane ma mata me duka sitha sina pem premaya jeewithe jiwithe sanda kiyapan balanna langa langata ayeth hamadama nuba nube oyai mamai");
+        add(@"hi", @"hai hain mein main mai tu tum tera tere teri mera mere meri ki ka ke ko se ho hum dil pyar pyaar ishq yeh ye kya nahi nahin nai hoon hun tujhe mujhe tujhko mujhko jo bhi hi aur ek jaan sanam bina saath kabhi koi raat zindagi apna aaj kuch ab toh to na jab tak");
+        add(@"pa", @"tera teri mera meri ve ni nu da di de tu main mainu tainu tenu menu ae hai naal nal kudi munda jatt sohniye yaar kinna kinni nahi oye ho gaya rehnda ohdi ohde mere tere vich vi");
+        add(@"te", @"nuvvu nenu naa nee ninnu nannu neeku naaku neelo naalo leda ledu kaani undi idi adi emo prema cheli oka okka ika inka manasu manase pranam choodu chudu raa po kada ani antha anthe");
+        add(@"ml", @"njan njaan nee ente ninte enne ninne enikku ninakku oru alle ille illa pole ithu athu ennum mazha manassil kannil pranayam oro aarum");
+        add(@"id", @"yang aku kamu kau di dan tak ku mu ini itu dengan untuk cinta ada akan tidak hati kita dari dalam saat bila jangan hanya selalu bisa kan lagi sudah telah pergi ingin");
+        add(@"tl", @"ang ng sa na ako ikaw ko mo ka hindi kung mga at lang ay pa ba ng nang aking iyong sayo sa'yo mahal puso wala may kita siya ito");
+        add(@"nl", @"de het een ik je en van niet dat is mijn met wat voor jij maar zo als ze we naar nog wil jou kan zijn weet");
+        add(@"sw", @"na ya wa ni kwa mimi wewe wangu yangu nakupenda mapenzi moyo sana leo kama hata lakini mpenzi wako yako naona nataka baby");
+        all = d;
+    });
+    return all;
+}
+
+static NSArray<NSString *> *WordsOf(NSString *lyrics) {
+    NSMutableArray<NSString *> *words = [NSMutableArray array];
+    for (NSString *w in [[lyrics.lowercaseString stringByReplacingOccurrencesOfString:@"’" withString:@"'"] componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \n\r\t,.!?;:()\"-¿¡"]])
+        if (w.length) [words addObject:w];
+    return words;
+}
+
+// How many in a hundred of the words are that language's small ones, and how many different ones there are.
+static double ShareOf(NSSet *small, NSArray<NSString *> *words, NSUInteger *different) {
+    NSUInteger own = 0;
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSString *w in words) if ([small containsObject:w]) { own++; [seen addObject:w]; }
+    *different = seen.count;
+    return words.count ? 100.0 * own / words.count : 0;
+}
+
+static NSString *BestOf(NSDictionary<NSString *, NSArray *> *all, NSArray<NSString *> *words, NSUInteger wanted) {
+    NSString *best = nil;
+    double most = 0;
+    for (NSString *code in [all.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        NSUInteger different = 0;
+        double share = ShareOf(all[code][1], words, &different);
+        if (share >= [all[code][0] doubleValue] && different >= ([code isEqualToString:@"en"] ? 4 : wanted) && share > most) { most = share; best = code; }
+    }
+    return best;
+}
+
+static NSString *Kept(NSCache<NSString *, NSString *> *answers, NSString *key, NSString *(^find)(void)) {
+    NSString *answer = [answers objectForKey:key];
+    if (!answer) [answers setObject:answer = find() ?: @"" forKey:key];
+    return answer.length ? answer : nil;
+}
+
 // The language its words really are in, by the small ones, whatever they were taken for; nil when that can't
 // be told: Hindi or Tamil in English letters can pass for English or Spanish, but has hardly any of these
 // words, or always the same few. Asked many times for every song while a playlist is made, so the answer is kept.
@@ -98,47 +155,84 @@ static NSString *ReallyIn(NSString *lyrics) {
     static NSCache<NSString *, NSString *> *answers; static dispatch_once_t once;
     if (!lyrics.length) return nil;
     dispatch_once(&once, ^{ answers = [NSCache new]; answers.countLimit = 6000; });
-    NSString *before = [answers objectForKey:lyrics];
-    if (before) return before.length ? before : nil;
-    NSMutableArray<NSString *> *words = [NSMutableArray array];
-    for (NSString *w in [[lyrics.lowercaseString stringByReplacingOccurrencesOfString:@"’" withString:@"'"] componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \n\r\t,.!?;:()\"-¿¡"]])
-        if (w.length) [words addObject:w];
-    NSString *best = nil;
-    double most = 0;
-    if (words.count >= 20) for (NSString *code in SmallWords()) {
-        NSArray *small = SmallWords()[code];
+    return Kept(answers, lyrics, ^NSString *{
+        NSArray *words = WordsOf(lyrics);
+        return words.count < 20 ? nil : BestOf(SmallWords(), words, 7) ?: BestOf(SpokenWords(), words, 4);
+    });
+}
+
+// Whether what the reader took words in English letters for can be so. What it doesn't know it takes for
+// something else, and is sure of it.
+static BOOL CanBe(NSString *said, NSString *lyrics) {
+    if (!lyrics.length) return YES; // not from its words: the AI said it
+    if (!YTMUWrittenInLatin(said)) return NO; // in letters it isn't written in
+    static NSCache<NSString *, NSString *> *answers; static dispatch_once_t once;
+    dispatch_once(&once, ^{ answers = [NSCache new]; answers.countLimit = 6000; });
+    return Kept(answers, [said stringByAppendingString:lyrics], ^NSString *{
+        NSArray *words = WordsOf(lyrics), *small = SmallWords()[said] ?: SpokenWords()[[said isEqualToString:@"ms"] ? @"id" : said];
+        if (small) { // it has hardly any of that language's words
+            NSUInteger different = 0;
+            double share = ShareOf(small[1], words, &different);
+            return words.count < 20 || (share >= [small[0] doubleValue] / 2 && different >= 4) ? @"yes" : nil;
+        }
+        // The others all have letters of their own: ş, ł, ä. Tamil and Sinhala in English letters have none.
         NSUInteger own = 0;
-        NSMutableSet *different = [NSMutableSet set];
-        for (NSString *w in words) if ([small[1] containsObject:w]) { own++; [different addObject:w]; }
-        double share = 100.0 * own / words.count;
-        if (share >= [small[0] doubleValue] && different.count >= ([code isEqualToString:@"en"] ? 4 : 7) && share > most) { most = share; best = code; }
-    }
-    [answers setObject:best ?: @"" forKey:lyrics];
-    return best;
+        for (NSUInteger i = 0; i < lyrics.length; i++) {
+            unichar c = [lyrics characterAtIndex:i];
+            if ((c >= 0xC0 && c <= 0x24F) || (c >= 0x1E00 && c <= 0x1EFF)) own++;
+        }
+        return own >= 3 ? @"yes" : nil;
+    }) != nil;
+}
+
+NSString *YTMUWordsLanguage(YTMUSongFeatures *f) {
+    if (f.fixed[YTMUFixLanguage]) return Usual([f sungIn]);
+    NSString *said = Usual(f.language), *letters = YTMUScriptLanguage(f.lyrics);
+    if (letters) return said && SameLetters(said, letters) ? said : letters;
+    return ReallyIn(f.lyrics) ?: (said && CanBe(said, f.lyrics) ? said : nil);
 }
 
 NSString *YTMUSongLanguageBy(YTMUSongFeatures *f, NSString *text, NSString *searched, NSString *byArtist, YTMULanguageSign *by) {
     YTMULanguageSign unused, *sign = by ?: &unused;
     *sign = YTMULanguageSure;
     if (f.fixed[YTMUFixLanguage]) return Usual([f sungIn]); // they said so
-    NSString *letters = YTMUScriptLanguage(text), *said = Usual(f.language), *known = f.aiKnown ? Usual(f.aiLanguage) : nil;
+    NSString *letters = YTMUScriptLanguage(text), *said = YTMUWordsLanguage(f), *known = f.aiKnown ? Usual(f.aiLanguage) : nil;
+    BOOL inItsLetters = !f.lyrics.length || YTMUScriptLanguage(f.lyrics);
     // Letters of one language only settle it; for shared ones, whatever tells those languages apart does.
     if (known && (!letters || SameLetters(known, letters))) return known;
-    if (said && !YTMUWrittenInLatin(said) && (!letters || SameLetters(said, letters))) return said;
+    if (said && inItsLetters && !YTMUWrittenInLatin(said) && (!letters || SameLetters(said, letters))) return said;
     if (letters) {
         BOOL shared = [@[@"hi", @"ar", @"ru"] containsObject:letters];
         if (!shared) return letters;
         if (searched && SameLetters(searched, letters)) return searched;
         *sign = YTMULanguageByLetters;
-        return byArtist && SameLetters(byArtist, letters) ? byArtist : letters;
+        NSString *artist = byArtist.length ? byArtist : f.artistSings;
+        return artist && SameLetters(artist, letters) ? artist : letters;
     }
     NSString *really = ReallyIn(f.lyrics);
     if (really) return really;
     if (searched.length) { *sign = YTMULanguageBySearch; return searched; }
     // Before its words: in English letters those often fool the reader.
-    if (byArtist.length) { *sign = YTMULanguageByArtist; return byArtist; }
+    NSString *artist = byArtist.length ? byArtist : f.artistSings;
+    if (artist.length) { *sign = YTMULanguageByArtist; return artist; }
     *sign = said ? YTMULanguageByWords : YTMULanguageUnknown;
     return said;
+}
+
+NSString *YTMULanguageHeard(YTMUSongFeatures *f) {
+    if (f.fixed[YTMUFixLanguage]) return Usual([f sungIn]); // "none", too
+    return YTMUSongLanguage(f, [NSString stringWithFormat:@"%@ %@", f.title ?: @"", f.artist ?: @""], nil, nil) ?: Usual(f.aiLanguage);
+}
+
+NSDictionary<NSString *, NSString *> *YTMUArtistLanguages(NSDictionary<NSString *, NSCountedSet *> *votes) {
+    NSMutableDictionary *langs = [NSMutableDictionary dictionary];
+    for (NSString *artist in votes) {
+        NSCountedSet *set = votes[artist];
+        NSString *top = nil; NSUInteger most = 0, total = 0;
+        for (NSString *l in set) { NSUInteger c = [set countForObject:l]; total += c; if (c > most) { most = c; top = l; } }
+        if (top && most * 2 > total) langs[artist] = top;
+    }
+    return langs;
 }
 
 NSString *YTMUSongLanguage(YTMUSongFeatures *f, NSString *text, NSString *searched, NSString *byArtist) {

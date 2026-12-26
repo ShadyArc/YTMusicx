@@ -24,3 +24,10 @@ FOUNDATION_EXPORT NSString *YTMUSongLanguageBy(YTMUSongFeatures *f, NSString *te
 FOUNDATION_EXPORT NSString *YTMUSongLanguage(YTMUSongFeatures *f, NSString *text, NSString *searched, NSString *byArtist);
 // 1 = one of those languages, -1 = another one, 0 = can't be told.
 FOUNDATION_EXPORT NSInteger YTMULanguageMatch(NSString *language, BOOL onlyLetters, NSArray<NSString *> *wanted);
+// By its words alone (or what they said): nil when the phone's reader took them for something they can't be,
+// as it does with Tamil and Sinhala in English letters.
+FOUNDATION_EXPORT NSString *YTMUWordsLanguage(YTMUSongFeatures *f);
+// The language to show and sort a song by, from all that's known of it; nil when it can't be told.
+FOUNDATION_EXPORT NSString *YTMULanguageHeard(YTMUSongFeatures *f);
+// What each artist mostly sings in: more than half of the languages counted for them.
+FOUNDATION_EXPORT NSDictionary<NSString *, NSString *> *YTMUArtistLanguages(NSDictionary<NSString *, NSCountedSet *> *votes);

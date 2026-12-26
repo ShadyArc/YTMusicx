@@ -90,3 +90,14 @@ int mx_webm_packets(const uint8_t *file, size_t length, mx_webm_packet *out, int
     }
     return ours ? count : -1;
 }
+
+size_t mx_webm_stretch(const uint8_t *part, size_t length) {
+    for (size_t i = 0; part && i + 4 <= length; i++) {
+        reader r = {part, length, i};
+        uint64_t id, size;
+        // The same four bytes can turn up in the sound: a stretch goes on with its time.
+        if (part[i] == 0x1F && number(&r, 1, 4, &id) && id == CLUSTER && number(&r, 0, 8, &size)
+            && number(&r, 1, 4, &id) && id == TIME && number(&r, 0, 8, &size) && size >= 1 && size <= 8) return i;
+    }
+    return length;
+}

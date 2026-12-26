@@ -3,6 +3,7 @@
 #import "YTMUSongChecks.h"
 #import "YTMUVibeInterpreter.h"
 #import "YTMUVocabulary.h"
+#import "YTMUSongLanguage.h"
 
 static NSString *const kNotKnown = @"Not known";
 static const double kSlowest = 40, kFastest = 240;
@@ -66,7 +67,7 @@ static NSString *KindNamed(NSString *kind, YTMUSongFeatures *f) {
     NSMutableDictionary *fixed = [f.fixed ?: @{} mutableCopy];
     fixed[YTMUFixKind] = @[kind];
     as.fixed = fixed;
-    as.language = f.language; as.aiLanguage = f.aiLanguage; as.instrumental = YTMUInstrumental(f);
+    as.language = YTMULanguageHeard(f); as.instrumental = YTMUInstrumental(f);
     return YTMUKindName(as);
 }
 

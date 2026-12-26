@@ -3,6 +3,7 @@
 #import "YTMUListenLog.h"
 #import "YTMUSongChecks.h"
 #import "YTMUSongFixes.h"
+#import "YTMUSongLanguage.h"
 #import "YTMUTaste.h"
 #import "YTMUTextMatching.h"
 #import "YTMUVibeInterpreter.h"
@@ -410,7 +411,7 @@ static BOOL NamesMusic(YTMUVibeQuery *q) { return q.artists.count || q.seeds.cou
         if (![a.vocals isEqualToString:@"any"] && [q.vocals isEqualToString:@"any"])
             is = is || ([a.vocals isEqualToString:@"instrumental"] ? YTMUInstrumental(f) == 1 : [YTMUSinger(f) isEqualToString:a.vocals]);
         if (!q.genres.count && !q.styles.count) for (NSString *g in a.genres) is = is || YTMUGenreMatches(f.kinds, g);
-        NSString *lang = f.fixed[YTMUFixLanguage] ?: f.language.length ? f.language : f.aiLanguage;
+        NSString *lang = YTMULanguageHeard(f);
         if (!q.languages.count) for (NSString *l in a.languages) is = is || [lang isEqualToString:l];
         if (!q.artists.count) for (NSString *name in a.artists) is = is || [Norm(name) isEqualToString:Norm(artist)];
         if (a.energy >= 0 && q.energy < 0 && !a.genres.count) is = is || ABS(YTMUEnergyOf(f) - a.energy) < 0.2;

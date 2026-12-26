@@ -80,21 +80,32 @@ static double PowerLevel(const float *db, int from, int to) {
     return to > from ? 10 * log10(sum / (to - from) + 1e-12) : MX_LEVEL_FLOOR_DB;
 }
 
+// Whether it only gets quieter from `from` to `to`, looked at in stretches of `each` readings.
+static int DiesAway(const float *db, int from, int to, int each) {
+    double lowest = INFINITY;
+    for (int i = from; i + each <= to; i += each) {
+        double level = PowerLevel(db, i, i + each);
+        if (level > lowest + MX_ECHO_RISE_DB) return 0;
+        if (level < lowest) lowest = level;
+    }
+    return 1;
+}
+
 double mx_echo_start(const float *db, int count) {
     double sound = mx_sound_end(db, count);
     if (sound < 0) return -1;
     const int second = (int)lround(1 / MX_LEVEL_WINDOW);
     int last = (int)lround(sound / MX_LEVEL_WINDOW), stop = last; // each one past its last reading
-    double loud = LoudPart(db, count), lowest = INFINITY;
+    double loud = LoudPart(db, count);
     while (stop > 0 && db[stop - 1] < loud - MX_ECHO_BELOW_DB) stop--;
     if (stop < 2 * second || (last - stop) * MX_LEVEL_WINDOW < MX_ECHO_SHORTEST) return -1;
     if (PowerLevel(db, stop - 2 * second, stop) < loud - MX_ECHO_STOP_DB) return -1;
-    for (int i = stop; i + second <= last; i += second) {
-        double level = PowerLevel(db, i, i + second);
-        if (level > lowest + MX_ECHO_RISE_DB) return -1;
-        if (level < lowest) lowest = level;
-    }
-    if (PowerLevel(db, stop, stop + second) - PowerLevel(db, last - (last - stop) / 3, last) < MX_ECHO_FALL_DB) return -1;
+    int third = (last - stop) / 3, waves = (int)lround(MX_ECHO_WAVES / MX_LEVEL_WINDOW);
+    double first = PowerLevel(db, stop, stop + second), falls = first - PowerLevel(db, last - third, last);
+    if (falls < MX_ECHO_FALL_DB || first - PowerLevel(db, (stop + last) / 2 - second, (stop + last) / 2) < MX_ECHO_EARLY_DB) return -1;
+    if (!DiesAway(db, stop, last, second) // its repeats, or a voice in it, can come up again for a moment
+        && !(falls >= MX_ECHO_WAVES_FALL_DB && third >= waves && PowerLevel(db, stop + third, last - third) < loud - MX_GONE_QUIET_DB
+             && DiesAway(db, stop, last, waves))) return -1;
     return stop * MX_LEVEL_WINDOW;
 }
 

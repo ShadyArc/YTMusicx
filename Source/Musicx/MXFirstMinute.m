@@ -3,18 +3,13 @@
 #import <QuartzCore/QuartzCore.h>
 #import "MXBeatStore.h"
 #import "MXProbe.h"
+#import "../AIPlaylist/YTMUSongAudio.h"
 
 static const double kSeconds = 62;       // of the song: a little more than what is heard
 static const double kSpare = 1.1;        // songs' beginnings can take more bytes than their average
-static const double kEnoughBits = 45000; // a second; copies with less leave out too much
 static const double kRetryAfter = 10;    // seconds, without a connection
 static const int kMostRefused = 3;       // in a row, until the app starts again
 static const int kMostNotes = 500;       // lines in the test log
-
-// YouTube's player as it runs in visionOS's browser: its answers have plain links to the copies.
-static NSString *const kAsk = @"https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
-static NSString *const kAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
-static NSString *const kClientVersion = @"1.02", *const kClientNumber = @"101";
 
 static id As(Class kind, id value) { return [value isKindOfClass:kind] ? value : nil; }
 static NSDictionary *Dictionary(id value) { return As([NSDictionary class], value); }
@@ -22,28 +17,8 @@ static NSString *Text(id value) {
     NSString *text = As([NSString class], value);
     return text.length ? text : nil;
 }
-static double Number(id value) { return [value respondsToSelector:@selector(doubleValue)] ? [value doubleValue] : 0; }
 static NSInteger StatusOf(NSURLResponse *response) {
     return [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
-}
-
-static double BitsOf(NSDictionary *copy) {
-    double average = Number(copy[@"averageBitrate"]);
-    return average > 0 ? average : Number(copy[@"bitrate"]);
-}
-
-// The smallest opus copy that still has all that's needed to find the beat.
-static NSDictionary *SmallestGoodCopy(NSDictionary *answer) {
-    NSDictionary *best = nil;
-    for (id item in As([NSArray class], Dictionary(answer[@"streamingData"])[@"adaptiveFormats"])) {
-        NSDictionary *copy = Dictionary(item), *track = Dictionary(copy[@"audioTrack"]);
-        NSString *kind = Text(copy[@"mimeType"]);
-        if (![kind hasPrefix:@"audio/webm"] || ![kind containsString:@"opus"] || ![Text(copy[@"url"]) hasPrefix:@"https://"]) continue;
-        if (Number(copy[@"isDrc"]) || (track && !Number(track[@"audioIsDefault"]))) continue; // its loudness evened out; another language
-        if (BitsOf(copy) < kEnoughBits || (best && BitsOf(copy) >= BitsOf(best))) continue;
-        best = copy;
-    }
-    return best;
 }
 
 @implementation MXFirstMinute {
@@ -93,8 +68,7 @@ static NSDictionary *SmallestGoodCopy(NSDictionary *answer) {
 
 // All below is called locked.
 
-- (void)send:(NSMutableURLRequest *)request then:(void (^)(NSData *data, NSInteger status, double took))then {
-    [request setValue:kAgent forHTTPHeaderField:@"User-Agent"];
+- (void)send:(NSURLRequest *)request then:(void (^)(NSData *data, NSInteger status, double took))then {
     NSUInteger run = _run;
     CFTimeInterval began = CACurrentMediaTime();
     _task = [_session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -112,20 +86,10 @@ static NSDictionary *SmallestGoodCopy(NSDictionary *answer) {
 }
 
 - (void)ask:(BOOL)again {
-    NSMutableDictionary *client = [@{@"clientName": @"VISIONOS", @"clientVersion": kClientVersion, @"deviceMake": @"Apple",
-                                     @"deviceModel": @"RealityDevice17,1", @"osName": @"visionOS", @"osVersion": @"26.5.23O471", @"hl": @"en"} mutableCopy];
-    if (_visitor) client[@"visitorData"] = _visitor;
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:kAsk]];
-    request.HTTPMethod = @"POST";
-    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    [request setValue:kClientNumber forHTTPHeaderField:@"X-YouTube-Client-Name"];
-    [request setValue:kClientVersion forHTTPHeaderField:@"X-YouTube-Client-Version"];
-    if (_visitor) [request setValue:_visitor forHTTPHeaderField:@"X-Goog-Visitor-Id"];
-    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"context": @{@"client": client}, @"videoId": _current} options:0 error:nil];
-    [self send:request then:^(NSData *data, NSInteger status, double took) {
+    [self send:YTMUPlayerRequest(_current, _visitor) then:^(NSData *data, NSInteger status, double took) {
         NSDictionary *answer = status == 200 ? Dictionary([NSJSONSerialization JSONObjectWithData:data options:0 error:nil]) : nil;
-        NSDictionary *playable = Dictionary(answer[@"playabilityStatus"]), *copy = SmallestGoodCopy(answer);
-        NSString *visitor = Text(Dictionary(answer[@"responseContext"])[@"visitorData"]), *said = Text(playable[@"status"]);
+        NSDictionary *playable = Dictionary(answer[@"playabilityStatus"]), *copy = YTMUSmallestCopy(answer);
+        NSString *visitor = YTMUVisitorIn(answer), *said = Text(playable[@"status"]);
         BOOL named = visitor && !self->_visitor;
         if (named) self->_visitor = visitor;
         if (copy) [self download:copy asked:took];
@@ -137,7 +101,7 @@ static NSDictionary *SmallestGoodCopy(NSDictionary *answer) {
 }
 
 - (void)download:(NSDictionary *)copy asked:(double)asked {
-    long long bytes = (long long)(kSeconds * kSpare * BitsOf(copy) / 8) + 20000;
+    long long bytes = (long long)(kSeconds * kSpare * YTMUBitsOfCopy(copy) / 8) + 20000;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:copy[@"url"]]];
     [request setValue:[NSString stringWithFormat:@"bytes=0-%lld", bytes - 1] forHTTPHeaderField:@"Range"];
     [self send:request then:^(NSData *data, NSInteger status, double took) {

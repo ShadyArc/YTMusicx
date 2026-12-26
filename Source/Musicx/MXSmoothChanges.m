@@ -19,13 +19,14 @@
 #import "../AIPlaylist/YTMUListenLog.h"
 #import "../AIPlaylist/YTMUSongChanges.h"
 
-static const double kKeepSeconds = 55;     // how much of a song's end is kept
+static const double kKeepSeconds = 80;     // how much of a song's end is kept
 static const double kMeasureSeconds = 20;  // how much of it is measured for silence
-static const double kEchoSeconds = 45;     // ...and for an echo that's all that's left of it
+static const double kEchoSeconds = 60;     // ...and for an echo that's all that's left of it
 static const int kMeasures = 5;            // a song's end is measured at most this often
 static const double kLongestCut = 12;      // never cut more silence than this
 static const double kLongestSong = 15 * 60; // longer is likely a podcast or a mix: left alone
-static const double kPlanSeconds = 50;     // the change is planned from this long before a song's end
+static const double kPlanSeconds = 75;     // the change is planned from this long before a song's end
+static const double kPlanLatest = 50;      // ...and in a short song from this long before it at the latest
 static const double kLookFirst = 10;       // seconds into a song it first looks what the next one is: by then you've chosen this one
 static const double kLookSeldom = 10;      // then this often...
 static const double kLookEvery = 1.0;      // ...this often once the change is planned...
@@ -50,6 +51,7 @@ static const double kOwnStop = 0.5;        // stopped while held and started aga
 static const double kStartShows = 0.05;    // a held start shows once YouTube's clock is this close to it
 static const double kAfterPause = 0.5;     // everything has to be back in place this long after a pause
 static const double kHearFrom = 35;        // "hear it now" goes this long before a song's end...
+static const double kHearBefore = 15;      // ...or this long before its last bar, when that's sooner...
 static const double kHearUnknown = 45;     // ...or this long when its ending has to be heard first
 static const double kStepSeconds = 0.02;   // fade steps
 static const NSUInteger kMaxKept = 4000;   // buffers: about 80 s of opus
@@ -311,7 +313,11 @@ static double LeadFrom(NSArray *latencies) {
         if (!player || !_videoId || !isfinite(_songEnd)) return @"Play a song first, with another one after it.";
         if (_songEnd > kLongestSong) return @"This one is too long to be a song, so it's left alone.";
         if (_change != MXChangeNone) return nil; // it's changing right now
-        to = _songEnd - (_oldKnown || [[MXBeatStore shared] heard:NULL edge:MXSongEnding of:_videoId] ? kHearFrom : kHearUnknown);
+        MXHeard ending = {0};
+        BOOL known = [[MXBeatStore shared] heard:&ending edge:MXSongEnding of:_videoId];
+        to = _songEnd - (known ? kHearFrom : kHearUnknown);
+        // The next song may come in where its beat stops, long before its end.
+        if (known && ending.beats.beats) to = fmin(to, fmax(ending.beats.last_bar, _songEnd - MX_BEAT_SECONDS) - kHearBefore);
         if ([YTMUSongChanges shared].length == YTMUMixLong) to -= 5;
     }
     NSString *why = [self leaveAloneBecause];
@@ -452,7 +458,7 @@ static void StartAt(AVSampleBufferRenderSynchronizer *sync, float rate, CMTime t
                 measureOffset = _offset;
                 measureEnd = _songEnd;
             }
-            arm = now >= _songEnd - kPlanSeconds;
+            arm = now >= fmax(_songEnd - kPlanSeconds, fmin(kLookFirst, _songEnd - kPlanLatest));
             early = !arm && now >= kLookFirst;
         }
         if (arm) _armed = YES;

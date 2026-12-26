@@ -559,6 +559,14 @@ Similar songs next to each other in a playlist would raise that a lot.
      of 4 s, too short to change anything. It turned down all 25 made-up quiet ends that aren't
      echoes. Of ten made-up 20 s fade-outs it takes one for an echo: that one
      runs into a break, so its beat does stop there.
+   - **Long echoes that come and go (owner's report, 2026-12-26; not yet heard on a phone).** A song whose
+     music stops 36 s before its end had its next song wait 27 s, until almost nothing was left. Single
+     repeats in that echo came up again by more than 4 dB, so it passed for quiet music. A long one is now
+     also judged in stretches of 4 s, and has to fall 15 dB in all. That pair, played through the app's own
+     code, now lands on the bar line where the beat stops and keeps an even level throughout. Two songs that
+     can't go beat to beat (no sure beat, or a pair that sounded wrong) get their short fade two bars into
+     the echo, instead of at the very end. The ending is loaded and heard from 75 s before the end, not 50 s,
+     so an echo this long is known in time. A quiet part that holds its level and only then fades is played.
    - Openings the older version saved as quiet are listened to once more.
    - Fixed: in any kind of change, now and then, the old song could jump about a second ahead, so the
      next one came in that much late. YouTube starts the next song on a thread of its own, and a check
@@ -697,3 +705,14 @@ Four parts, in this order, each pushed when its checks pass.
      the new look.
    - **To check on a phone:** whether iOS's file and folder pickers open in a sideloaded app, a
      backup brought back after closing the app, the colour following the songs, and every new page.
+5. **Missing details and wrong languages (owner's report, 2026-12-26; built, not yet seen on a phone).**
+   - Missing: a song's kind and sound came from Deezer only, which lacks many Sinhala songs, remixes and
+     uploads, or has them under another name. Now it's looked for under every artist and, for an upload, both
+     ways round; and what Deezer lacks is heard from the middle of YouTube's own copy (`YTMUSongAudio`; the
+     phone can't open WebM, so `mx_caf` puts its sound in a file it can). The kind then comes from what was heard.
+   - Wrong language: the library, the song page, the ask box and the taste page believed the phone's language
+     reader, which takes Tamil or Sinhala in English letters for Indonesian or Finnish. All of them now use the
+     same check as playlists (`YTMUSongLanguage`), with small words of ten more languages. Lyrics could also be
+     another artist's song of the same name; the artist and the length must fit now.
+   - Songs saved before are looked up once more by themselves (`looked` in the saved file). What was heard stays.
+   - YouTube is asked for one song at a time, and after three refusals in a row not for an hour.

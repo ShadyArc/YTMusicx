@@ -128,10 +128,12 @@ mx_change mx_change_plan(const mx_change_facts *f) {
                 // Just past a bar line it's that bar's first beat that rings out.
                 if (f->echo > 0 && f->echo < sound) stops = last + fmax(0, ceil((f->echo - last) / bar - 0.25 - 1e-6)) * bar;
                 last += floor((sound - last) / bar + 1e-6) * bar;
+                if (isfinite(stops)) last = fmin(last, stops + MX_ECHO_BARS * bar);
             }
         } else {
             last = sound - PLAIN_LEFT;
             if (f->loud_end > 0 && f->loud_end < last && sound - f->loud_end <= MX_MOST_CUT) last = f->loud_end;
+            if (f->echo > 0 && sound - f->echo > MX_MOST_CUT) last = f->echo + MX_ECHO_PLAYED;
         }
 
         if ((cut || isfinite(stops)) && f->exact && f->song_end >= SHORTEST_MIXED && can_mix(f->old) && !(cut && f->no_mix > 1))
@@ -151,7 +153,7 @@ mx_change mx_change_plan(const mx_change_facts *f) {
         c.echo = !cut && isfinite(early) && !f->no_echo && can_mix(f->next);
         c.length = MX_ECHO_SECONDS;
         short_entry(&c, f->next, f->exact);
-        if (c.echo && short_from(&c, f, stops, last)) return c;
+        if (c.echo && short_from(&c, f, stops, sound - PLAIN_LEFT)) return c;
         c.echo = 0;
         c.length = MX_TRAIL_SECONDS;
         short_entry(&c, f->next, f->exact);

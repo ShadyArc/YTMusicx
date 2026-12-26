@@ -7,7 +7,8 @@
 // - The short fade, for everything else: the next song's first bar lands on that bar line. The
 //   old one eases down a little before it, loses its bass just before it, and trails off under it.
 // - Beat to beat, when the old song's beat stops and a long echo is all that's left: the next song's
-//   first bar lands on the bar line where the beat stops, and the echo fades away under it.
+//   first bar lands on the bar line where the beat stops, and the echo fades away under it. When the
+//   two can't do that, it's a short fade soon after: the next song never waits until the echo is gone.
 // A next song with a long quiet opening starts partway in, so its full sound is there when the old
 // one is gone, but never more than 13 s of music is left out. When the next song isn't ready in time the change moves on by a bar or a beat.
 // Which song is next can change up to the moment YouTube is told to go on (mx_change_again).
@@ -36,6 +37,8 @@ extern "C" {
 #define MX_TRAIL_SECONDS 2.5     // short: it trails off under the next song over this long...
 #define MX_TRAIL_DB 40.0         // ...to this far down
 #define MX_ECHO_SECONDS 8.0      // an echo fades away under the next song over this long
+#define MX_ECHO_BARS 2           // two songs that can't go beat to beat: the short fade is this many bars into a long echo...
+#define MX_ECHO_PLAYED 4.0       // ...or this long, without a beat; what's left of it after that is next to silence
 #define MX_ECHO_PICKUP 0.1       // ...with only this much heard before its first bar: the old song's beat still plays there
 #define MX_PICKUP_SECONDS 1.5    // short: this much of the next song before its first bar is heard, rising
 #define MX_SKIP_FROM 3.0         // a point further into the next song than this is reached by a seek

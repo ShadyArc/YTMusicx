@@ -428,14 +428,7 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
         for (NSString *l in self.searchArtistVotes[artist])
             for (NSUInteger i = 0; i < [self.searchArtistVotes[artist] countForObject:l]; i++) [set addObject:l];
     }
-    NSMutableDictionary *langs = [NSMutableDictionary dictionary];
-    for (NSString *artist in votes) {
-        NSCountedSet *set = votes[artist];
-        NSString *top = nil; NSUInteger most = 0, total = 0;
-        for (NSString *l in set) { NSUInteger c = [set countForObject:l]; total += c; if (c > most) { most = c; top = l; } }
-        if (top && most * 2 > total) langs[artist] = top;
-    }
-    self.artistLanguages = langs;
+    self.artistLanguages = YTMUArtistLanguages(votes);
 }
 
 #pragma mark - The rules of the request
@@ -609,7 +602,7 @@ static BOOL SaysSpeed(NSString *prompt) {
         NSInteger m = [self language:it among:self.asked.languages];
         // Between languages in the same letters its own words say it best: a search for Swedish songs
         // also brings Swedes singing in English. (Tamil in English letters fools that, so not there.)
-        NSString *words = by >= YTMULanguageByLetters ? nil : f.sungIn;
+        NSString *words = by >= YTMULanguageByLetters ? nil : YTMUWordsLanguage(f);
         BOOL latin = YES;
         for (NSString *l in q.languages) latin = latin && YTMUWrittenInLatin(l);
         if (latin && words.length) {

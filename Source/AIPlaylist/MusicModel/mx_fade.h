@@ -12,7 +12,10 @@
 #define MX_ECHO_STOP_DB 8.0        // ...which goes on up to there: the 2 s before are at most this far below it...
 #define MX_ECHO_RISE_DB 4.0        // ...it never comes up again by more than this...
 #define MX_ECHO_FALL_DB 6.0        // ...its last third is this much quieter than its first second...
+#define MX_ECHO_EARLY_DB 2.0       // ...by half way it has begun to: quiet music can fade out at last too...
 #define MX_ECHO_SHORTEST 4.0       // ...and it lasts this long
+#define MX_ECHO_WAVES 4.0          // one that comes up again for a moment: it's an echo when it doesn't over stretches this long...
+#define MX_ECHO_WAVES_FALL_DB 15.0 // ...it falls this much in all, and its middle third has gone quiet (MX_GONE_QUIET_DB)
 #define MX_SILENCE_BELOW_LOUD_DB 45.0 // the end: this far below the song's loud part counts as dead air
 #define MX_SILENCE_CEIL_DB -50.0   // ...never louder than this (a soft outro you can hear is kept)
 #define MX_SILENCE_FLOOR_DB -62.0  // ...and never quieter than this
@@ -44,9 +47,9 @@ double mx_sound_start(const float *db, int count);
 double mx_handover_lead(const double *recent, int count);
 
 // Whether to have YouTube's player load more than it asks for: it loads only about
-// 5 s ahead, too late to hear and mix a song's ending. 1 in the last 50 s of a song
+// 5 s ahead, too late to hear and mix a song's ending. 1 in the last 75 s of a song
 // until its ending is loaded. All on that player's clock.
-#define MX_LOAD_EARLY_SECONDS 50.0
+#define MX_LOAD_EARLY_SECONDS 75.0
 int mx_wants_more(double clock, double loadedEnd, double songEnd);
 
 // Whether to measure a song's sound end again: it had sound right up to `dataEnd`, the

@@ -168,7 +168,7 @@ static YTMUFit SaidGenre(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL found, NSSt
     for (NSString *g in q.genres) {
         YTMUSays s = YTMUStoreSays([f kinds], g);
         NSArray *scene = YTMUSceneLanguages(g); // pop in Korean is K-pop
-        if (scene && s >= YTMUSaysMaybe && [scene containsObject:[f sungIn] ?: @""]) s = YTMUSaysYes;
+        if (scene && s >= YTMUSaysMaybe && [scene containsObject:YTMUWordsLanguage(f) ?: @""]) s = YTMUSaysYes;
         says = MAX(says, s);
     }
     if (says >= YTMUSaysLikely || (says == YTMUSaysMaybe && found)) return YTMUFitYes; // a wider name, and a search for it found the song
@@ -299,7 +299,7 @@ YTMUFit YTMUCheckGenresLeftOut(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString *
         // Songs asked for in just that language are in it, however their words were read.
         BOOL home = scene && q.languages.count;
         for (NSString *l in q.languages) home = home && [scene containsObject:l];
-        home = home || [scene containsObject:[f sungIn] ?: @""];
+        home = home || [scene containsObject:YTMUWordsLanguage(f) ?: @""];
         YTMUSays store = YTMUStoreSays(f.genres, g), sound = YTMUSoundSays(heard, g);
         if (store == YTMUSaysYes || sound == YTMUSaysYes || YTMUStoreSays(f.aiGenres, g) == YTMUSaysYes) {
             if (why) *why = [@"really " stringByAppendingString:g];
@@ -372,7 +372,7 @@ YTMUFit YTMUCheckThemes(YTMUSongFeatures *f, NSString *title, YTMUVibeQuery *q, 
     if (YTMUInstrumental(f) == 1) return YTMUFitNo;
     if (!f.lyricsDone) return YTMUFitIfChecked;
     // The words are there and don't say it. Only in English, the words looked for are.
-    if (f.lyrics.length && (![f sungIn].length || [[f sungIn] isEqualToString:@"en"])) return YTMUFitNo;
+    if (f.lyrics.length && [YTMUWordsLanguage(f) ?: f.language ?: @"en" isEqualToString:@"en"]) return YTMUFitNo;
     if (why) *why = [NSString stringWithFormat:@"~about %@", q.themes.firstObject];
     return YTMUFitLoosened;
 }

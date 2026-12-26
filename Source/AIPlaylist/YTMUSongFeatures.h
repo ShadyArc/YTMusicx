@@ -29,6 +29,7 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 @property (atomic, copy) NSString *videoId;
 @property (atomic, copy) NSString *title;
 @property (atomic, copy) NSString *artist;        // primary artist
+@property (atomic, copy) NSString *credited;      // all its artists, as YouTube Music lists them; not saved
 @property (nonatomic) double bpm;                    // 0 = unknown
 @property (nonatomic) double gain;                   // loudness in dB, 0 = unknown
 @property (nonatomic) NSInteger explicitFlag;        // -1 unknown, 0 clean, 1 explicit
@@ -41,6 +42,8 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 @property (nonatomic) NSInteger instrumental;        // -1 unknown, 0 no, 1 yes
 @property (atomic, copy) NSString *vocalGender;   // nil, "female", "male", "group"
 @property (atomic, copy) NSString *language;      // ISO code or nil
+// What its artist sings in, by the songs of theirs that are sure; nil when that can't be told. Worked out, not saved.
+@property (atomic, copy) NSString *artistSings;
 @property (nonatomic) double energy;                 // 0...1 estimate
 @property (nonatomic) double valence;                // 0...1 estimate (happiness)
 @property (atomic, strong) NSData *embedding;     // normalized float vector
@@ -48,6 +51,7 @@ typedef NS_OPTIONS(NSUInteger, YTMULookup) {
 // Listened to, or given up on (not on Deezer, or 3 failed tries); sound is nil when given up on.
 @property (nonatomic) BOOL soundDone;
 @property (nonatomic) NSInteger soundTries;          // failed tries so far: a preview that couldn't be had or used
+@property (nonatomic) NSTimeInterval soundAgain;      // given up on, until then (since the reference date); 0 = when it was isn't known
 @property (nonatomic) NSInteger lookupTries;         // lookups that got no answer (a service down or too busy); given up on at 3
 @property (atomic, copy) NSString *deezerId;      // Deezer track, once found
 // Its speed in beats a minute as the beat finder (MusicModel/mx_beats) hears it in the preview, and
