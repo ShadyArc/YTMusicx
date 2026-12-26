@@ -665,6 +665,11 @@ the language is asked for, and other kinds put them after the rest. A broad word
 named kind first; styles and "only …" stay narrow. Nine more styles are known (melodic and hard techno, slap house, …). Known gap: a song whose
 language can't be told (no lyrics found, title in English letters) can still slip in.
 
+**Dance tracks with a few words (owner's correction, 2026-12-26; not yet tried on a phone).** The rule above also shut out DJ remixes of Sinhala
+and Tamil songs, which are dance music with a line or two of the song. `YTMUIsClubTrack` lets those in: heard as club music, voice under 0.7
+(measured on the owner's own files: remixes 0.01 to 0.66, sung songs 0.73 and up). A song not heard yet is listened to before it is turned away.
+"Song DJ Remix", mashups and bootlegs now count as remixes without brackets too. New remixes (not theirs yet) still need "remixes" in the request or the setting.
+
 ## 14. Your Musicx, as far as it can go (pictures approved 2026-12-25, being built)
 
 Four parts, in this order, each pushed when its checks pass.

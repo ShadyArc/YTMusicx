@@ -44,11 +44,6 @@ static NSString *CleanTitle(NSString *title) {
     return t.length ? t : whole;
 }
 
-// A title's decorations, joined (see YTMUSongCopies).
-static NSString *Decorations(NSString *title, NSString *artist, NSString **base) {
-    return [YTMUSongCopies decorationsOf:title artist:artist base:base];
-}
-
 // Whether Deezer's length (seconds, a number) and the song's own (0 = unknown) are
 // too far apart to be the same recording.
 static BOOL LengthsDiffer(id theirs, NSUInteger seconds) {
@@ -503,7 +498,7 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
             f.title = CleanTitle(t.title);
             f.artist = PrimaryArtist(t.artist);
             f.duration = t.duration;
-            f.version = YTMUVersionWords(Decorations(t.title, f.artist, NULL));
+            f.version = [YTMUSongCopies versionOf:t.title artist:f.artist];
             [self recompute:f];
             @synchronized (self) { [self applyFixesTo:f of:t]; self.features[t.videoId] = f; self.dirty = YES; }
         } else {
@@ -511,7 +506,7 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
             BOOL changed = NO;
             if (!f.duration && t.duration) { f.duration = t.duration; changed = YES; }
             if (YTMULanguageNamed(t.title) && !YTMULanguageNamed(f.title)) { f.title = CleanTitle(t.title); changed = YES; }
-            if (!f.version) { f.version = YTMUVersionWords(Decorations(t.title, f.artist, NULL)); if (f.version.length) changed = YES; }
+            if (!f.version) { f.version = [YTMUSongCopies versionOf:t.title artist:f.artist]; if (f.version.length) changed = YES; }
             if (changed) @synchronized (self) { self.dirty = YES; }
         }
         if (t.artist.length) f.credited = t.artist;
@@ -819,7 +814,7 @@ static id DeezerJSON(NSString *url, YTMUAnswer *answer) {
         NSString *name = [a isKindOfClass:[NSString class]] ? a : @"";
         if (artist.length && ![want isBy:name]) continue;
         // The same recording: Deezer puts "(Live)" in title_version, or in the title itself.
-        NSString *decor = Decorations(t[@"title"], name, NULL);
+        NSString *decor = [YTMUSongCopies versionOf:t[@"title"] artist:name];
         NSString *tv = [t[@"title_version"] isKindOfClass:[NSString class]] ? t[@"title_version"] : @"";
         if (![YTMUVersionWords([NSString stringWithFormat:@"%@ %@", decor, tv]) isEqualToString:wantVersion]) continue;
         if (LengthsDiffer(t[@"duration"], duration)) continue;
@@ -976,7 +971,7 @@ static BOOL TrackIsOff(NSDictionary *track, YTMUSongFeatures *f) {
         if (!named) return YES;
     }
     if (!f.version) return NO;
-    return ![YTMUVersionWords([NSString stringWithFormat:@"%@ %@", Decorations(title, artist, NULL), tv]) isEqualToString:f.version];
+    return ![YTMUVersionWords([NSString stringWithFormat:@"%@ %@", [YTMUSongCopies versionOf:title artist:artist], tv]) isEqualToString:f.version];
 }
 
 // Previews come over any connection: Wi-Fi, mobile data, a hotspot, Low Data Mode (the owner's choice).

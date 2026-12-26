@@ -1,4 +1,5 @@
 #import "YTMUSongCopies.h"
+#import "YTMUSongName.h"
 
 // Lowercase, accents folded, letters and digits only (any script).
 static NSString *Fold(NSString *s) {
@@ -49,6 +50,14 @@ static BOOL Packaging(NSString *part) {
     static NSRegularExpression *groups; static dispatch_once_t once;
     dispatch_once(&once, ^{ groups = [NSRegularExpression regularExpressionWithPattern:@"[\\(\\[]([^\\)\\]]*)[\\)\\]]" options:0 error:nil]; });
     return [[self partsOf:title artist:artist base:base groups:groups] componentsJoinedByString:@" "];
+}
+
++ (NSString *)versionOf:(NSString *)title artist:(NSString *)artist {
+    static NSRegularExpression *remix; static dispatch_once_t once; // "Song DJ Remix", "Song Remix | Sinhala DJ"
+    dispatch_once(&once, ^{ remix = [NSRegularExpression regularExpressionWithPattern:@"\\S\\s+(?:dj\\s+)?(?:remix|mash[ -]?up|bootleg)\\s*(?:$|[|/])" options:NSRegularExpressionCaseInsensitive error:nil]; });
+    NSString *said = [self decorationsOf:title artist:artist base:NULL], *t = title ?: @"";
+    if ([remix firstMatchInString:t options:0 range:NSMakeRange(0, t.length)]) said = [said stringByAppendingString:@" remix"];
+    return YTMUVersionWords(said);
 }
 
 + (NSArray<NSString *> *)partsOf:(NSString *)title artist:(NSString *)artist base:(NSString **)base groups:(NSRegularExpression *)groups {

@@ -17,6 +17,8 @@
 // A title's decorations, joined: its (…) and […] parts and what follows its last " - ". *base
 // gets the title without them, and without the artist's name in front ("Artist - Song").
 + (NSString *)decorationsOf:(NSString *)title artist:(NSString *)artist base:(NSString **)base;
+// Which recording a title says it is, in the words of YTMUVersionWords: "Song (DJ X Remix)" and "Song DJ Remix" are "remix".
++ (NSString *)versionOf:(NSString *)title artist:(NSString *)artist;
 // Whether that only says how a recording was put up: "Official Music Video", "Remastered 2011", "feat. X".
 + (BOOL)isPackaging:(NSString *)part;
 @end

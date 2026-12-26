@@ -409,6 +409,7 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
 - (NSString *)ownScene:(YTMUPlaylistItem *)it for:(YTMUVibeQuery *)q {
     if (!q.genres.count || q.languages.count || q.artists.count || it.features.fixed[YTMUFixKind] || YTMUInstrumental(it.features) == 1) return nil;
     for (NSString *g in q.genres) if (YTMUSceneLanguages(g).count) return nil;
+    if (YTMUIsClubMusic(q.genres) && YTMUIsClubTrack(it.features)) return nil;
     NSString *lang = [self languageOf:it by:NULL];
     return lang && YTMUHasOwnScene(lang) ? [YTMUVibeInterpreter languageName:lang].capitalizedString ?: @"another language" : nil;
 }
@@ -632,8 +633,11 @@ static BOOL SaysSpeed(NSString *prompt) {
     }
     if (self.saidGenres) {
         NSString *own = [self ownScene:it for:q];
-        if (own && YTMUIsClubMusic(q.genres)) { it.off = @"of another genre"; return YTMUFitNo; }
-        if (own) also(YTMUFitClose, [@"in " stringByAppendingString:own]);
+        if (own && YTMUIsClubMusic(q.genres)) {
+            // It may be a dance track with a few words of a song in it: only listening tells.
+            if (f.sound) { it.off = @"of another genre"; return YTMUFitNo; }
+            also(YTMUFitIfChecked, nil);
+        } else if (own) also(YTMUFitClose, [@"in " stringByAppendingString:own]);
     }
     if (q.excludeLanguages.count) {
         NSInteger m = [self language:it among:q.excludeLanguages];

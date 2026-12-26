@@ -31,7 +31,7 @@ NSString *YTMUVersionWords(NSString *text) {
     static NSArray<NSArray *> *words; static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSMutableArray *w = [NSMutableArray array];
-        for (NSArray *pair in @[@[@"live", @"\\blive\\b"], @[@"remix", @"\\bremix"], @[@"acoustic", @"\\bacoustic\\b"],
+        for (NSArray *pair in @[@[@"live", @"\\blive\\b"], @[@"remix", @"\\bremix|\\bmash[ -]?up\\b|\\bbootleg\\b|\\bdj\\s+mix\\b"], @[@"acoustic", @"\\bacoustic\\b"],
                                 @[@"sped up", @"\\bspee?d[ -]?up\\b"], @[@"slowed", @"\\bslowed\\b"], @[@"nightcore", @"\\bnightcore\\b"],
                                 @[@"instrumental", @"\\binstrumental\\b"], @[@"karaoke", @"\\bkaraoke\\b"], @[@"cover", @"\\bcover\\b"],
                                 @[@"unplugged", @"\\bunplugged\\b"], @[@"demo", @"\\bdemo\\b"], @[@"reprise", @"\\breprise\\b"],

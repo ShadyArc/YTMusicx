@@ -30,6 +30,19 @@ NSInteger YTMUInstrumental(YTMUSongFeatures *f) {
     return f.sound ? [f.sound instrumental] : -1;
 }
 
+BOOL YTMUIsClubTrack(YTMUSongFeatures *f) {
+    BOOL remix = [f.version containsString:@"remix"];
+    if (!f.sound) return remix && YTMUStoreSays(f.genres, @"edm") >= YTMUSaysLikely;
+    NSString *first = [f.sound genreWords].firstObject;
+    if (!first) return NO;
+    BOOL club = NO;
+    for (NSString *g in @[@"house", @"techno", @"trance", @"dubstep", @"drum and bass", @"edm"]) club = club || YTMUSoundSays(@[first], g) == YTMUSaysYes;
+    if (!club) return NO;
+    // Measured on real ones: dance remixes with a few words 0.01 to 0.66, songs sung all through 0.73 and up.
+    double voice = [f.sound mood:@"voice"];
+    return voice >= 0 ? voice < 0.7 : remix;
+}
+
 NSString *YTMUSinger(YTMUSongFeatures *f) {
     if (f.fixed[YTMUFixSinger]) return f.fixed[YTMUFixSinger];
     // "group" only says there are several: the voice heard says more.
