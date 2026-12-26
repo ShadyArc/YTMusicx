@@ -1,4 +1,5 @@
 #import "YTMUSoundLabels.h"
+#import "YTMUHeardFeeling.h"
 
 // Bump when the model changes: labels from an older model then read as none, so the
 // songs are listened to again.
@@ -15,7 +16,22 @@ static BOOL Finite(NSData *floats) {
 static double Clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static NSNumber *Rounded(double v) { return @(round(v * 1000) / 1000); }
 
-@implementation YTMUSoundLabels
+@implementation YTMUSoundLabels {
+    double _energy, _valence;
+    BOOL _felt; // both are worked out; set last, so another thread never sees them half done
+}
+
+@synthesize moods = _moods, fingerprint = _fingerprint;
+
+- (void)setMoods:(NSDictionary<NSString *, NSNumber *> *)moods {
+    _moods = [moods copy];
+    __atomic_store_n(&_felt, NO, __ATOMIC_RELEASE);
+}
+
+- (void)setFingerprint:(NSData *)fingerprint {
+    _fingerprint = [fingerprint copy];
+    __atomic_store_n(&_felt, NO, __ATOMIC_RELEASE);
+}
 
 - (instancetype)init {
     if ((self = [super init])) { _keyTonic = -1; _keyMode = -1; _keyClarity = -1; }
@@ -199,7 +215,7 @@ static double Tag(NSData *bytes, NSArray<NSString *> *names, NSString *name) {
 
 static const double kSure = 0.8;
 
-- (double)energy {
+- (double)energyByMoods {
     double relaxed = [self mood:@"relaxed"], up = 0;
     int n = 0;
     for (NSString *k in @[@"aggressive", @"party", @"danceable"]) {
@@ -209,10 +225,23 @@ static const double kSure = 0.8;
     return relaxed < 0 || !n ? -1 : Clamp01(0.5 + 0.5 * (up / n - relaxed));
 }
 
-- (double)valence {
+- (double)valenceByMoods {
     double happy = [self mood:@"happy"], sad = [self mood:@"sad"];
     return happy < 0 || sad < 0 ? -1 : Clamp01(0.5 + 0.5 * (happy - sad));
 }
+
+// Asked for very often while a playlist is put in order, so worked out once.
+- (void)feel {
+    if (__atomic_load_n(&_felt, __ATOMIC_ACQUIRE)) return;
+    double energy = [self energyByMoods], valence = [self valenceByMoods];
+    YTMUHeardFeeling(self.fingerprint, &energy, &valence);
+    _energy = energy;
+    _valence = valence;
+    __atomic_store_n(&_felt, YES, __ATOMIC_RELEASE);
+}
+
+- (double)energy { [self feel]; return _energy; }
+- (double)valence { [self feel]; return _valence; }
 
 - (NSInteger)instrumental {
     double voice = [self mood:@"voice"];

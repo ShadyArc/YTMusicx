@@ -75,17 +75,33 @@ double YTMUFeelingOff(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString **why) {
     return MAX(fabs(energy), fabs(mood));
 }
 
-// On the far side of a high or low target counts a third: wilder than wild is nearly as good.
-static double Near(double v, double target) {
-    double d = v - target;
-    if ((target >= 0.7 && d > 0) || (target <= 0.3 && d < 0)) d /= 3;
-    return 1 - MIN(1, fabs(d) * 1.6);
+// How far off a song's energy and mood typically are: heard (measured on 2,000 songs people rated,
+// tools/musicmodel/train_feelings.py), and guessed from its details.
+static const double kHeardOff[2] = {0.12, 0.14}, kGuessedOff[2] = {0.18, 0.20};
+
+// The chance that it's really in the range, for how far off it may be. No end: nothing is too much.
+static double ChanceIn(double v, double lo, double hi, double off) {
+    double above = lo <= 0 ? 1 : 0.5 * erfc((lo - v) / (off * M_SQRT2)), over = hi >= 1 ? 0 : 0.5 * erfc((hi - v) / (off * M_SQRT2));
+    return MAX(0, above - over);
 }
 
 double YTMUFeelingCloseness(YTMUSongFeatures *f, YTMUVibeQuery *q) {
-    double sum = 0, weight = 0;
-    if (q.energy >= 0) { sum += Near(YTMUEnergyOf(f), q.energy); weight += 1; }
-    if (q.valence >= 0) { sum += 0.6 * Near(YTMUValenceOf(f), q.valence); weight += 0.6; }
+    double sum = 0, weight = 0, lo, hi;
+    BOOL known = f.fixed[YTMUFixFeel] || f.aiKnown;
+    if (q.energy >= 0 || q.maxEnergy >= 0) {
+        lo = 0; hi = 1;
+        if (q.energy >= 0) Range(q.energy, &lo, &hi);
+        if (q.maxEnergy >= 0) hi = MIN(hi, q.maxEnergy);
+        sum += ChanceIn(YTMUEnergyOf(f), lo, hi, (known || (f.sound && f.sound.energy >= 0) ? kHeardOff : kGuessedOff)[0]);
+        weight += 1;
+    }
+    if (q.valence >= 0 || q.minValence >= 0) {
+        lo = 0; hi = 1;
+        if (q.valence >= 0) Range(q.valence, &lo, &hi);
+        if (q.minValence >= 0) lo = MAX(lo, q.minValence);
+        sum += ChanceIn(YTMUValenceOf(f), lo, hi, (known || (f.sound && f.sound.valence >= 0) ? kHeardOff : kGuessedOff)[1]);
+        weight += 1;
+    }
     return weight > 0 ? sum / weight : 0.5;
 }
 

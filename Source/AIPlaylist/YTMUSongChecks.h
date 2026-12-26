@@ -22,7 +22,8 @@ FOUNDATION_EXPORT NSInteger YTMUInstrumental(YTMUSongFeatures *f); // 1 no singi
 FOUNDATION_EXPORT NSString *YTMUSinger(YTMUSongFeatures *f);  // "female", "male", "group" or nil
 FOUNDATION_EXPORT BOOL YTMUGenreMatches(NSArray<NSString *> *songGenres, NSString *genre);
 
-// How far a song is outside the energy and mood asked for (0: inside), and how near the middle of it, 0-1.
+// How far a song is outside the energy and mood asked for (0: inside), and how likely it really is
+// inside, 0-1: neither hearing it nor guessing is exact.
 FOUNDATION_EXPORT double YTMUFeelingOff(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString **why);
 FOUNDATION_EXPORT double YTMUFeelingCloseness(YTMUSongFeatures *f, YTMUVibeQuery *q);
 FOUNDATION_EXPORT YTMUFit YTMUCheckFeeling(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString **why);

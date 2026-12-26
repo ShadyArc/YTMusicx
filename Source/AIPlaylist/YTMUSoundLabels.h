@@ -43,8 +43,10 @@
 - (double)similarityTo:(YTMUSoundLabels *)other; // fingerprint cosine, -1...1; 0 when either has none
 
 // Read for matching. "Sure" means 0.8 or more either way.
-- (double)energy;          // 0-1, from aggressive, party and danceable against relaxed; -1 when unknown
-- (double)valence;         // 0-1, from happy against sad; -1 when unknown
+// How it feels comes from the fingerprint (YTMUHeardFeeling), so songs heard long ago have it too;
+// without one, from the moods.
+- (double)energy;          // 0 calm to 1 wild; -1 when unknown
+- (double)valence;         // 0 sad to 1 happy; -1 when unknown
 - (NSInteger)instrumental; // 1 instrumental, 0 sung, -1 not sure
 - (NSString *)singer;      // "female" or "male" when it's sung and the model is sure, else nil
 // The top styles as genre words for matching a request's genres ("electronic / house"): the

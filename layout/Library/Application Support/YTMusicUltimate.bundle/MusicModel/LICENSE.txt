@@ -78,3 +78,22 @@ model. A small part that reads energy and mood from a text was added; it was mad
 tools/wordmodel/train_feelings.py from this project's own list of phrases.
 
 It is published under the MIT License, whose terms are the ones above.
+
+
+------------------------------------------------------------------------------
+
+How a song feels (feelings.mxf)
+
+Made for this tweak by tools/musicmodel/train_feelings.py: what to add up of a song's
+fingerprint to get its energy and mood, learned from two collections of songs people rated.
+No music, and none of the ratings themselves, is in the file. The collections:
+
+PMEmo: Kejun Zhang, Hui Zhang, Simeng Li, Changyuan Yang and Lingyun Sun, "The PMEmo Dataset
+for Music Emotion Recognition", ICMR 2018. https://github.com/HuiZhangDB/PMEmo
+
+DEAM: Anna Aljanaki, Yi-Hsuan Yang and Mohammad Soleymani, "Developing a benchmark for
+emotional analysis of music", PLoS ONE 2017. https://cvml.unige.ch/databases/DEAM/
+License: Creative Commons Attribution-NonCommercial (CC BY-NC).
+
+The fingerprints come from Discogs-EffNet, so this file is shared under the same license as
+the music model above, CC BY-NC-SA 4.0: non-commercial use only.

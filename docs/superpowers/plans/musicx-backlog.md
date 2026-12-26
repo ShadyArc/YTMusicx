@@ -625,6 +625,21 @@ The owner picked all of this, in this order. Each part is pushed when it's done.
    - Screens: `MXStudioSave` (Save, Saved, Update, copy, another), the shelf in `MXStudioStart`, `MXMadePage`.
    - **To check on a phone:** that YouTube Music takes the changes (`browse/edit_playlist` was never tried on a
      real account), an update of a playlist of hundreds of songs, the shelf, the sheets.
+7. **Better matching for energy and mood (built 2026-12-26, not yet seen on a phone).**
+   - The model's yes/no moods agree poorly with people: on 767 pop songs people rated (PMEmo) 0.50 for energy
+     and 0.27 for mood, on 1,298 others (DEAM) 0.67 and 0.50. Both are now read from the saved fingerprint
+     (`mx_feel`, `feelings.mxf`, made by `tools/musicmodel/train_feelings.py`): 0.82 and 0.76, 0.80 and 0.72,
+     on songs left out of the learning. On a collection it wasn't taught, 0.60 to 0.68 and 0.50 to 0.60.
+   - A quarter of the moods still counts: that holds up best on music unlike what it was taught.
+   - Nothing has to be heard again. Without a fingerprint, or without the file, the moods decide as before.
+   - Songs are ranked by how likely they are to be in the range asked for, given how far off hearing usually
+     is (`YTMUFeelingCloseness`), so one that only just fits comes after one that surely does.
+   - In the made-up world, now with hearing as inexact as measured: every part at least 90% right went from
+     246 to 332 of 421 requests, and from 50 to 66 of 104 kept apart.
+   - Tried and not used: a model that reads mood words straight to sound. The word table did better on songs
+     people described (73% against 70%), and both together no better.
+   - **To check on a phone:** whether the mood map and the feel of songs look right, above all for Tamil,
+     Hindi and Sinhala songs: the rated songs are nearly all Western.
 
 ## 14. Your Musicx, as far as it can go (pictures approved 2026-12-25, being built)
 
