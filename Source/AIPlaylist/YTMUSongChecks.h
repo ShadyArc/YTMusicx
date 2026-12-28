@@ -21,6 +21,8 @@ FOUNDATION_EXPORT double YTMUValenceOf(YTMUSongFeatures *f);
 // Made for dancing, with at most a few words of the song it's made of: heard as club music and not as sung
 // all through. (That it has lyrics says nothing: those are the other song's.)
 FOUNDATION_EXPORT BOOL YTMUIsClubTrack(YTMUSongFeatures *f);
+// How much singing was asked for: `beat` is hardly any (none is fine too), `sung` songs to sing along to.
+FOUNDATION_EXPORT YTMUFit YTMUCheckSinging(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString **why);
 FOUNDATION_EXPORT NSInteger YTMUInstrumental(YTMUSongFeatures *f); // 1 no singing, 0 sung, -1 not known
 FOUNDATION_EXPORT NSString *YTMUSinger(YTMUSongFeatures *f);  // "female", "male", "group" or nil
 FOUNDATION_EXPORT BOOL YTMUGenreMatches(NSArray<NSString *> *songGenres, NSString *genre);

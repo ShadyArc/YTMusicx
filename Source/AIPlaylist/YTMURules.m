@@ -146,10 +146,12 @@ static BOOL RulesOut(YTMUVibeQuery *q) {
                                                    options:NSRegularExpressionSearch | NSCaseInsensitiveSearch range:NSMakeRange(0, bare.length)]);
     // "Never play" is "no" to a request.
     bare = [bare stringByReplacingOccurrencesOfString:@"^never\\s+(?:ever\\s+)?(?:play|add|use|include|pick|give\\s+me|put\\s+in)\\s+(?:me\\s+|any\\s+)?" withString:@"no " options:NSRegularExpressionSearch | NSCaseInsensitiveSearch range:NSMakeRange(0, bare.length)];
-    NSTextCheckingResult *lean = FirstMatch(@"^(?:(more|mostly|mainly|prefer(?:ably)?|rather|favou?r|lean\\s+(?:towards?|to)|a\\s+bit\\s+more|some\\s+more)|(less|fewer|not\\s+(?:so|too)\\s+(?:much|many)|a\\s+bit\\s+less))\\s+", bare);
+    NSTextCheckingResult *lean = FirstMatch(@"^(?!(?:mostly|mainly)\\s+(?:the\\s+)?(?:beats?|instrumentals?)\\b)(?:(more|mostly|mainly|prefer(?:ably)?|rather|favou?r|lean\\s+(?:towards?|to)|a\\s+bit\\s+more|some\\s+more)|(less|fewer|not\\s+(?:so|too)\\s+(?:much|many)|a\\s+bit\\s+less))\\s+", bare);
     if (lean) {
         r.leaning = Group(lean, 1, bare) ? 1 : -1;
         bare = [bare substringFromIndex:NSMaxRange(lean.range)];
+        // Less singing is more of what's mostly beat.
+        if (r.leaning < 0 && Matches(bare, @"^(?:the\\s+)?(?:singing|words|lyrics|vocals)$")) { r.leaning = 1; bare = @"mostly beat"; }
     }
     if (ready) { r.read = ready; r.byAI = YES; return r; }
     if (!bare.length) return nil;
@@ -409,7 +411,7 @@ static BOOL NamesMusic(YTMUVibeQuery *q) { return q.artists.count || q.seeds.cou
         YTMUVibeQuery *a = r.read;
         BOOL is = NO;
         if (![a.vocals isEqualToString:@"any"] && [q.vocals isEqualToString:@"any"])
-            is = is || ([a.vocals isEqualToString:@"instrumental"] ? YTMUInstrumental(f) == 1 : [YTMUSinger(f) isEqualToString:a.vocals]);
+            is = is || ([a.vocals isEqualToString:@"instrumental"] ? YTMUInstrumental(f) == 1 : [a.vocals isEqualToString:@"beat"] || [a.vocals isEqualToString:@"sung"] ? f.sound && !YTMUCheckSinging(f, a, NULL) : [YTMUSinger(f) isEqualToString:a.vocals]);
         if (!q.genres.count && !q.styles.count) for (NSString *g in a.genres) is = is || YTMUGenreMatches(f.kinds, g);
         NSString *lang = YTMULanguageHeard(f);
         if (!q.languages.count) for (NSString *l in a.languages) is = is || [lang isEqualToString:l];

@@ -202,7 +202,7 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
     if (self.likeThem) {
         q.prompt = [@"songs like " stringByAppendingString:self.name];
         q.seeds = @[self.name];
-        q.count = MIN((NSUInteger)100, self.without.count);
+        q.count = MIN(YTMUMostSongs, self.without.count);
         q.countSaid = YES;
         q.sources = YTMULibrarySourceBoth | YTMULibrarySourceEverywhere;
         q.discovery = 0.5;
@@ -211,7 +211,7 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
     if (self.kind == YTMUStartPlaylist) {
         q.prompt = [@"songs like " stringByAppendingString:self.playlist];
         q.seeds = @[self.playlist];
-        q.count = self.act == YTMUFromTwin ? MIN((NSUInteger)100, self.songs.count) : self.songs.count;
+        q.count = self.act == YTMUFromTwin ? MIN(YTMUMostSongs, self.songs.count) : self.songs.count;
         q.countSaid = YES;
         q.sources = YTMULibrarySourceBoth | YTMULibrarySourceEverywhere;
         q.discovery = 0.5;

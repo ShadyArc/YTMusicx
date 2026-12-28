@@ -134,11 +134,12 @@ static NSArray<NSArray *> *Shapes(void) {
     return @[@[@"Peak in the middle", @"peak"], @[@"Build up", @"build"], @[@"Wind down", @"winddown"], @[@"Steady", @"steady"], @[@"Waves", @"waves"]];
 }
 
-static NSDictionary *Songs(NSUInteger n) { return @{@"minutes": @0, @"count": @(n), @"count_said": @YES}; }
+static NSDictionary *Songs(NSUInteger n) { return @{@"minutes": @0, @"count": @(n), @"count_said": @YES, @"everything": @NO}; }
+static NSDictionary *AllThatFit(void) { return @{@"minutes": @0, @"count_said": @NO, @"everything": @YES}; }
 
 static NSDictionary *Minutes(NSInteger minutes) {
     NSDictionary *d = Plain([NSString stringWithFormat:@"%ld minutes of music", (long)minutes]);
-    return @{@"minutes": @(minutes), @"count": d[@"count"], @"count_said": d[@"count_said"]};
+    return @{@"minutes": @(minutes), @"count": d[@"count"], @"count_said": d[@"count_said"], @"everything": @NO};
 }
 
 static NSString *Long(NSInteger minutes) {
@@ -148,18 +149,19 @@ static NSString *Long(NSInteger minutes) {
 }
 
 static YTMUChip *LengthChip(YTMUVibeQuery *q, NSUInteger usual, BOOL add) {
-    BOOL songs = !q.minutes && (q.countSaid || q.count != usual);
-    if (!add && !q.minutes && !songs) return nil;
+    BOOL all = !q.minutes && q.everything, songs = !q.minutes && !all && (q.countSaid || q.count != usual);
+    if (!add && !q.minutes && !songs && !all) return nil;
     NSMutableArray<NSNumber *> *minutes = [@[@30, @45, @60, @120] mutableCopy];
     if (q.minutes && ![minutes containsObject:@(q.minutes)]) { [minutes addObject:@(q.minutes)]; [minutes sortUsingSelector:@selector(compare:)]; }
-    NSMutableArray<NSNumber *> *counts = [@[@25] mutableCopy];
-    if (songs && q.count != 25) { [counts addObject:@(q.count)]; [counts sortUsingSelector:@selector(compare:)]; }
+    NSMutableArray<NSNumber *> *counts = [@[@25, @50, @100] mutableCopy];
+    if (songs && ![counts containsObject:@(q.count)]) { [counts addObject:@(q.count)]; [counts sortUsingSelector:@selector(compare:)]; }
     NSMutableArray *choices = [NSMutableArray array];
     for (NSNumber *m in minutes) [choices addObject:[YTMUChoice text:Long(m.integerValue) on:q.minutes == m.integerValue settings:Minutes(m.integerValue)]];
     NSString *(^many)(NSUInteger) = ^NSString *(NSUInteger n) { return n == 1 ? @"1 song" : [NSString stringWithFormat:@"%lu songs", (unsigned long)n]; };
     for (NSNumber *n in counts) [choices addObject:[YTMUChoice text:many(n.unsignedIntegerValue) on:songs && q.count == n.unsignedIntegerValue settings:Songs(n.unsignedIntegerValue)]];
-    return [YTMUChip kind:songs ? @"count" : @"length" text:add ? @"Length" : songs ? many(q.count) : Long(q.minutes) question:@"How long?" choices:choices several:NO
-                     hint:@"Another length, like 90 minutes or 40 songs" without:add ? nil : @{@"minutes": @0, @"count": @(usual), @"count_said": @NO}];
+    [choices addObject:[YTMUChoice text:@"All that fit" on:all settings:AllThatFit()]];
+    return [YTMUChip kind:songs || all ? @"count" : @"length" text:add ? @"Length" : all ? @"All that fit" : songs ? many(q.count) : Long(q.minutes) question:@"How long?" choices:choices several:NO
+                     hint:@"Another length, like 90 minutes or 40 songs" without:add ? nil : @{@"minutes": @0, @"count": @(usual), @"count_said": @NO, @"everything": @NO}];
 }
 
 static YTMUChip *FeelChip(YTMUVibeQuery *q, BOOL add) {
@@ -346,9 +348,9 @@ static YTMUChip *VoiceChip(YTMUVibeQuery *q, BOOL add) {
     BOOL own = q.vocals.length && ![q.vocals isEqualToString:@"any"];
     if (!add && !own) return nil;
     NSMutableArray *choices = [NSMutableArray array];
-    for (NSArray *v in @[@[@"Women", @"female"], @[@"Men", @"male"], @[@"No singing", @"instrumental"]]) [choices addObject:[YTMUChoice text:v[0] on:own && [q.vocals isEqualToString:v[1]] settings:@{@"vocals": v[1]}]];
-    NSString *text = [q.vocals isEqualToString:@"instrumental"] ? @"No singing" : [Upper(q.vocals) stringByAppendingString:@" vocals"];
-    return [YTMUChip kind:@"voice" text:add ? @"Voice" : text question:@"Who should sing?" choices:choices several:NO hint:nil without:add ? nil : @{@"vocals": @"any"}];
+    for (NSArray *v in @[@[@"Women", @"female"], @[@"Men", @"male"], @[@"To sing along to", @"sung"], @[@"Mostly beat", @"beat"], @[@"No singing", @"instrumental"]]) [choices addObject:[YTMUChoice text:v[0] on:own && [q.vocals isEqualToString:v[1]] settings:@{@"vocals": v[1]}]];
+    NSString *text = @{@"instrumental": @"No singing", @"beat": @"Mostly beat", @"sung": @"To sing along to"}[q.vocals] ?: [Upper(q.vocals) stringByAppendingString:@" vocals"];
+    return [YTMUChip kind:@"voice" text:add ? @"Voice" : text question:@"Who should sing, and how much?" choices:choices several:NO hint:nil without:add ? nil : @{@"vocals": @"any"}];
 }
 
 static YTMUChip *KnownChip(YTMUVibeQuery *q, BOOL add) {
@@ -467,7 +469,7 @@ static NSDictionary *Only(NSDictionary *d, NSArray<NSString *> *keys) { // those
     YTMUVibeQuery *r = nil;
     if ([kind isEqualToString:@"length"] || [kind isEqualToString:@"count"]) {
         r = Read(Matches(text, @"^\\d+$") ? [text stringByAppendingString:@" songs"] : text);
-        return r.minutes > 0 ? Minutes(r.minutes) : r.countSaid ? Songs(r.count) : nil;
+        return r.minutes > 0 ? Minutes(r.minutes) : r.countSaid ? Songs(r.count) : r.everything || Matches(text, @"^(?:all|everything)\\b") ? AllThatFit() : nil;
     }
     if ([kind isEqualToString:@"artist"]) {
         r = Read([@"songs by " stringByAppendingString:text]);
@@ -587,7 +589,7 @@ static NSString *Without(NSString *text, NSDictionary *settings) {
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     for (NSArray<NSString *> *one in all) {
         BOOL said = [there containsObject:one[0]];
-        if ([one[0] isEqualToString:@"length"]) said = said || q.countSaid;
+        if ([one[0] isEqualToString:@"length"]) said = said || q.countSaid || q.everything;
         if ([one[0] isEqualToString:@"language"] || [one[0] isEqualToString:@"music"] || [one[0] isEqualToString:@"feel"]) said = said || [there containsObject:@"parts"];
         if ([one[0] isEqualToString:@"shape"]) said = said || q.stages.count;
         if (!said) [out addObject:one[1]];
@@ -616,7 +618,7 @@ static NSString *Without(NSString *text, NSDictionary *settings) {
 + (NSString *)lengthOf:(NSInteger)minutes { return Long(minutes); }
 + (NSString *)whatChanged:(YTMUVibeQuery *)old to:(YTMUVibeQuery *)now {
     NSArray<YTMUChip *> *a = [self in:old usual:old.count], *b = [self in:now usual:old.count];
-    if (old.countSaid) a = [self in:old usual:25];
+    if (old.countSaid || old.everything) a = [self in:old usual:25];
     NSMutableArray *out = [NSMutableArray array], *left = [NSMutableArray array];
     NSSet *had = [NSSet setWithArray:[a valueForKey:@"text"]], *has = [NSSet setWithArray:[b valueForKey:@"text"]];
     NSMutableSet *kinds = [NSMutableSet set];

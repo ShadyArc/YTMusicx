@@ -30,6 +30,10 @@ NSInteger YTMUInstrumental(YTMUSongFeatures *f) {
     return f.sound ? [f.sound instrumental] : -1;
 }
 
+// How sure the music model is that it hears singing. Measured on real ones: dance remixes with a few words
+// 0.01 to 0.66, songs sung all through 0.73 and up.
+static const double kSungThrough = 0.7;
+
 BOOL YTMUIsClubTrack(YTMUSongFeatures *f) {
     BOOL remix = [f.version containsString:@"remix"];
     if (!f.sound) return remix && YTMUStoreSays(f.genres, @"edm") >= YTMUSaysLikely;
@@ -38,9 +42,29 @@ BOOL YTMUIsClubTrack(YTMUSongFeatures *f) {
     BOOL club = NO;
     for (NSString *g in @[@"house", @"techno", @"trance", @"dubstep", @"drum and bass", @"edm"]) club = club || YTMUSoundSays(@[first], g) == YTMUSaysYes;
     if (!club) return NO;
-    // Measured on real ones: dance remixes with a few words 0.01 to 0.66, songs sung all through 0.73 and up.
     double voice = [f.sound mood:@"voice"];
-    return voice >= 0 ? voice < 0.7 : remix;
+    return voice >= 0 ? voice < kSungThrough : remix;
+}
+
+YTMUFit YTMUCheckSinging(YTMUSongFeatures *f, YTMUVibeQuery *q, NSString **why) {
+    BOOL beat = [q.vocals isEqualToString:@"beat"];
+    if (!beat && ![q.vocals isEqualToString:@"sung"]) return YTMUFitYes;
+    double voice = f.sound ? [f.sound mood:@"voice"] : -1;
+    if (f.fixed[YTMUFixSinger] || voice < 0 || YTMUInstrumental(f) == 1) {
+        if (YTMUInstrumental(f) == 1) return beat ? YTMUFitYes : YTMUFitNo;
+        if (voice < 0) {
+            // Not heard: most songs are sung. Dance remixes and these kinds may well not be.
+            BOOL remix = [f.version containsString:@"remix"] && YTMUStoreSays(f.genres, @"edm") >= YTMUSaysLikely, wordless = NO;
+            for (NSString *g in @[@"classical", @"ambient", @"lofi"]) wordless = wordless || YTMUGenreMatches(f.kinds, g);
+            if (why) *why = beat ? @"?mostly beat" : @"?to sing along to";
+            if (remix || wordless) return YTMUFitUnchecked;
+            if (!beat && why) *why = nil;
+            return beat ? YTMUFitIfChecked : YTMUFitYes;
+        }
+    }
+    if (beat ? voice < kSungThrough : voice >= kSungThrough) return YTMUFitYes;
+    if (why) *why = beat ? @"sung all through" : @"mostly beat";
+    return !beat && voice >= 0.5 ? YTMUFitClose : YTMUFitNo;
 }
 
 NSString *YTMUSinger(YTMUSongFeatures *f) {

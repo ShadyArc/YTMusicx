@@ -187,28 +187,38 @@ static NSInteger CountIn(NSString *text) {
     for (NSString *p in patterns) {
         for (NSTextCheckingResult *m in AllMatches(p, t)) {
             NSInteger n = [Group(m, 1, t) integerValue];
-            if (n >= 1) return MIN(100, n);
+            if (n >= 1) return MIN((NSInteger)YTMUMostSongs, n);
         }
     }
     // "Tamil and Sinhala songs, 30"
     NSInteger last = FirstInt(t, @"[,;.!:–—-]\\s*(?:(?:like|about|around|maybe|just|only)\\s+)?(\\d{1,3})(?:\\s*(?:please|max|total|or\\s+so|of\\s+them))?\\s*$", 1);
-    if (last >= 3) return MIN(100, last);
+    if (last >= 3) return MIN((NSInteger)YTMUMostSongs, last);
     if (Matches(t, @"^\\s*(?:just\\s+|only\\s+|give\\s+me\\s+|i\\s+want\\s+)?(?:a\\s+)?(?:few|handful\\s+of)\\s+(?:[\\p{L}'-]+\\s+){0,3}(?:songs|tracks)\\b")) return 6;
     if (Matches(t, @"\\b(?:short|quick|small|mini|tiny|little)\\s+(?:[\\p{L}'-]+\\s+){0,2}(?:playlist|mix|list|set)\\b")) return 12;
     if (Matches(t, @"\\b(?:long|huge|massive|big|giant|endless)\\s+(?:[\\p{L}'-]+\\s+){0,2}(?:playlist|mix|list|set)\\b")) return 50;
     return 0;
 }
 
+// "All my techno songs", "everything I like by her", "every Tamil song I have": as many as there are.
+static BOOL WantsEverything(NSString *t) {
+    NSString *mine = @"(?:i(?:'ve|\\s+have|\\s+ever|\\s+already)?\\s+(?:have|like[ds]?|love[ds]?|got|own|saved|know|listen(?:ed)?\\s+to|play(?:ed)?)|in\\s+my\\s+(?:library|likes|liked\\s+songs|history)|(?:from|of)\\s+my\\s+(?:library|likes|liked\\s+songs|history))\\b";
+    NSString *songs = @"(?:songs?|tracks?|tunes|music|stuff|bangers|hits|ones)";
+    return Matches(t, [NSString stringWithFormat:@"^\\W*(?:(?:please|just|give\\s+me|play(?:\\s+me)?|make(?:\\s+me)?(?:\\s+a\\s+(?:playlist|mix|list)\\s+(?:of|with))?|put|i\\s+want|a\\s+(?:playlist|mix|list)\\s+(?:of|with))\\s+)*(?:"
+                                                @"all\\s+(?:of\\s+)?my\\s+(?!friends?|day|life|exes|time)(?:[^\\s,;]+\\s+){0,4}?%@\\b"
+                                                @"|(?:all(?:\\s+of)?(?:\\s+the)?|every(?:\\s+single)?)\\s+(?:[^\\s,;]+\\s+){0,4}?%@\\s+(?:(?:that|which)\\s+)?(?:by\\s+(?:[^\\s,;]+\\s+){1,3}?)?%@"
+                                                @"|everything\\s+(?:(?:that|which)\\s+)?(?:(?:[^\\s,;]+\\s+){1,3}?)?%@)", songs, songs, mine, mine]);
+}
+
 // Songs that fill a length, at about 16 an hour.
 static NSInteger CountFor(NSInteger minutes) {
     if (minutes <= 0) return 0;
-    return MAX(1, MIN(100, (NSInteger)lround(minutes >= 60 ? minutes / 60.0 * 16 : minutes / 3.5)));
+    return MAX(1, MIN((NSInteger)YTMUMostSongs, (NSInteger)lround(minutes >= 60 ? minutes / 60.0 * 16 : minutes / 3.5)));
 }
 
 // "make it 10", "cut it to 15": a count while changing a playlist.
 static NSInteger RefineCountIn(NSString *text) {
     NSString *t = [YTMURequestParts digitized:text];
-    return MIN(100, FirstInt(t, @"\\b(?:make\\s+(?:it|that|this)|(?:un)?till?\\s+(?:it'?s|it\\s+(?:is|has)|there'?s|there\\s+are|(?:we|i)\\s+have)|only|just|cut\\s+(?:it\\s+)?(?:down\\s+)?to|trim\\s+(?:it\\s+)?(?:down\\s+)?to|limit\\s+(?:it\\s+)?to|down\\s+to|up\\s+to|reduce\\s+(?:it\\s+)?to|shorten\\s+(?:it\\s+)?to|extend\\s+(?:it\\s+)?to|expand\\s+(?:it\\s+)?to|bring\\s+it\\s+(?:up|down)\\s+to|increase\\s+(?:it\\s+)?to|i\\s+want|give\\s+me)\\s+(\\d{1,3})\\b(?!\\s*(?:s\\b|'s|bpm|%|st\\b|nd\\b|rd\\b|th\\b|years?|hours?|hrs?|minutes?|mins?))", 1));
+    return MIN((NSInteger)YTMUMostSongs, FirstInt(t, @"\\b(?:make\\s+(?:it|that|this)|(?:un)?till?\\s+(?:it'?s|it\\s+(?:is|has)|there'?s|there\\s+are|(?:we|i)\\s+have)|only|just|cut\\s+(?:it\\s+)?(?:down\\s+)?to|trim\\s+(?:it\\s+)?(?:down\\s+)?to|limit\\s+(?:it\\s+)?to|down\\s+to|up\\s+to|reduce\\s+(?:it\\s+)?to|shorten\\s+(?:it\\s+)?to|extend\\s+(?:it\\s+)?to|expand\\s+(?:it\\s+)?to|bring\\s+it\\s+(?:up|down)\\s+to|increase\\s+(?:it\\s+)?to|i\\s+want|give\\s+me)\\s+(\\d{1,3})\\b(?!\\s*(?:s\\b|'s|bpm|%|st\\b|nd\\b|rd\\b|th\\b|years?|hours?|hrs?|minutes?|mins?))", 1));
 }
 
 static BOOL HasCountCue(NSString *t) {
@@ -360,15 +370,41 @@ static BOOL HasLanguageCue(NSString *t) {
 
 #pragma mark - Vocals, tempo and the rest
 
+#define SUNG @"(?:words?|lyrics?|vocals?|singing|voices?)"
+
+// "Hardly any singing", "with a few words", "not just singing": all of them mostly beat, and said that way
+// before "not" and "less" are read as something to leave out. Lower case, without the names in it.
+static NSString *HowMuchSinging(NSString *t) {
+    static NSString *const kLittle =
+        @"\\b(?:"
+        @"(?:a\\s+)?(?:only\\s+|just\\s+)?(?:a\\s+)?(?:very\\s+)?(?:few|little|small|minimal|sparse|occasional|tiny)\\s+(?:(?:bits?|amounts?|parts?)\\s+of\\s+)?" SUNG
+        @"|(?:hardly|barely|scarcely)\\s+(?:any\\s+)?(?:of\\s+the\\s+)?" SUNG
+        @"|(?:almost|nearly|practically|next\\s+to|close\\s+to)\\s+(?:no|without(?:\\s+any)?)\\s+" SUNG
+        @"|(?:less|fewer)\\s+" SUNG
+        @"|(?:(?:should|do|does|is|are|did|would)n'?t|not|no|without)\\s+(?:(?:be|have|want|need|like)\\s+)?(?:(?:too|so|that|very)\\s+)?(?:much|many|a\\s+lot\\s+of|lots\\s+of|all|just|only|full\\s+of)\\s+(?:the\\s+)?" SUNG
+        @"|(?:more|rather)\\s+(?:the\\s+)?(?:beats?|music|bass|rhythm|dancing)\\s+(?:than|over)\\s+(?:the\\s+)?" SUNG
+        @"|(?:mostly|mainly|largely)\\s+(?:the\\s+)?(?:beats?|instrumentals?)"
+        @"|(?:just|only|all\\s+about)\\s+the\\s+beats?"
+        @")\\b(?!\\s+about\\b)";
+    return [t stringByReplacingOccurrencesOfString:kLittle withString:@"mostly beat" options:NSRegularExpressionSearch range:NSMakeRange(0, t.length)];
+}
+
+// "Female vocals", "mostly beat", in a sentence.
+static NSString *SingingText(NSString *vocals) {
+    return @{@"instrumental": @"instrumental", @"beat": @"mostly beat", @"sung": @"songs to sing along to"}[vocals] ?: [vocals stringByAppendingString:@" vocals"];
+}
+
 static BOOL ApplyVocals(YTMUVibeQuery *q, NSString *t) {
-    if (Matches(t, @"\\binstrumentals?\\b|\\bno\\s+(?:vocals|lyrics|singing|words)\\b|\\bwithout\\s+(?:vocals|lyrics|singing|words)\\b|\\bwordless\\b")) { q.vocals = @"instrumental"; return YES; }
+    if (Matches(t, @"\\bmostly\\s+beat\\b")) { q.vocals = @"beat"; return YES; }
+    if (Matches(t, @"\\binstrumentals?\\b|\\bno\\s+(?:vocals|lyrics|singing|words)\\b|\\bwithout\\s+(?:vocals|lyrics|singing|words)\\b|\\b(?:nobody|no\\s+one|no-one)\\s+(?:sings|singing)\\b|\\bwordless\\b")) { q.vocals = @"instrumental"; return YES; }
     if (Matches(t, @"\\b(?:female|women'?s?|woman|girls?|lady|ladies)\\s+(?:vocals?|vocalists?|singers?|voices?|artists?|rappers?|singing|led|fronted|bands?|groups?)\\b|\\b(?:sung\\s+)?by\\s+(?:only\\s+)?(?:women|an?\\s+(?:woman|girl|lady|female)|girls(?!\\s+(?:aloud|generation))|ladies|females?)\\b|\\bdivas?\\b")) { q.vocals = @"female"; return YES; }
     if (Matches(t, @"\\b(?:male|men'?s?|man|guys?|boys?)\\s+(?:vocals?|vocalists?|singers?|voices?|artists?|rappers?|singing|bands?|groups?)\\b|\\b(?:sung\\s+)?by\\s+(?:only\\s+)?(?:men|an?\\s+(?:man|guy|male|dude)|guys|dudes|males?)\\b")) { q.vocals = @"male"; return YES; }
+    if (Matches(t, @"\\bsing(?:ing)?[\\s-]?alongs?\\b|\\b(?:songs?|music|tracks?|ones|something|stuff)\\s+(?:with|that\\s+ha(?:ve|s))\\s+(?:actual\\s+|real\\s+|proper\\s+)?(?:singing|lyrics|words|vocals|singers?)\\b(?!\\s+(?:about|in|that|by|like|from|i|which|of)\\b)")) { q.vocals = @"sung"; return YES; }
     return NO;
 }
 
 static BOOL HasVocalCue(NSString *t) {
-    return Matches(t, @"\\b(?:female|male|wom[ae]n|m[ae]n|girls?|guys?|boys?|lady|ladies|vocals?|vocalists?|singers?|voices?|singing|sung|instrumentals?|lyrics|wordless|divas?|rappers?)\\b");
+    return Matches(t, @"\\b(?:female|male|wom[ae]n|m[ae]n|girls?|guys?|boys?|lady|ladies|vocals?|vocalists?|singers?|voices?|singing|sung|instrumentals?|lyrics|words?|wordless|divas?|rappers?|mostly\\s+beat|sing(?:ing)?[\\s-]?alongs?)\\b");
 }
 
 static BOOL ApplyTempo(YTMUVibeQuery *q, NSString *t) {
@@ -606,6 +642,7 @@ static NSString *ApplyKnownNegation(YTMUVibeQuery *q, NSString *phrase) {
     NSInteger bpm;
     if ((bpm = FirstInt(phrase, @"\\b(?:faster\\s+than|over|above|more\\s+than)\\s+(\\d{2,3})(?:\\s*bpm)?\\b", 1)) >= 40) { q.maxTempo = bpm; return [NSString stringWithFormat:@"up to %ld BPM", (long)bpm]; }
     if ((bpm = FirstInt(phrase, @"\\b(?:slower\\s+than|under|below|less\\s+than)\\s+(\\d{2,3})(?:\\s*bpm)?\\b", 1)) >= 40) { q.minTempo = bpm; return [NSString stringWithFormat:@"from %ld BPM", (long)bpm]; }
+    if (Matches(phrase, @"^(?:any\\s+|just\\s+|only\\s+|an?\\s+)?instrumentals?(?:\\s+(?:songs?|music|tracks?|ones|stuff|versions?))?$")) { q.vocals = @"sung"; return @"nothing instrumental"; }
     if (Matches(phrase, @"^(?:fe)?male\\s+(?:singers?|vocals?|vocalists?|voices?|artists?|rappers?)$|^(?:wom[ae]n|girls?|m[ae]n|guys?|boys?)(?:\\s+(?:singers?|vocals?|singing|voices?))$")) {
         q.vocals = Matches(phrase, @"^(?:female|wom|girl)") ? @"male" : @"female";
         return [q.vocals stringByAppendingString:@" vocals"];
@@ -1160,7 +1197,7 @@ static NSInteger NewOrKnown(NSString *phrase) {
 // What a text says about the songs themselves: feeling, genres, languages, years, singers,
 // tempo and artists. YES if it says anything.
 static BOOL ReadWish(YTMUVibeQuery *q, NSString *text, NSDictionary<NSString *, NSString *> *names) {
-    NSString *t = [NSString stringWithFormat:@" %@ ", text], *plain = WithoutNames(t), *left = nil;
+    NSString *t = HowMuchSinging([NSString stringWithFormat:@" %@ ", text]), *plain = WithoutNames(t), *left = nil;
     // Styles first: "soft rock" isn't soft, and "death metal" isn't about death.
     NSArray<YTMUStyle *> *styles = [YTMUVocabulary stylesAskedIn:plain rest:&left];
     BOOL any = ReadFeelings(q, left);
@@ -1245,7 +1282,7 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
     NSDictionary<NSString *, NSString *> *names = nil;
     NSString *text = [YTMUArtistNames standIns:tidy names:&names], *cased = text;
     q.seeds = ExtractSeeds(text, names, &cased);
-    NSString *t = [NSString stringWithFormat:@" %@ ", [YTMURequestParts digitized:cased].lowercaseString];
+    NSString *t = HowMuchSinging([NSString stringWithFormat:@" %@ ", [YTMURequestParts digitized:cased].lowercaseString]);
 
     // How the playlist is put together.
     YTMURequestParts *parts = [YTMURequestParts partsOf:t means:^YTMUPhraseSays(NSString *phrase) { return SaysOf(PartWish(phrase, names)); }];
@@ -1291,6 +1328,7 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
     // "Keep it clean" says nothing about how it feels.
     NSMutableString *unread = [positive mutableCopy];
     BlankAll(unread, @"\\b(?:(?:make\\s+sure\\s+)?(?:keep|make|leave|have)\\s+(?:it|them|this|that|things|everything)|make\\s+sure\\s+(?:it'?s|they'?re|it\\s+is|they\\s+are))(?:\\s+all)?\\s+clean\\b");
+    BlankAll(unread, @"\\bmostly\\s+beat\\b|\\bwith\\s+(?:singing|lyrics|words|vocals)\\b");
     BOOL felt = q.moods.count || q.energy >= 0 || q.valence >= 0 || q.maxEnergy >= 0 || q.minValence >= 0 || q.minTempo || q.maxTempo;
     for (NSDictionary *p in q.shares) felt = felt || p[@"energy"] || p[@"valence"] || p[@"moods"];
     if (!felt && !q.stages.count) {
@@ -1314,6 +1352,7 @@ static NSString *FeelingOfAll(NSMutableArray<NSDictionary *> *shares, NSDictiona
     q.countSaid = n > 0;
     if (n) q.count = n;
     else if (parts.minutes) { q.minutes = parts.minutes; q.count = CountFor(parts.minutes); }
+    else q.everything = WantsEverything(t);
 
     BOOL classic = MeansClassic(q, t);
     if (classic) q.genres = Remove(q.genres, @"classical");
@@ -1442,7 +1481,7 @@ static double TimesAsLong(NSString *t) {
 static NSInteger LengthAfter(NSString *text, NSUInteger now) {
     NSString *t = [YTMURequestParts digitized:text];
     double times = TimesAsLong(t);
-    if (times > 0) return (NSInteger)MAX(1, MIN(100, ceil(now * times)));
+    if (times > 0) return (NSInteger)MAX(1, MIN((double)YTMUMostSongs, ceil(now * times)));
     NSTextCheckingResult *m = FirstMatch(@"\\b(?:remove|delete|drop|cut(?:\\s+out)?|ditch|lose|scrap|take\\s+(?:out|away|off)|get\\s+rid\\s+of)\\s+(?:(\\d{1,3})|(a\\s+couple(?:\\s+of)?)|a\\s+few|some)\\s+(?:songs|tracks|tunes)\\s*(?:[,.!]|$)", t);
     NSInteger fewer = !m ? 0 : Group(m, 1, t).length ? [Group(m, 1, t) integerValue] : Group(m, 2, t).length ? 2 : 3;
     return fewer > 0 && fewer < (NSInteger)now ? (NSInteger)now - fewer : 0;
@@ -1474,7 +1513,7 @@ static BOOL NoFeeling(NSString *text, NSArray<NSString *> *titles) {
     NSMutableDictionary *playlist = [ArtistsFromTitles(titles) mutableCopy];
     text = [YTMUArtistNames standIns:Tidy(Settled(text)) names:&names];
     [playlist addEntriesFromDictionary:names];
-    NSString *t = [NSString stringWithFormat:@" %@ ", text.lowercaseString];
+    NSString *t = HowMuchSinging([NSString stringWithFormat:@" %@ ", text.lowercaseString]);
     NSMutableArray<NSString *> *said = [NSMutableArray array];
     NSDictionary *before = [query dictionaryValue];
     // Energy and mood nudges.
@@ -1602,15 +1641,16 @@ static BOOL NoFeeling(NSString *text, NSArray<NSString *> *titles) {
         } else if (after) n = after;
         if (!n) n = minutes ? CountFor(minutes) : RefineCountIn(t);
         if (n) q.minutes = minutes;
+        if (n && q.everything) { q.everything = NO; q.countSaid = !minutes; }
         if (minutes) { q.count = n; [said addObject:[NSString stringWithFormat:@"%ld minutes", (long)minutes]]; }
         else if (n && n != (NSInteger)q.count) { q.count = n; [said addObject:[NSString stringWithFormat:@"%ld songs", (long)n]]; }
-        else if (!n && Matches(t, @"longer|more\\s+songs|add\\s+more|extend")) { q.count = MIN(100, q.count + 10); [said addObject:@"longer"]; }
+        else if (!n && Matches(t, @"longer|more\\s+songs|add\\s+more|extend")) { q.count = MIN(YTMUMostSongs, q.count + 10); [said addObject:@"longer"]; }
         else if (!n && Matches(t, @"shorter|fewer\\s+songs|less\\s+songs|trim\\s+it")) { q.count = MAX(5, (NSInteger)q.count - 10); [said addObject:@"shorter"]; }
     }
 
     // Vocals, tempo, clean, arc.
     NSString *was = q.vocals;
-    if (ApplyVocals(q, rest) && ![was isEqualToString:q.vocals]) [said addObject:[q.vocals isEqualToString:@"instrumental"] ? @"instrumental" : [q.vocals stringByAppendingString:@" vocals"]];
+    if (ApplyVocals(q, rest) && ![was isEqualToString:q.vocals]) [said addObject:SingingText(q.vocals)];
     if (Matches(rest, @"\\d{2,3}\\s*bpm") && ApplyTempo(q, rest)) [said addObject:@"tempo"];
     if (q.allowExplicit && ApplyClean(q, t)) [said addObject:@"clean"];
     if (!q.allowExplicit && Matches(t, @"explicit\\s+(?:is\\s+)?(?:fine|ok|okay|allowed)|allow\\s+explicit|with\\s+swearing")) { q.allowExplicit = YES; [said addObject:@"explicit allowed"]; }
@@ -1648,7 +1688,7 @@ static NSDictionary *QuerySchema(void) {
     NSDictionary *str = @{@"type": @"string"}, *num = @{@"type": @"number"}, *intg = @{@"type": @"integer"};
     NSDictionary *strs = @{@"type": @"array", @"items": str}, *yes = @{@"type": @"boolean"};
     NSDictionary *popularity = @{@"type": @"string", @"enum": @[@"any", @"hits", @"hidden"]};
-    NSDictionary *vocals = @{@"type": @"string", @"enum": @[@"any", @"female", @"male", @"instrumental"]};
+    NSDictionary *vocals = @{@"type": @"string", @"enum": @[@"any", @"female", @"male", @"instrumental", @"beat", @"sung"]};
     NSDictionary *part = @{@"text": str, @"share": num, @"minutes": intg, @"energy": num, @"valence": num, @"genres": strs, @"styles": strs, @"artists": strs, @"languages": strs,
                            @"vocals": vocals, @"year_from": intg, @"year_to": intg, @"popularity": popularity, @"new": yes, @"known": yes};
     NSDictionary *parts = @{@"type": @"array", @"items": @{@"type": @"object", @"properties": part, @"required": part.allKeys, @"additionalProperties": @NO}};
@@ -1660,7 +1700,7 @@ static NSDictionary *QuerySchema(void) {
                             @"arc": @{@"type": @"string", @"enum": @[@"steady", @"build", @"peak", @"winddown", @"waves"]},
                             @"seeds": strs, @"similar_artists": strs, @"favorites": yes,
                             @"styles": strs, @"minutes": intg, @"per_artist": intg, @"popularity": popularity, @"themes": strs, @"forgotten": yes,
-                            @"versions": strs, @"only_that": yes, @"max_seconds": intg, @"min_seconds": intg, @"start_known": yes, @"shares": parts, @"stages": parts};
+                            @"versions": strs, @"only_that": yes, @"max_seconds": intg, @"min_seconds": intg, @"start_known": yes, @"everything": yes, @"shares": parts, @"stages": parts};
     return @{@"type": @"object", @"properties": props, @"required": props.allKeys, @"additionalProperties": @NO};
 }
 
@@ -1694,7 +1734,7 @@ static NSString *const kInterpretPrompt =
     @"- languages, exclude_languages: ISO 639-1 codes of the lyrics' language when the request names one (\"english songs\" is [\"en\"]); otherwise empty.\n"
     @"- year_from, year_to: release years when the request names an era (\"2000s\" is 2000 to 2009, \"from 2005\" is 2005 to 2005, "
     @"\"90s and 2000s\" is 1990 to 2009, \"since 2015\" is 2015 to 0); 0 when it names none.\n"
-    @"- vocals: female, male or instrumental only when the request says so; otherwise any.\n"
+    @"- vocals: female, male, instrumental (no singing at all), beat (mostly beat, few words) or sung (songs to sing along to) only when the request says so; otherwise any.\n"
     @"- allow_explicit: false only if asked for clean music.\n"
     @"- arc: steady, build, peak (slow start, peak, cool down), winddown or waves (up and down a few times).\n"
     @"- favorites: true when the user wants their own favourite or most played songs, however they say it (\"my top songs\", "
@@ -1703,6 +1743,7 @@ static NSString *const kInterpretPrompt =
     @"- genres: a broad word stands for all that goes with it, so nobody has to list the kinds: \"techno\" is techno, house and trance; \"rock and stuff\" also alternative and punk. "
     @"A narrow one (\"deep house\", \"only techno\") stays that.\n"
     @"- styles: narrower than a genre, lowercase, when the request names one: soft rock, deep house, boom bap, death metal; put its genre in genres too.\n"
+    @"- everything: true only when they want every single one of their own songs that fits, with no number (\"all my tamil songs\", \"my whole techno collection\").\n"
     @"- minutes: the length when one is given (\"45 min\" is 45, \"2 hours\" is 120); otherwise 0.\n"
     @"- shares: parts mixed side by side (\"half tamil half english\", \"mostly rap with a little r&b\"): two or more, each with its share (all adding up "
     @"to 1), text (the words for it) and only what sets it apart; every other field any, empty, 0 for years and -1 for energy and valence. new: songs new to "
@@ -1727,7 +1768,7 @@ static NSString *JSONText(id obj) {
 // The AI's parameters as the engine knows them: styles and kinds of recordings by our names, the rest left out.
 static YTMUVibeQuery *AIQuery(NSDictionary *d) {
     YTMUVibeQuery *q = [YTMUVibeQuery queryWithDictionary:d];
-    q.count = MIN((NSUInteger)100, q.count);
+    q.count = MIN(YTMUMostSongs, q.count);
     NSArray *(^known)(NSArray *, NSArray **) = ^(NSArray *names, NSArray **genres) {
         NSArray *styles = @[];
         for (NSString *n in names) for (YTMUStyle *s in [YTMUVocabulary stylesAskedIn:[NSString stringWithFormat:@" %@ ", n] rest:NULL]) {
@@ -1809,6 +1850,7 @@ static YTMUVibeQuery *MergeInterpretation(YTMUVibeQuery *ai, YTMUVibeQuery *loca
     q.countSaid = local.countSaid || (!counted && HasCountCue(t));
     q.count = counted ? local.count : HasCountCue(t) ? ai.count : 25;
     q.minutes = counted ? local.minutes : HasCountCue(t) ? ai.minutes : 0;
+    q.everything = !q.countSaid && !q.minutes && (local.everything || (ai.everything && Matches(t, @"\\b(?:all|every|everything|whole|entire|complete|full)\\b")));
     if (local.shares.count) q.shares = local.shares;
     if (local.stages.count) q.stages = local.stages;
     if (local.perArtist) q.perArtist = local.perArtist;

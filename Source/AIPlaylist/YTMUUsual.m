@@ -65,7 +65,7 @@ static const double kNew = 0.4;
 - (void)putBack { [self.place setSetting:nil for:kKey]; }
 
 - (void)fill:(YTMUVibeQuery *)q {
-    if (!q.countSaid && !q.minutes) q.count = (NSUInteger)self.songs;
+    if (!q.countSaid && !q.minutes && !q.everything) q.count = (NSUInteger)self.songs;
     if (!(q.sources & YTMULibrarySourceEverywhere) || q.newAsked || q.discovery <= 0) return;
     q.discovery = MIN(1, q.discovery * self.newShare / kNew); // a little more for songs like others, as before
 }

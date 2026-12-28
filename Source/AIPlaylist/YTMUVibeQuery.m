@@ -15,6 +15,8 @@
 }
 @end
 
+const NSUInteger YTMUMostSongs = 300;
+
 @implementation YTMUVibeQuery
 
 + (instancetype)defaultQuery {
@@ -51,7 +53,7 @@
              @"minutes": @(self.minutes), @"shares": self.shares ?: @[], @"stages": self.stages ?: @[], @"per_artist": @(self.perArtist),
              @"max_seconds": @(self.maxSeconds), @"min_seconds": @(self.minSeconds), @"start_known": @(self.startKnown), @"typed": self.typed ?: @"",
              @"popularity": self.popularity ?: @"", @"themes": self.themes ?: @[], @"forgotten": @(self.forgotten), @"versions": self.versions ?: @[], @"new_asked": @(self.newAsked),
-             @"count_said": @(self.countSaid), @"any_version": @(self.anyVersion), @"plain_order": @(self.plainOrder)};
+             @"count_said": @(self.countSaid), @"everything": @(self.everything), @"any_version": @(self.anyVersion), @"plain_order": @(self.plainOrder)};
 }
 
 static NSArray *StrArr(id v) {
@@ -83,6 +85,22 @@ static NSString *Str(id v, NSString *def) { return [v isKindOfClass:[NSString cl
     for (NSString *k in YTMUVibeQuery.partKeys) if (part[k]) d[k] = part[k];
     [d removeObjectsForKeys:@[@"shares", @"stages"]];
     return [YTMUVibeQuery queryWithDictionary:d];
+}
+
+- (NSDictionary *)own:(NSDictionary *)part among:(NSArray<NSDictionary *> *)parts {
+    if (parts.count < 2) return part;
+    NSDictionary *whole = [self dictionaryValue], *none = [[YTMUVibeQuery defaultQuery] dictionaryValue];
+    NSMutableDictionary *own = [part mutableCopy];
+    for (NSString *k in YTMUVibeQuery.partKeys) {
+        id v = whole[k];
+        if (part[k] || !v || [v isEqual:none[k]]) continue;
+        NSMutableArray *others = [NSMutableArray array];
+        for (NSDictionary *p in parts) if (p[k]) { if ([p[k] isKindOfClass:[NSArray class]]) [others addObjectsFromArray:p[k]]; else [others addObject:p[k]]; }
+        BOOL theirs = others.count > 0;
+        for (id x in [v isKindOfClass:[NSArray class]] ? v : @[v]) theirs = theirs && [others containsObject:x];
+        if (theirs) own[k] = none[k];
+    }
+    return own;
 }
 
 // Parts as they come from a saved request or the AI: only known settings, only values that say
@@ -146,7 +164,7 @@ static NSArray<NSDictionary *> *Parts(id v) {
     q.yearTo = (NSInteger)Num(d[@"year_to"], 0);
     q.allowExplicit = [d[@"allow_explicit"] isKindOfClass:[NSNumber class]] ? [d[@"allow_explicit"] boolValue] : YES;
     q.onlyThat = Num(d[@"only_that"], 0) > 0;
-    q.count = (NSUInteger)MAX(1, MIN(5000, Num(d[@"count"], 25))); // as many as a playlist can have; a new one gets 100 at most
+    q.count = (NSUInteger)MAX(1, MIN(5000, Num(d[@"count"], 25))); // as many as a playlist can have; a new one gets fewer (YTMUMostSongs)
     q.arc = Str(d[@"arc"], @"steady").lowercaseString;
     q.discovery = MAX(0, MIN(1, Num(d[@"discovery"], 0)));
     q.favorites = [d[@"favorites"] isKindOfClass:[NSNumber class]] && [d[@"favorites"] boolValue];
@@ -164,6 +182,7 @@ static NSArray<NSDictionary *> *Parts(id v) {
     q.versions = StrArr(d[@"versions"]);
     q.newAsked = Num(d[@"new_asked"], 0) > 0;
     q.countSaid = Num(d[@"count_said"], 0) > 0;
+    q.everything = Num(d[@"everything"], 0) > 0;
     q.anyVersion = Num(d[@"any_version"], 0) > 0;
     q.plainOrder = Num(d[@"plain_order"], 0) > 0;
     NSUInteger sources = (NSUInteger)Num(d[@"sources"], YTMULibrarySourceBoth);
@@ -209,7 +228,8 @@ static NSString *Years(NSInteger from, NSInteger to) {
         p->_without = [without copy];
         [points addObject:p];
     };
-    if (all && !self.minutes && self.count != 25) add(@"count", self.count == 1 ? @"1 song" : [NSString stringWithFormat:@"%lu songs", (unsigned long)self.count], @{@"count": @25, @"count_said": @NO});
+    if (all && self.everything && !self.minutes) add(@"count", @"all that fit", @{@"everything": @NO, @"count": @25, @"count_said": @NO});
+    else if (all && !self.minutes && self.count != 25) add(@"count", self.count == 1 ? @"1 song" : [NSString stringWithFormat:@"%lu songs", (unsigned long)self.count], @{@"count": @25, @"count_said": @NO});
     BOOL (^inParts)(NSString *) = ^BOOL(NSString *key) { for (NSDictionary *p in self.shares) if (p[key]) return YES; return NO; };
     if (self.minutes > 0) add(@"length", Many(self.minutes), @{@"minutes": @0, @"count": @25, @"count_said": @NO});
     if (self.artists.count && !inParts(@"artists")) add(@"artist", [@"by " stringByAppendingString:[self.artists componentsJoinedByString:@", "]], @{@"artists": @[]});

@@ -158,7 +158,7 @@ static NSArray<NSArray<NSString *> *> *GenreTable(void) {
             @[@"alternative", @"alternative,alt,indie", @"alternative(?:[ -]?(?:rock|pop))?|alt[ -]?(?:rock|pop)"],
             @[@"edm", @"edm,dance,electro,electronic,house,techno,trance,dubstep", @"edm|electronic dance|dance (?:music|tracks?|pop)|club music|eurodance|big room|future bass|club (?:music|songs?|tracks?|bangers|hits|mix)|rave(?: (?:music|songs?|tracks?|bangers|mix|set))|dj (?:set|mix)|festival (?:bangers|anthems|tracks|mix)|(?:play(?:ed|ing)?|hear) (?:in|at) (?:the )?(?:clubs?|raves?)"],
             @[@"electronic", @"electronic,electro,synth", @"electronic(?:a)?|electro|synth[ -]?pop|electropop"],
-            @[@"house", @"house", @"(?:deep|tech|progressive|afro|slap|bass|acid|french|melodic|future) house|house (?:music|songs?|tracks?|bangers|mix|playlist|set|beats)|(?<=(?:kinds?|types?|sorts?|styles?) of )house|house(?=\\s*(?:,|/|&|and (?:techno|edm|trance|disco|stuff|things|the like|all that)|$))(?<!the house)(?<!my house)(?<!a house)(?<!our house)(?<!in house)"],
+            @[@"house", @"house", @"(?:deep|tech|progressive|afro|slap|bass|acid|french|melodic|future) house|house (?:music|songs?|tracks?|bangers|mix|playlist|set|beats)|(?<=(?:kinds?|types?|sorts?|styles?) of )house|house(?=\\s*(?:,|/|&|and (?:techno|edm|trance|disco|stuff|things|the like|all that)|(?:(?:with|that|but) )?(?:mostly beat|(?:no|without) (?:any )?(?:words|singing|vocals|lyrics))|sing[ -]?alongs?|$))(?<!the house)(?<!my house)(?<!a house)(?<!our house)(?<!in house)"],
             @[@"techno", @"techno", @"techno"],
             @[@"trance", @"trance", @"trance|psytrance"],
             @[@"dubstep", @"dubstep", @"dubstep|brostep"],

@@ -2,8 +2,8 @@
 
 > For agentic workers: executed inline (superpowers:executing-plans), tests first. Steps use `- [ ]`.
 
-**Goal:** Musicx looks at what someone listens to and offers playlists ready to tap, each with every
-setting open to change before it's made, and a page to put one together without typing.
+**Goal:** One tap plays something that suits them. Below it, Musicx offers playlists worked out from what they
+listen to, each ready to play or make, with every setting open to change, and a page to put one together without typing.
 
 **Architecture:** One new plain class (`YTMUDeck`) works out the cards from the library shelf and the
 listening. The playlist engine itself counts what fits, so a number on a card is never a guess of its own.
@@ -17,7 +17,8 @@ One editor serves both a card and an empty "Pick and mix", on the settings a req
 
 | Question | Answer | So |
 |---|---|---|
-| Does a count hold? | The list made always had at least as many good songs as counted (up to 100). Sometimes more: 74 counted, 89 made | "At least" is safe; task 1 finds the gap |
+| Does a count hold? | The list made always had at least as many good songs as counted (up to 100). Sometimes more: 74 counted, 89 made. The 15 were songs only a search on YouTube Music shows to be in that language, and counting never goes online | A count is "at least", never too many |
+| One artist with most of the songs? | A list takes a fifth of its songs by one artist at most, so it can end short of what fits | Task 1: rather more by one artist than a short list, unless they set a limit |
 | How fast is a count? | 0.1 to 1.2 s here (test build, on a computer, not a phone) | Fine for one, too slow for sixty at once: the shelf picks, the engine checks |
 | Same request twice? | The same 25 songs out of 25, four times out of four | Task 3; the top complaint about ready-made mixes elsewhere |
 | "Sad" and one language together | 1 song surely fits, 14 were made, 12 of them not quite what was asked (it said so) | A card never fills up with songs that don't fit |
@@ -32,6 +33,30 @@ One editor serves both a card and an empty "Pick and mix", on the settings a req
 - Never / Less / More, what's always remembered, "Learn from how I listen" and listening privately are followed.
 - Typing, talking, "Start from", Recent and the saved playlists stay.
 - Commits by ShadyArc, no trailers.
+
+## Just play (the quick way)
+
+Nobody has to choose, read or edit anything to get music. (Added by the owner with "start": "a person should be able to get
+some songs to listen quick as well without having to go through all that".)
+
+- **Play now**, the first thing on the page: one tap, the page closes and music plays. Its line says what comes ("Your songs for this
+  afternoon"). It mixes what they have on repeat, what they play at this time of day and liked songs not heard for a while, put in order for mixing.
+- **▶ on every card** plays that card at once. Tapping the rest of the card makes the list to look at.
+- Own songs that surely fit, picked on the phone: no searching, no AI, no waiting. Up to 50 songs, the most a list that isn't saved can hold;
+  YouTube Music goes on by itself after them. A card of new songs has to search first: the ▶ turns while it does.
+- **Nothing is saved.** A line under the player says "25 songs for this afternoon. Nothing saved" with **See list**, where it can be changed or saved.
+- Other songs every time (task 3). Skips count as they always do.
+
+| What goes wrong | What happens |
+|---|---|
+| Hardly any songs yet (under 12) | Play now plays what they have and says more come as they like and play songs; none at all: it asks for a request as today |
+| Nothing analysed yet | Picked by plays and likes alone |
+| Tapped twice, or two cards quickly | The last one plays, once |
+| The player doesn't start | As with playing from a list today: its other ways are tried, then it says so |
+| Something is playing already | It's replaced, as when any song is tapped |
+| An unsaved list is open | It's kept in Recent; Play now doesn't ask |
+| No connection | "Music needs a connection", nothing is lost |
+| Account switched | Play now uses the account the app is on at the tap |
 
 ## The cards
 
@@ -51,7 +76,7 @@ to go by). At most 24 on the page. No two cards share more than half their songs
 **Order:** most played in the last 30 days first, then what they tap. A card tapped often moves up, one never tapped in 10 showings
 makes room for another. The part of the day lifts what they really play then.
 
-**On a card:** name, one line of what's in it, how many songs. Tap makes it. A **⋯** on every card (holding works too): Change it,
+**On a card:** name, one line of what's in it, how many songs, ▶. ▶ plays it at once, tapping the card makes the list. A **⋯** on every card (holding works too): Change it,
 See the songs, Keep, Rename, Less like this, Don't show again. "New ones" gives other cards; what was hidden stays hidden until
 they bring it back in Settings.
 
@@ -132,11 +157,13 @@ corrected. "Mostly beat" is set from one person's files (remixes 0.01 to 0.66 vo
 
 ### Task 1: the engine says what fits
 **Files:** `YTMUPlaylistEngine.{h,m}`; test `emain.m`.
-**Produces:** `- (YTMUFitting *)whatFits:(YTMUVibeQuery *)query` with `sure`, `unheard` (tracks) and `seconds` of `sure`. Never online, changes nothing,
+**Produces:** `- (YTMUFitting *)whatFits:(YTMUVibeQuery *)query` with `sure` (best first), `unheard` (tracks), `seconds` of `sure` and `most`. Never online, changes nothing,
 may be asked again with another query on the same engine without reading the library anew.
 - [ ] Test: for each request of the dev sets with own songs only, every song of `sure` is one `buildFor:` may pick, and the list has at least `MIN(sure, asked)`.
 - [ ] Test: Never, resting, dropped songs and a second copy are not counted; a song not heard is in `unheard`.
-- [ ] Find why a language counted 74 and made 89 with everything analysed; the count is within 5% afterwards.
+- [x] Find why a language counted 74 and made 89 with everything analysed: a search showed the 15. The count stays the safe side of it.
+- [ ] Test: most songs by one artist: the list is as long as asked when enough fit. A limit they set holds, and the count follows it.
+- [ ] Test: halves and parts: `most`, how long a list can be with every part getting its share.
 - [ ] Under 150 ms for the second count on 2,500 songs in an optimised build here.
 
 ### Task 2: mostly beat, and sing along
@@ -150,6 +177,14 @@ may be asked again with another query on the same engine without reading the lib
 **Produces:** `@property NSArray<NSSet<NSString *> *> *givenBefore` (newest first, three at most). `count` up to 300 when every song is theirs.
 - [ ] Test: with twice as many fitting songs as asked, at most 40% are in the last list and none of the hard asks is broken; with just enough, all come back.
 - [ ] Test: another opening song each time; "all that fit" gives them all, 300 at most, and says when there are more.
+
+### Task 3b: just play
+**Files:** `YTMUPlaylistEngine`; test `emain.m`.
+**Produces:** `- (NSArray<YTMUPlaylistItem *> *)quick:(YTMUVibeQuery *)query count:(NSUInteger)count` (their own songs that surely fit, in order, never online) and
+`- (NSArray<YTMUPlaylistItem *> *)somethingNow:(NSUInteger)count` for Play now.
+- [ ] Tests: no request goes out; only songs that surely fit; other songs the next time; Never and resting songs stay out; 0, 3 and 2,500 songs;
+      nothing analysed; night and morning differ where the plays do; no two songs by one artist in a row while there are others.
+- [ ] Under half a second for 2,500 songs in an optimised build here.
 
 ### Task 4: the deck
 **Files:** create `YTMUDeck.{h,m}`; `YTMUShelf` gets places for finer styles, for mostly beat, and for a language's dance music; new suite `deck`.
@@ -172,6 +207,7 @@ may be asked again with another query on the same engine without reading the lib
 
 ### Task 7: the screens
 **Files:** create `MXDeckView.m` (the cards), `MXPickerPage.m` (the editor) and `MXFitPage.m` (the songs in it); `MXStudioStart.m`, `MXStudioViewController.m`, `MXStudioSave.m` (Keep as a card), `MXSettingsTab.m` (hidden cards), `YTMUAsk` ("hide the techno card").
+- [ ] Play now, ▶ on the cards, and the line under the player with See list.
 - [ ] The start screen, the editor, the songs in it, too few songs, first run, still listening: as in the pictures.
 - [ ] Old answers of a count are dropped; a count starts 0.15 s after the last tap; the page never waits for one.
 - [ ] VoiceOver, big text, 320 pt and iPad widths; the log says which cards showed, counted and made, without names when learning is off.

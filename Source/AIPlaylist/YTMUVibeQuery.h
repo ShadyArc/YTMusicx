@@ -12,6 +12,9 @@
 // female vocals, nothing too sad"). Produced by YTMUVibeInterpreter, consumed
 // by YTMUPlaylistEngine. Numbers are 0...1 unless noted; a negative value or
 // 0 for a range bound means "not specified".
+// The most songs a new list can have.
+FOUNDATION_EXPORT const NSUInteger YTMUMostSongs;
+
 @interface YTMUVibeQuery : NSObject <NSCopying>
 
 @property (nonatomic, copy) NSString *prompt;        // what the user typed
@@ -46,8 +49,9 @@
 // they listen to them lately, not by the request's wording.
 @property (nonatomic) BOOL favorites;
 
-@property (nonatomic) NSUInteger count;              // songs wanted, 1...100
+@property (nonatomic) NSUInteger count;              // songs wanted, 1...300 for a new list
 @property (nonatomic) BOOL countSaid;                // ...in the request, not just how many it usually is
+@property (nonatomic) BOOL everything;               // "all my techno songs": every one of theirs that fits, as many as a list can have
 @property (nonatomic) NSInteger minutes;             // length asked for ("45 min"), 0 = by count
 @property (nonatomic, copy) NSString *arc;           // "steady", "build", "peak", "winddown", "waves"
 @property (nonatomic) double discovery;              // share of songs from outside the library, 0...1 (only with YTMULibrarySourceEverywhere)
@@ -75,6 +79,9 @@
 @property (class, nonatomic, readonly) NSArray<NSString *> *partKeys;
 // The whole request as it is for one part.
 - (YTMUVibeQuery *)queryForPart:(NSDictionary *)part;
+// A share or stage as it's to be read: "half techno, half Tamil" has a techno half in any language, though the whole
+// list's languages are Tamil. What only the others say is taken back; what's said of the whole list holds.
+- (NSDictionary *)own:(NSDictionary *)part among:(NSArray<NSDictionary *> *)parts;
 
 - (NSDictionary *)dictionaryValue;
 + (instancetype)queryWithDictionary:(NSDictionary *)dict;

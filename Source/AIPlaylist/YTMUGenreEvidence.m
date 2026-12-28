@@ -66,27 +66,55 @@ static const GenreRow kGenres[] = {
     {"soundtrack", "", "", "^stage & screen /", "^classical /|ambient|bollywood"},
 };
 
-static const GenreRow *RowOf(NSString *genre) {
-    for (size_t i = 0; i < sizeof kGenres / sizeof *kGenres; i++) if ([genre isEqualToString:@(kGenres[i].genre)]) return &kGenres[i];
-    return NULL;
+// A genre's row and words, read once: every song of the library is held against them.
+@interface YTMUGenreWords : NSObject {
+@public
+    const GenreRow *row;
+    NSArray<NSString *> *mostly, *wider, *own;
+    NSString *heard, *near, *styles, *stylesAndClose;
+}
+@end
+@implementation YTMUGenreWords
+@end
+
+static NSArray<NSString *> *Words(const char *list) {
+    return *list ? [@(list) componentsSeparatedByString:@"|"] : @[];
 }
 
-static BOOL HasOneOf(NSString *name, const char *list) {
-    if (!*list) return NO;
-    for (NSString *w in [@(list) componentsSeparatedByString:@"|"]) if ([name containsString:w]) return YES;
+static BOOL HasOneOf(NSString *name, NSArray<NSString *> *words) {
+    for (NSString *w in words) if ([name containsString:w]) return YES;
     return NO;
 }
 
-NSArray<NSString *> *YTMUGenreOwnWords(NSString *genre) {
-    const GenreRow *row = RowOf(genre);
+static YTMUGenreWords *WordsOf(NSString *genre) {
+    static NSCache<NSString *, YTMUGenreWords *> *known; static dispatch_once_t once;
+    dispatch_once(&once, ^{ known = [NSCache new]; });
+    YTMUGenreWords *g = [known objectForKey:genre ?: @""];
+    if (g) return g;
+    g = [YTMUGenreWords new];
+    for (size_t i = 0; i < sizeof kGenres / sizeof *kGenres && !g->row; i++) if ([genre isEqualToString:@(kGenres[i].genre)]) g->row = &kGenres[i];
+    if (g->row) {
+        g->mostly = Words(g->row->mostly); g->wider = Words(g->row->wider);
+        g->heard = @(g->row->heard); g->near = @(g->row->near);
+        g->styles = g->heard.length ? g->heard : nil;
+        g->stylesAndClose = !g->near.length ? g->styles : g->styles ? [NSString stringWithFormat:@"%@|%@", g->heard, g->near] : g->near;
+    }
     NSMutableArray *own = [NSMutableArray array];
-    for (NSString *w in [YTMUVibeInterpreter genreSynonyms:genre])
-        if (!row || [w containsString:genre] || !(HasOneOf(w, row->mostly) || HasOneOf(w, row->wider))) [own addObject:w];
-    return own;
+    for (NSString *w in [YTMUVibeInterpreter genreSynonyms:genre ?: @""])
+        if (!g->row || [w containsString:genre] || !(HasOneOf(w, g->mostly) || HasOneOf(w, g->wider))) [own addObject:w];
+    g->own = own;
+    [known setObject:g forKey:genre ?: @""];
+    return g;
+}
+
+NSArray<NSString *> *YTMUGenreOwnWords(NSString *genre) {
+    return WordsOf(genre)->own;
 }
 
 NSArray<NSString *> *YTMUSceneLanguages(NSString *genre) {
-    return @{@"k-pop": @[@"ko"], @"j-pop": @[@"ja"], @"city pop": @[@"ja"], @"bollywood": @[@"hi", @"ur"], @"punjabi": @[@"pa"]}[genre ?: @""];
+    static NSDictionary *scenes; static dispatch_once_t once;
+    dispatch_once(&once, ^{ scenes = @{@"k-pop": @[@"ko"], @"j-pop": @[@"ja"], @"city pop": @[@"ja"], @"bollywood": @[@"hi", @"ur"], @"punjabi": @[@"pa"]}; });
+    return scenes[genre ?: @""];
 }
 
 BOOL YTMUHasOwnScene(NSString *language) {
@@ -103,39 +131,37 @@ BOOL YTMUIsClubMusic(NSArray<NSString *> *genres) {
 
 YTMUSays YTMUStoreSays(NSArray<NSString *> *names, NSString *genre) {
     if (!names.count) return YTMUSaysNothing;
-    const GenreRow *row = RowOf(genre);
-    NSArray *own = YTMUGenreOwnWords(genre);
+    YTMUGenreWords *g = WordsOf(genre);
+    BOOL club = [genre isEqualToString:@"techno"] || [genre isEqualToString:@"house"];
     YTMUSays says = YTMUSaysNo;
     for (NSString *name in names) {
-        // "Techno/House" is one shelf for both.
-        BOOL shared = [name containsString:@"techno"] && [name containsString:@"house"] && ([genre isEqualToString:@"techno"] || [genre isEqualToString:@"house"]);
-        for (NSString *w in own) if ([name containsString:w]) { if (!shared) return YTMUSaysYes; says = YTMUSaysLikely; }
-        if (row && HasOneOf(name, row->mostly)) says = YTMUSaysLikely;
-        else if (row && HasOneOf(name, row->wider)) says = MAX(says, YTMUSaysMaybe);
+        if (HasOneOf(name, g->own)) {
+            // "Techno/House" is one shelf for both.
+            if (!club || ![name containsString:@"techno"] || ![name containsString:@"house"]) return YTMUSaysYes;
+            says = YTMUSaysLikely;
+        }
+        if (HasOneOf(name, g->mostly)) says = YTMUSaysLikely;
+        else if (HasOneOf(name, g->wider)) says = MAX(says, YTMUSaysMaybe);
     }
     return says;
 }
 
 NSString *YTMUGenreStyles(NSString *genre, BOOL andClose) {
-    const GenreRow *row = RowOf(genre);
-    if (!row) return nil;
-    NSMutableArray<NSString *> *patterns = [NSMutableArray array];
-    if (row->heard[0]) [patterns addObject:@(row->heard)];
-    if (andClose && row->near[0]) [patterns addObject:@(row->near)];
-    return patterns.count ? [patterns componentsJoinedByString:@"|"] : nil;
+    YTMUGenreWords *g = WordsOf(genre);
+    return andClose ? g->stylesAndClose : g->styles;
 }
 
 YTMUSays YTMUSoundSays(NSArray<NSString *> *styles, NSString *genre) {
     if (!styles.count) return YTMUSaysNothing;
-    const GenreRow *row = RowOf(genre);
-    if (!row) {
-        for (NSString *s in styles) for (NSString *w in [YTMUVibeInterpreter genreSynonyms:genre]) if ([s containsString:w]) return YTMUSaysYes;
+    YTMUGenreWords *g = WordsOf(genre);
+    if (!g->row) {
+        for (NSString *s in styles) if (HasOneOf(s, [YTMUVibeInterpreter genreSynonyms:genre])) return YTMUSaysYes;
         return YTMUSaysNo;
     }
     YTMUSays says = YTMUSaysNo;
     for (NSString *s in styles) {
-        if (Matches(s, @(row->heard))) return YTMUSaysYes;
-        if (Matches(s, @(row->near))) says = YTMUSaysMaybe;
+        if (Matches(s, g->heard)) return YTMUSaysYes;
+        if (Matches(s, g->near)) says = YTMUSaysMaybe;
     }
     return says;
 }

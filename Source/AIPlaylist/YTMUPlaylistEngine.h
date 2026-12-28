@@ -34,6 +34,15 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 @property (nonatomic, readonly) NSRange range;
 @end
 
+// What of their own songs fits a request.
+@interface YTMUFitting : NSObject
+@property (nonatomic, copy, readonly) NSArray<YTMUTrack *> *sure;    // surely what was asked, best first
+@property (nonatomic, copy, readonly) NSArray<YTMUTrack *> *unheard; // may fit: not looked up or listened to yet
+@property (nonatomic, readonly) NSTimeInterval seconds;              // of the sure ones together
+@property (nonatomic, readonly) NSUInteger most;                     // how long a list can be with every part of it getting its share
+@property (nonatomic, readonly) BOOL counted;                        // NO: asked for songs like others, which every song is more or less
+@end
+
 // Picks real songs for a YTMUVibeQuery:
 //   1. the pool: liked songs and/or history, and for "Everywhere" also
 //      YouTube Music searches and radio made from the request
@@ -52,6 +61,9 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 // Their own playlists, name -> video ids (YTMULibrary). A request using a playlist's name
 // favours its songs and songs that sound like them.
 @property (nonatomic, copy) NSDictionary<NSString *, NSArray<NSString *> *> *playlistLabels;
+// The video ids they were given the last times they asked for the same, newest first, each in its order:
+// other songs come this time, while others fit as well, and another one opens the list.
+@property (nonatomic, copy) NSArray<NSArray<NSString *> *> *givenBefore;
 
 - (instancetype)initWithLibrary:(NSArray<YTMUTrack *> *)library;
 
@@ -65,6 +77,17 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 // A list of exactly these songs, but for what they never want to hear, in an order made for mixing.
 // Changed like any other from then on; `query` is what songs added later are picked by.
 - (NSArray<YTMUPlaylistItem *> *)listOf:(NSArray<YTMUTrack *> *)songs for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress;
+// Their own songs that fit, without making a list: quick, never online, and the list made before stays as
+// it is. At least as many as a list would have: a search can still show more to fit. Blocking; any thread.
+- (YTMUFitting *)whatFits:(YTMUVibeQuery *)query;
+// To play at once, nothing saved: songs of theirs that surely fit, in an order made for mixing, fewer when fewer
+// fit. As quick as counting, never online either, and other songs than those `givenBefore` while there are.
+- (NSArray<YTMUTrack *> *)quick:(YTMUVibeQuery *)query count:(NSUInteger)count;
+// The same with nothing asked for: what they play most now, at this time of day.
+- (NSArray<YTMUTrack *> *)somethingNow:(NSUInteger)count;
+// These, but for what they never want to hear, in such an order.
+- (NSArray<YTMUTrack *> *)quickOrder:(NSArray<YTMUTrack *> *)songs;
+
 // A start from one of their pages: exactly its songs, a playlist of theirs, or what `query` asks for.
 - (NSArray<YTMUPlaylistItem *> *)make:(YTMUStart *)start for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress;
 // While a list is made: the songs it would have by now. Called a few times, on the thread that makes it.
