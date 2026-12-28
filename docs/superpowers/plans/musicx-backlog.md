@@ -670,6 +670,9 @@ and Tamil songs, which are dance music with a line or two of the song. `YTMUIsCl
 (measured on the owner's own files: remixes 0.01 to 0.66, sung songs 0.73 and up). A song not heard yet is listened to before it is turned away.
 "Song DJ Remix", mashups and bootlegs now count as remixes without brackets too. New remixes (not theirs yet) still need "remixes" in the request or the setting.
 
+**Ready-made options (owner's wish, 2026-12-26; planned 2026-12-28, not started).** Cards made from what they listen to, every setting open to change,
+and Pick and mix without typing: `2026-12-28-ready-made-options.md`.
+
 ## 14. Your Musicx, as far as it can go (pictures approved 2026-12-25, being built)
 
 Four parts, in this order, each pushed when its checks pass.
