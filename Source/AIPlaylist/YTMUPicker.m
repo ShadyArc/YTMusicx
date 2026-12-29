@@ -536,6 +536,25 @@ static NSArray<NSString *> *Themes(void) { return @[@"love", @"heartbreak", @"su
     return d ? [self become:[self query:self.query with:d] drop:NO from:kind side:0 language:nil] : nil;
 }
 
+- (void)now:(YTMUVibeQuery *)query { [self become:query drop:NO from:@"songs" side:0 language:nil]; }
+
+- (void)leave:(NSArray<NSString *> *)videoIds {
+    YTMUVibeQuery *q = [self.query copy];
+    q.leftOut = videoIds;
+    [self now:q];
+}
+
+- (void)leaveOut:(NSString *)videoId {
+    if (!videoId.length) return;
+    NSMutableArray<NSString *> *out = [self.query.leftOut ?: @[] mutableCopy];
+    if ([out containsObject:videoId]) [out removeObject:videoId]; else [out addObject:videoId];
+    [self leave:out];
+}
+
+- (void)allBack { [self leave:@[]]; }
+
+- (void)goOnWith:(YTMUVibeQuery *)query { if (query) [self now:[query copy]]; }
+
 - (NSDictionary *)without:(NSString *)kind in:(YTMUVibeQuery *)q {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     void (^none)(NSArray<NSString *> *) = ^(NSArray<NSString *> *keys) { for (NSString *k in keys) d[k] = None()[k]; };
@@ -557,7 +576,7 @@ static NSArray<NSString *> *Themes(void) { return @[@"love", @"heartbreak", @"su
         none(@[@"artists", @"seeds", @"similar_artists", @"exclude_artists"]);
     } else if ([kind isEqualToString:@"feel"]) none(@[@"moods", @"energy", @"valence", @"min_valence", @"max_energy", @"min_tempo", @"max_tempo"]);
     else if ([kind isEqualToString:@"voice"]) none(@[@"vocals"]);
-    else if ([kind isEqualToString:@"songs"]) { none(@[@"discovery", @"new_asked", @"favorites", @"forgotten"]); d[@"sources"] = @(YTMULibrarySourceBoth); }
+    else if ([kind isEqualToString:@"songs"]) { none(@[@"discovery", @"new_asked", @"favorites", @"forgotten"]); d[@"left_out"] = @[]; d[@"sources"] = @(YTMULibrarySourceBoth); }
     else if ([kind isEqualToString:@"length"]) { none(@[@"minutes", @"count_said", @"everything"]); d[@"count"] = @(self.usual); }
     else if ([kind isEqualToString:@"limit"]) { none(@[@"per_artist"]); d[@"settled"] = Less(q.settled, @[@"per_artist"]); }
     else if ([kind isEqualToString:@"years"]) none(@[@"year_from", @"year_to"]);
@@ -609,6 +628,7 @@ static NSArray<NSString *> *Themes(void) { return @[@"love", @"heartbreak", @"su
         double n = q.discovery;
         add(@"songs", 0, !q.newAsked ? @"Some new" : n > 0.99 ? @"All new" : Same(n, 0.5) ? @"Half new" : Same(n, 0.75) ? @"Mostly new" : [NSString stringWithFormat:@"%.0f%% new", n * 100]);
     }
+    if (q.leftOut.count) add(@"songs", 0, [NSString stringWithFormat:@"%lu left out", (unsigned long)q.leftOut.count]);
     if (q.minutes > 0) add(@"length", 0, [YTMUChips lengthOf:q.minutes]);
     else if (q.everything) add(@"length", 0, @"All that fit");
     else if (q.countSaid) add(@"length", 0, Many(q.count));

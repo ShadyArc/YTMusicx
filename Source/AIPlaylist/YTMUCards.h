@@ -27,6 +27,16 @@
 - (void)bringBack:(YTMUCard *)card;
 - (void)bringAllBack;
 
+// The video ids of the lists a card gave the last three times, the last one first: another time others come first.
+// `key`: the card's, or "now" for Play now. Not kept while they listen privately.
+- (NSArray<NSArray<NSString *> *> *)given:(NSString *)key;
+- (void)gave:(NSArray<NSString *> *)videoIds for:(NSString *)key;
+
+// A card half changed (key nil: Pick and mix half picked), there again the same day when the page or the app was
+// closed. One at a time; query nil: done with it.
+- (void)halfway:(YTMUVibeQuery *)query for:(NSString *)key at:(NSTimeInterval)now;
+- (YTMUVibeQuery *)halfwayFor:(NSString *)key at:(NSTimeInterval)now;
+
 // What they do with cards moves them up or down. Not kept while they listen privately, or when Musicx isn't to learn.
 - (void)tapped:(YTMUCard *)card;
 - (void)shown:(NSArray<YTMUCard *> *)cards;

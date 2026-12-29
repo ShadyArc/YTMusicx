@@ -45,6 +45,9 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 + (NSArray<YTMUStart *> *)startsFrom:(YTMUListening *)listening library:(NSArray<YTMUTrack *> *)library now:(NSTimeInterval)now;
 + (YTMUStart *)repeatOf:(NSArray<YTMUTrack *> *)songs; // nil when there are too few
 + (YTMUStart *)these:(NSArray<YTMUTrack *> *)songs title:(NSString *)title; // however few; nil without any
++ (YTMUStart *)played:(NSArray<YTMUTrack *> *)songs title:(NSString *)title asked:(YTMUVibeQuery *)query; // these, in the order they're playing in; query nil: nothing was asked for
+@property (nonatomic, readonly) BOOL inOrder;
+@property (nonatomic, copy) NSString *card; // the card it comes from (YTMUCard's key): other songs than the last times
 + (YTMUStart *)among:(NSArray<YTMUTrack *> *)songs title:(NSString *)title asked:(YTMUVibeQuery *)query; // picked for the request, from only these
 + (YTMUStart *)bestOf:(NSString *)artist;
 + (YTMUStart *)alike:(NSString *)artist;
@@ -71,6 +74,7 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 + (NSString *)words:(NSString *)words playing:(YTMUTrack *)song about:(BOOL *)about;
 
 // The start screen. What the Liked, History and New switches give (YTMULibrarySource bits), in a line.
++ (NSString *)whenAt:(NSTimeInterval)time; // "this afternoon", "tonight"
 + (NSString *)captionFor:(NSUInteger)sources newShare:(double)share;
 // Ideas for the time of day: @[on the chip, the request it writes].
 + (NSArray<NSArray<NSString *> *> *)ideasAt:(NSInteger)hour;

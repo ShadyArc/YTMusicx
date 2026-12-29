@@ -54,9 +54,10 @@ const NSUInteger YTMUMostSongs = 300;
              @"max_seconds": @(self.maxSeconds), @"min_seconds": @(self.minSeconds), @"start_known": @(self.startKnown), @"typed": self.typed ?: @"",
              @"popularity": self.popularity ?: @"", @"themes": self.themes ?: @[], @"forgotten": @(self.forgotten), @"versions": self.versions ?: @[], @"new_asked": @(self.newAsked),
              @"count_said": @(self.countSaid), @"everything": @(self.everything), @"any_version": @(self.anyVersion), @"plain_order": @(self.plainOrder)};
-    if (!self.settled.count) return d;
+    if (!self.settled.count && !self.leftOut.count) return d;
     NSMutableDictionary *more = [d mutableCopy];
-    more[@"settled"] = self.settled;
+    if (self.settled.count) more[@"settled"] = self.settled;
+    if (self.leftOut.count) more[@"left_out"] = self.leftOut;
     return more;
 }
 
@@ -190,6 +191,9 @@ static NSArray<NSDictionary *> *Parts(id v) {
     q.anyVersion = Num(d[@"any_version"], 0) > 0;
     q.plainOrder = Num(d[@"plain_order"], 0) > 0;
     q.settled = StrArr(d[@"settled"]);
+    NSMutableArray<NSString *> *out = [NSMutableArray array]; // ids: capitals matter
+    if ([d[@"left_out"] isKindOfClass:[NSArray class]]) for (id v in d[@"left_out"]) if ([v isKindOfClass:[NSString class]] && [v length]) [out addObject:v];
+    q.leftOut = out;
     NSUInteger sources = (NSUInteger)Num(d[@"sources"], YTMULibrarySourceBoth);
     if (!(sources & YTMULibrarySourceBoth)) sources |= YTMULibrarySourceBoth; // there's always some library to start from
     q.sources = sources;

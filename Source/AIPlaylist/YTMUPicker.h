@@ -76,6 +76,11 @@
 - (BOOL)type:(NSString *)text in:(YTMUPickSide *)side said:(NSString **)said; // NO: it says nothing of the kind
 - (NSString *)take:(YTMUPickWay *)way;
 
+// The songs that fit, looked at one by one: a tap leaves one out, another puts it back; or all of them.
+- (void)leaveOut:(NSString *)videoId;
+- (void)allBack;
+- (void)goOnWith:(YTMUVibeQuery *)query;             // as it was left the last time; nil: as it is
+
 @property (nonatomic, readonly) BOOL canUndo, changed; // changed: from how it was opened
 - (void)undo;
 - (void)asItWas;                                     // also to take back

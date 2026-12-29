@@ -2,6 +2,7 @@
 #import "YTMUListenLog.h"
 #import "YTMUPlaylistEngine.h"
 
+static const NSUInteger kGivenCards = 60, kGivenTimes = 3; // whose songs are remembered, and how often
 static const NSUInteger kCounted = 400;     // cards whose taps and showings are remembered
 static const NSUInteger kTurns = 3;         // of "new ones", whose cards don't come back yet
 static const NSTimeInterval kTurn = 3 * 86400;
@@ -47,6 +48,8 @@ static NSDictionary<NSString *, NSNumber *> *ByKey(NSArray<NSArray *> *counts) {
 @property (nonatomic, strong) YTMUAccountPlace *place;
 @end
 
+static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTimeZone] secondsFromGMTForDate:[NSDate dateWithTimeIntervalSince1970:at]]) / 86400); }
+
 @implementation YTMUCards {
     NSArray<YTMUCardRow *> *_worked;               // the last ones worked out, all of them
     NSString *_state;                              // what they were worked out from; nil: again
@@ -55,6 +58,8 @@ static NSDictionary<NSString *, NSNumber *> *ByKey(NSArray<NSArray *> *counts) {
     NSMutableArray<NSArray *> *_taps, *_showings;  // @[key, number]
     NSMutableArray<NSDictionary *> *_turns;        // each "new ones": when, and the cards there were
     NSMutableSet<NSString *> *_gone;               // fewer like those: not shown until worked out again
+    NSMutableArray<NSDictionary *> *_given;        // key and lists, the one used last at the end
+    NSDictionary *_halfway;                        // key, at, query
 }
 
 + (instancetype)shared { return [[YTMUAccount shared].place personal:self]; }
@@ -83,6 +88,19 @@ static NSDictionary<NSString *, NSNumber *> *ByKey(NSArray<NSArray *> *counts) {
             [_turns addObject:@{@"at": t[@"at"], @"keys": keys}];
         }
         for (id k in ArrayIn(d[@"gone"])) if ([k isKindOfClass:[NSString class]]) [_gone addObject:k];
+        _given = [NSMutableArray array];
+        for (NSDictionary *g in ArrayIn(d[@"given"])) {
+            if (![g isKindOfClass:[NSDictionary class]] || ![g[@"key"] isKindOfClass:[NSString class]]) continue;
+            NSMutableArray *lists = [NSMutableArray array];
+            for (NSArray *l in ArrayIn(g[@"lists"])) {
+                NSMutableArray *ids = [NSMutableArray array];
+                for (id v in ArrayIn(l)) if ([v isKindOfClass:[NSString class]]) [ids addObject:v];
+                if (ids.count) [lists addObject:ids];
+            }
+            if (lists.count) [_given addObject:@{@"key": g[@"key"], @"lists": lists}];
+        }
+        NSDictionary *h = d[@"halfway"];
+        if ([h isKindOfClass:[NSDictionary class]] && [h[@"at"] isKindOfClass:[NSNumber class]] && [h[@"key"] isKindOfClass:[NSString class]] && [h[@"query"] isKindOfClass:[NSDictionary class]]) _halfway = h;
         NSMutableArray<YTMUCardRow *> *rows = [NSMutableArray array];
         for (NSDictionary *r in ArrayIn(d[@"rows"])) {
             if (![r isKindOfClass:[NSDictionary class]] || ![r[@"key"] isKindOfClass:[NSString class]] || ![r[@"name"] isKindOfClass:[NSString class]]) continue;
@@ -103,7 +121,8 @@ static NSDictionary<NSString *, NSNumber *> *ByKey(NSArray<NSArray *> *counts) {
     NSMutableArray *rows = [NSMutableArray array];
     for (YTMUCardRow *r in _worked) [rows addObject:@{@"key": r.key, @"name": r.name, @"cards": [r.cards valueForKey:@"dictionaryValue"]}];
     NSMutableDictionary *d = [@{@"rows": rows, @"kept": [_kept valueForKey:@"dictionaryValue"], @"hidden": [_hidden valueForKey:@"dictionaryValue"],
-                                @"less": [_less valueForKey:@"dictionaryValue"], @"taps": _taps, @"showings": _showings, @"turns": _turns, @"gone": _gone.allObjects} mutableCopy];
+                                @"less": [_less valueForKey:@"dictionaryValue"], @"taps": _taps, @"showings": _showings, @"turns": _turns, @"gone": _gone.allObjects, @"given": _given} mutableCopy];
+    if (_halfway) d[@"halfway"] = _halfway;
     if (_state) { d[@"state"] = _state; d[@"at"] = @(_at); }
     [[NSJSONSerialization dataWithJSONObject:d options:0 error:nil] writeToFile:path options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
 }
@@ -272,6 +291,47 @@ static NSDictionary<NSString *, NSNumber *> *ByKey(NSArray<NSArray *> *counts) {
         [_hidden removeAllObjects]; [_less removeAllObjects]; [_gone removeAllObjects];
         _state = nil;
         [self save];
+    }
+}
+
+#pragma mark - What they gave, and one half changed
+
+- (NSArray<NSArray<NSString *> *> *)given:(NSString *)key {
+    @synchronized (self) {
+        for (NSDictionary *g in _given) if ([g[@"key"] isEqualToString:key ?: @""]) return g[@"lists"];
+        return nil;
+    }
+}
+
+- (void)gave:(NSArray<NSString *> *)videoIds for:(NSString *)key {
+    if (!videoIds.count || !key.length || [YTMUListenLog privateUntil]) return;
+    @synchronized (self) {
+        NSMutableArray *lists = [NSMutableArray arrayWithObject:[videoIds copy]];
+        for (NSUInteger i = 0; i < _given.count; i++) {
+            if (![_given[i][@"key"] isEqualToString:key]) continue;
+            for (NSArray *l in _given[i][@"lists"]) if (lists.count < kGivenTimes) [lists addObject:l];
+            [_given removeObjectAtIndex:i];
+            break;
+        }
+        [_given addObject:@{@"key": key, @"lists": lists}];
+        if (_given.count > kGivenCards) [_given removeObjectAtIndex:0];
+        [self save];
+    }
+}
+
+- (void)halfway:(YTMUVibeQuery *)query for:(NSString *)key at:(NSTimeInterval)now {
+    @synchronized (self) {
+        if (!query && !_halfway) return;
+        _halfway = query ? @{@"key": key ?: @"", @"at": @(now), @"query": query.dictionaryValue} : nil;
+        [self save];
+    }
+}
+
+- (YTMUVibeQuery *)halfwayFor:(NSString *)key at:(NSTimeInterval)now {
+    @synchronized (self) {
+        if (!_halfway || ![_halfway[@"key"] isEqualToString:key ?: @""]) return nil;
+        if (Day([_halfway[@"at"] doubleValue]) != Day(now)) return nil;
+        return [YTMUVibeQuery queryWithDictionary:_halfway[@"query"]];
     }
 }
 

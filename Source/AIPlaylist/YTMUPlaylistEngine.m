@@ -337,6 +337,8 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
 @property (nonatomic, copy, readwrite) NSString *basisName;       // the playlist of theirs it starts from, and its songs
 @property (nonatomic, copy) NSArray<YTMUTrack *> *basis;
 @property (nonatomic, strong) YTMURecordings *basisRecordings; // for a twin: none of these
+@property (nonatomic, copy) NSArray<NSString *> *outOf;        // the leftOut that outRecordings are of
+@property (nonatomic, strong) YTMURecordings *outRecordings;
 @property (nonatomic) BOOL longer;                 // the list only gets longer: every song in it stays
 @property (nonatomic) BOOL even;                   // they asked for a steady flow: wild and calm all the way, not from one to the other
 @property (nonatomic, copy) NSArray<NSArray *> *unlike; // songs they want less like, each with how alike is too much
@@ -583,6 +585,7 @@ static BOOL SaysSpeed(NSString *prompt) {
     it.off = nil;
     BOOL judging = self.part.judging;
     if (it.stays && !self.aside) return YTMUFitYes; // they said so
+    if (self.query.leftOut.count && ([self.query.leftOut containsObject:vid] || [self.outRecordings find:it.recording])) return YTMUFitNo;
     if (judging) {
         if (self.part.kind && (self.part.kind > 0) != (it.discovery && !it.theirs)) return YTMUFitNo;
     } else {
@@ -1136,6 +1139,7 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
 - (void)setQueryAndVector:(YTMUVibeQuery *)query {
     BOOL newText = ![query.vibeText isEqualToString:self.query.vibeText] || !self.queryVector;
     self.query = query;
+    [self findLeftOut];
     // What was only filled in from the songs named doesn't count as said when the request is changed.
     YTMUVibeQuery *b = self.blended;
     self.saidFeeling = (query.energy >= 0 && !(b && query.energy == b.energy)) || (query.valence >= 0 && !(b && query.valence == b.valence));
@@ -1143,6 +1147,19 @@ static double Taste(YTMUTrack *t, YTMUListenStats *ls, NSTimeInterval now) {
     if (newText) self.queryVector = [YTMUFeatureStore embed:query.vibeText.length ? query.vibeText : query.prompt];
     if (self.seedItems.count && [self.preparedSeeds isEqualToArray:query.seeds ?: @[]]) [self blendSeedsIntoQuery];
     [self makeParts];
+}
+
+// The songs they tapped away, to know a video or another upload of them by.
+- (void)findLeftOut {
+    NSArray<NSString *> *ids = self.query.leftOut;
+    if (!ids.count) { self.outOf = nil; self.outRecordings = nil; return; }
+    if ([self.outOf isEqualToArray:ids]) return;
+    self.outOf = ids;
+    NSSet<NSString *> *out = [NSSet setWithArray:ids];
+    NSMutableArray<YTMUTrack *> *tracks = [NSMutableArray array];
+    for (NSArray<YTMUTrack *> *all in @[self.library ?: @[], self.only ?: @[]])
+        for (YTMUTrack *t in all) if (t.videoId && [out containsObject:t.videoId]) [tracks addObject:t];
+    self.outRecordings = [YTMURecordings with:tracks];
 }
 
 // How many of the songs known fit what was asked, whether they're in the list or not.
@@ -2161,6 +2178,15 @@ static BOOL SoundsClassic(NSString *prompt) {
     return out;
 }
 
+// The list that's playing: in the order it plays in.
+- (NSArray<YTMUPlaylistItem *> *)as:(NSArray<YTMUTrack *> *)songs for:(YTMUVibeQuery *)query progress:(YTMUProgress)progress {
+    YTMULibrary *library = [YTMULibrary shared];
+    [library beginForegroundWork];
+    NSArray *out = [self list:songs for:query act:YTMUFromOpen theirs:NO progress:progress];
+    [library endForegroundWork];
+    return out;
+}
+
 // `theirs`: a playlist of their own, so all of it is in, whatever they never want in new ones.
 - (NSArray<YTMUPlaylistItem *> *)list:(NSArray<YTMUTrack *> *)songs for:(YTMUVibeQuery *)query act:(YTMUFromAct)act theirs:(BOOL)theirs progress:(YTMUProgress)progress {
     [self beginWith:query];
@@ -2230,7 +2256,7 @@ static BOOL SoundsClassic(NSString *prompt) {
     self.basisRecordings = nil;
     BOOL again = start.kind == YTMUStartAgain, another = start.kind == YTMUStartAnother;
     self.only = start.among;
-    if (!start.playlist && !again && !another) return start.songs ? [self listOf:start.songs for:query progress:progress] : [self buildFor:query progress:progress];
+    if (!start.playlist && !again && !another) return start.songs && start.inOrder ? [self as:start.songs for:query progress:progress] : start.songs ? [self listOf:start.songs for:query progress:progress] : [self buildFor:query progress:progress];
     YTMULibrary *library = [YTMULibrary shared];
     [library beginForegroundWork];
     NSArray<YTMUPlaylistItem *> *out = nil;

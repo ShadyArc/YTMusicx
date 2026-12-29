@@ -18,6 +18,7 @@ static const NSUInteger kLeast = 5, kMost = 30; // songs of one
 @property (nonatomic, readwrite) BOOL likeThem;
 @property (nonatomic, copy) YTMUVibeQuery *asked;
 @property (nonatomic, copy) NSArray<YTMUTrack *> *(^loads)(NSError **error);
+@property (nonatomic, readwrite) BOOL inOrder;
 @property (nonatomic, copy) NSArray<NSString *> *artists; // or the song, for YTMUStartSong
 @end
 
@@ -132,6 +133,16 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
     @"|what(?:'?s|\\s+is|\\s+i'?m|\\s+i\\s+am)\\s+(?:(?:right\\s+)?now\\s+|currently\\s+)?(?:playing|listening\\s+to|on)(?!\\s+(?:a\\s+lot|lately|recently|most))(?:\\s+(?:right\\s+)?now|\\s+at\\s+the\\s+moment)?"
     @"|the\\s+current\\s+(?:song|track|one))(?!\\w)(?!\\s*:)";
 
++ (YTMUStart *)played:(NSArray<YTMUTrack *> *)songs title:(NSString *)title asked:(YTMUVibeQuery *)query {
+    YTMUStart *s = [self these:songs title:title];
+    s.asked = query;
+    s.inOrder = YES;
+    return s;
+}
++ (NSString *)whenAt:(NSTimeInterval)time {
+    YTMUDayPart part = YTMUDayPartAt(time);
+    return part == YTMUDayPartMorning ? @"this morning" : part == YTMUDayPartAfternoon ? @"this afternoon" : part == YTMUDayPartEvening ? @"this evening" : @"tonight";
+}
 + (YTMUStart *)among:(NSArray<YTMUTrack *> *)songs title:(NSString *)title asked:(YTMUVibeQuery *)query {
     if (!songs.count || !query) return nil;
     YTMUStart *s = [self kind:YTMUStartMade name:title note:nil title:title];

@@ -74,6 +74,7 @@ FOUNDATION_EXPORT const NSUInteger YTMUMostSongs;
 @property (nonatomic, copy) NSArray<NSString *> *versions; // only these recordings: "remix", "live", "sped up"… (as YTMUSongFeatures.version)
 @property (nonatomic) BOOL anyVersion;               // new songs may be remixes and live versions too
 @property (nonatomic) BOOL plainOrder;               // not ordered for mixing
+@property (nonatomic, copy) NSArray<NSString *> *leftOut; // video ids of songs they tapped away; no copy of them comes either
 @property (nonatomic, copy) NSArray<NSString *> *settled; // settings (as in dictionaryValue) they chose by hand, whatever is usual for their playlists
 
 // The settings a part can change.
