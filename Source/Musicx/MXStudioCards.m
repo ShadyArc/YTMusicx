@@ -306,4 +306,22 @@ static NSString *SignatureOf(NSArray<YTMUCardRow *> *rows) {
     [sheet showFrom:page];
 }
 
+#pragma mark - A playlist as a card
+
+- (void)keepAsCard {
+    if (self.busy || !self.items.count) return;
+    YTMUCards *cards = [MXDeck shared].cards;
+    YTMUCard *card = [YTMUCard cardOfList:self.playlistTitle asked:self.shown.query songs:[self.items valueForKey:@"track"] among:self.madeAmong];
+    if (!cards || !card) { [MXDream warning]; [MXToast show:@"Sign in to YouTube Music to keep cards" in:self.view]; return; }
+    BOOL there = MXIsKept(cards, card);
+    YTMUCard *kept = [cards keep:card];
+    [cards gave:[self.items valueForKeyPath:@"track.videoId"] for:kept.key];
+    [MXDream success];
+    __weak typeof(self) weakSelf = self;
+    [MXUndoToast show:[NSString stringWithFormat:@"“%@” is on top of your cards now", kept.name] in:self.view above:self.changeBar undo:there ? nil : ^{
+        [cards letGo:kept];
+        [MXToast show:@"Not kept" in:weakSelf.view];
+    }];
+}
+
 @end

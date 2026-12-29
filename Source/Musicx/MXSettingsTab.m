@@ -2,7 +2,9 @@
 #import "MXBackups.h"
 #import "MXBeatStore.h"
 #import "MXChangesPage.h"
+#import "MXDeck.h"
 #import "MXDreamUI.h"
+#import "MXHiddenCards.h"
 #import "MXPrefs.h"
 #import "MXProbe.h"
 #import "MXSmoothChanges.h"
@@ -66,6 +68,9 @@
     __weak typeof(self) weakSelf = self;
     [self head:@"New playlists"];
     [self line:@"music.note.list" title:@"How they start out" note:[YTMUUsual shared].summary tap:^{ [weakSelf open:[MXNewPlaylistsPage new]]; }];
+    YTMUCards *cards = [MXDeck shared].cards;
+    NSUInteger hidden = cards.hidden.count + cards.less.count;
+    if (hidden) [self line:@"eye.slash" title:@"Hidden cards" note:hidden == 1 ? @"1 card of the start screen" : [NSString stringWithFormat:@"%lu cards of the start screen", (unsigned long)hidden] tap:^{ [weakSelf open:[MXHiddenCards new]]; }];
 }
 
 - (void)fillLook {

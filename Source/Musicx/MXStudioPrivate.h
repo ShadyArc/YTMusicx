@@ -119,6 +119,7 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 @property (nonatomic) NSUInteger generation;   // bumped to drop work that's no longer wanted
 @property (nonatomic) CGFloat keyboardLift;
 @property (nonatomic) BOOL busy, loadingLibrary;
+@property (nonatomic, copy) NSArray<YTMUTrack *> *madeAmong; // its songs were picked from only these; nil: from all
 @property (nonatomic, copy) NSString *madeFrom; // "Made from what you play", "From “Road Trip”"; nil: from their words
 @property (nonatomic, strong) YTMUPlaylistEngine *engine;
 @property (nonatomic, strong) dispatch_queue_t engineQueue; // one thing after another
@@ -160,6 +161,7 @@ UILabel *MXStartHead(NSString *text); // over a section of the start screen
 - (void)forgetCards;           // another account, or nobody
 - (void)playCard:(YTMUCard *)card; // nil: Play now
 - (void)stopTurning;
+- (void)keepAsCard; // the playlist shown
 @end
 
 @interface MXStudioViewController (Start)

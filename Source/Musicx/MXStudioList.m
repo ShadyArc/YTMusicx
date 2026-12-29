@@ -810,6 +810,7 @@ static UILabel *Centred(NSString *text, CGFloat size, UIFontWeight weight, UICol
     [sheet add:@"Share the cover" note:nil symbol:@"square.and.arrow.up" then:^{ [weakSelf shareCover]; }];
     if (self.origin) [sheet add:@"Save as a copy" note:@"This one stays in your library as it is there" symbol:@"plus.square.on.square" then:^{ [weakSelf saveCopy]; }];
     [sheet add:@"Make another like this" note:@"The same wishes, all different songs" symbol:@"sparkles" then:^{ [weakSelf makeAnother]; }];
+    [sheet add:@"Keep as a card" note:@"On the start screen, with other songs each time" symbol:@"pin" then:^{ [weakSelf keepAsCard]; }];
     UILabel *head = MXLabel(@"Changes", 16, UIFontWeightBold, MXDream.text);
     head.accessibilityTraits = UIAccessibilityTraitHeader;
     [sheet addView:MXInset(head, 14, 20, 4)];

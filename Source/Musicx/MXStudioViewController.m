@@ -1156,6 +1156,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
             s.cover = cover;
             s.coverVariant = start.list.cover;
             s.understoodBy = model;
+            s.madeAmong = start.among;
             s.madeFrom = start.kind == YTMUStartAgain ? start.list.from : !start || start.kind == YTMUStartMade || start.kind == YTMUStartAnother ? nil : start.kind == YTMUStartPlaylist ? [NSString stringWithFormat:@"From “%@”", start.playlist] : @"Made from what you play";
             s.origin = [start.list copy];
             s.fresh = nil;

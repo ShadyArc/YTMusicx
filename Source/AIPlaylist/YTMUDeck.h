@@ -24,6 +24,9 @@
 
 // A request of theirs as a card; nil name: named after what it asks for. `count`: songs of theirs that surely fit.
 + (YTMUCard *)cardOf:(YTMUVibeQuery *)query name:(NSString *)name songs:(NSUInteger)count;
+// A playlist that's there as a card: what it was asked for, from only `among` when it was picked from those; its songs
+// when nothing was asked for. nil without either.
++ (YTMUCard *)cardOfList:(NSString *)title asked:(YTMUVibeQuery *)query songs:(NSArray<YTMUTrack *> *)songs among:(NSArray<YTMUTrack *> *)among;
 - (YTMUCard *)counted:(NSUInteger)count; // the same with another number of songs, in its note too
 - (YTMUCard *)called:(NSString *)name;   // the same under another name
 - (YTMUCard *)lookingLike:(YTMUCard *)card; // with that one's icon and colour; nil: as it is

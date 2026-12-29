@@ -2,6 +2,7 @@
 #import "YTMUAccountPage.h"
 #import "YTMUAIClient.h"
 #import "YTMUArtistNames.h"
+#import "YTMUCards.h"
 #import "YTMUSongChecks.h"
 #import "YTMUListening.h"
 #import "YTMURequestParts.h"
@@ -308,8 +309,8 @@ static BOOL Asks(NSString *t) {
 - (BOOL)take:(NSString *)piece {
     NSString *t = Bare(Plain(piece));
     if (!t.length) return YES;
-    if (Asks(t)) return [self nowPlaying:t] || [self space:t] || [self state:t] || [self theAI:t] || [self counted:t] || [self listened:t];
-    return [self teach:t] || [self privately:t] || [self choice:t] || [self setting:t] || [self theAI:t] || [self forget:t] || [self counted:t] || [self listened:t] ||
+    if (Asks(t)) return [self cards:t] || [self nowPlaying:t] || [self space:t] || [self state:t] || [self theAI:t] || [self counted:t] || [self listened:t];
+    return [self cards:t] || [self teach:t] || [self privately:t] || [self choice:t] || [self setting:t] || [self theAI:t] || [self forget:t] || [self counted:t] || [self listened:t] ||
            [self allow:t] || [self never:t] || [self lean:t] || [self remember:t] || [self correct:t] || [self play:t] || [self just:t];
 }
 
@@ -322,7 +323,7 @@ static BOOL Asks(NSString *t) {
         @"listen privately until tomorrow morning\nlisten privately for <n> hours\nstop listening privately\nturn off learning\nturn on learning\n"
         @"turn off song changes\nturn on song changes\nmake song changes <short, normal or long>\nalways use a short fade\nmix songs on the beat\ncut silence between songs\ndon't cut the silence between songs\n"
         @"use the song's colour\nuse my picture's colour\nmake Musicx <red, orange, yellow, green, teal, blue, purple or pink>\nlisten to me in <language>\nmake the playlist as soon as I stop talking\ndon't make the playlist when I stop talking\n"
-        @"new playlists should have <n> songs\nnew playlists should have <n>% new songs\nmake my new playlists <public, private or unlisted>\nallow remixes in new playlists\nmake a backup\nbring back my backup\nhow much space does Musicx use\nhide the Musicx button\nshow the Musicx button\npause the analysis\ncontinue the analysis\n"
+        @"new playlists should have <n> songs\nnew playlists should have <n>% new songs\nmake my new playlists <public, private or unlisted>\nallow remixes in new playlists\nhide the <name> card\nbring back the <name> card\nkeep the <name> card on top\nfewer cards like <name>\nmake a backup\nbring back my backup\nhow much space does Musicx use\nhide the Musicx button\nshow the Musicx button\npause the analysis\ncontinue the analysis\n"
         @"use Gemini\nuse Claude\nuse only my phone\nlet Claude take over\nlet Gemini take over\nlet my phone take over\ndon't send my songs to the AI\nsend my songs to the AI\ndon't let the AI name my playlists\nlet the AI name my playlists\n"
         @"forget what I played today\nforget what I played yesterday\nforget the last <n> hours\nforget that I listened to <artist or song>\nforget everything you know about my listening\n"
         @"<song> is <language>\n<song> is sung by a <woman or man>\n<song> came out in <year>\n<song> is <number> bpm\n"
@@ -923,6 +924,96 @@ static BOOL AboutAll(NSString *t) {
     [YTMUAIClient setProvider:to];
     NSString *say = [to isEqualToString:YTMUAIProviderDevice] ? @"Only your phone reads what you ask" : [NSString stringWithFormat:@"%@ reads what you ask", title ?: nameOf(to)];
     return [self did:say on:YTMUAskAI undo:^{ if (model && hadModel) [YTMUAIClient setModel:hadModel]; [YTMUAIClient setProvider:was]; }];
+}
+
+#pragma mark - The cards of the start screen
+
+static NSString *Called(NSArray<YTMUCard *> *cards) {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (YTMUCard *c in cards) [names addObject:[NSString stringWithFormat:@"“%@”", c.name]];
+    return And(names);
+}
+
+// Those with that name; without one, those with these words in theirs.
+static NSArray<YTMUCard *> *CardsNamed(NSString *words, NSArray<YTMUCard *> *among) {
+    NSString *name = Norm(words);
+    NSMutableArray<YTMUCard *> *same = [NSMutableArray array], *with = [NSMutableArray array];
+    for (YTMUCard *c in among) {
+        NSString *its = Norm(c.name);
+        if ([its isEqualToString:name]) [same addObject:c];
+        else if (name.length && [[NSString stringWithFormat:@" %@ ", its] rangeOfString:[NSString stringWithFormat:@" %@ ", name]].location != NSNotFound) [with addObject:c];
+    }
+    return same.count ? same : with;
+}
+
+- (BOOL)cards:(NSString *)t {
+    if (!Matches(t, @"\\bcards?\\b")) return NO;
+    YTMUCards *cards = [self.place personal:[YTMUCards class]];
+    NSArray<YTMUCard *> *hidden = [cards.hidden arrayByAddingObjectsFromArray:cards.less];
+    if (Matches(t, @"\\bhidden\\b|\\bdid\\s+i\\s+hide\\b") && !Matches(t, @"^(?:bring|unhide|restore|show\\s+all|hide|remove|delete)\\b"))
+        return [self say:hidden.count ? [NSString stringWithFormat:@"Hidden: %@. Say “bring back the %@ card” to see one again.", Called(hidden), hidden.firstObject.name] : @"No cards are hidden."];
+    NSString *end = @"\\s+cards?(?:\\s+(?:again|any\\s*more|back|there|on\\s+top|at\\s+the\\s+top|(?:from|on|in)\\s+.+))*$";
+    NSString *(^after)(NSString *) = ^NSString *(NSString *verb) {
+        NSString *name = Group(FirstMatch([NSString stringWithFormat:@"^(?:%@)\\s+(?:me\\s+)?(.+?)%@", verb, end], t), 1, t);
+        return name ? Bare(Without(name, @"^(?:(?:the|my|that|this|your|any)\\s+)+")) : nil;
+    };
+    NSString *no = @"don'?t|do\\s+not|never|stop", *name = nil;
+    // Back again.
+    BOOL again = Matches(t, @"\\bagain$") || !Matches(t, @"^show\\b");
+    if ((name = after(@"bring\\s+back|bring|unhide|show|restore")) && again) {
+        if (!hidden.count) return [self say:@"No cards are hidden."];
+        BOOL all = Matches(name, @"^(?:all|every|everything|hidden)\\b");
+        NSArray<YTMUCard *> *these = all ? hidden : CardsNamed(name, hidden), *less = cards.less;
+        if (!these.count) return [self say:[NSString stringWithFormat:@"No hidden card is called “%@”. Hidden: %@.", name, Called(hidden)]];
+        for (YTMUCard *c in these) [cards bringBack:c];
+        return [self did:[NSString stringWithFormat:@"%@ may be among your cards again", Called(these)] on:YTMUAskSettings undo:^{
+            for (YTMUCard *c in these.reverseObjectEnumerator) if ([less containsObject:c]) [cards lessLike:c]; else [cards hide:c];
+        }];
+    }
+    NSMutableArray<YTMUCard *> *there = [cards.kept mutableCopy] ?: [NSMutableArray array];
+    for (YTMUCardRow *r in cards.rows) for (YTMUCard *c in r.cards) if (![[there valueForKey:@"key"] containsObject:c.key]) [there addObject:c];
+    BOOL (^none)(NSString *) = ^BOOL(NSString *called) { return [self say:[NSString stringWithFormat:@"No card is called “%@”.", called]]; };
+    if ((name = after([NSString stringWithFormat:@"(?:%@)\\s+(?:keep(?:ing)?|pin(?:ning)?)|unpin", no]))) {
+        YTMUCard *c = CardsNamed(name, cards.kept).firstObject;
+        if (!c) return none(name);
+        [cards letGo:c];
+        return [self did:[NSString stringWithFormat:@"“%@” isn't kept on top any more", c.name] on:YTMUAskSettings undo:^{ [cards keep:c]; }];
+    }
+    if ((name = after(@"keep|pin"))) {
+        YTMUCard *c = CardsNamed(name, there).firstObject;
+        if (!c) return none(name);
+        if ([cards.kept containsObject:c]) return [self say:[NSString stringWithFormat:@"“%@” is on top already.", c.name]];
+        [cards keep:c];
+        return [self did:[NSString stringWithFormat:@"“%@” stays on top of your cards", c.name] on:YTMUAskSettings undo:^{ [cards letGo:c]; }];
+    }
+    BOOL fewer = (name = Group(FirstMatch(@"^(?:fewer|less)\\s+(?:cards\\s+)?like\\s+(?:the\\s+|my\\s+)?(.+?)(?:\\s+cards?)?$", t), 1, t) ?: after(@"fewer|less")) != nil;
+    if (!fewer) name = after([NSString stringWithFormat:@"hide|remove|delete|get\\s+rid\\s+of|(?:%@)\\s+show(?:ing)?", no]);
+    if (name) {
+        // "The pop card" is one, "all pop cards" are all with it.
+        BOOL all = !fewer && Matches(name, @"^(?:all|every)\\b");
+        NSArray<YTMUCard *> *these = CardsNamed(Without(name, @"^(?:all|every)(?:\\s+of)?(?:\\s+(?:the|my))?\\s*"), there);
+        if (all && Matches(name, @"^(?:all|every)(?:\\s+of)?(?:\\s+(?:the|my))?$")) return [self say:@"Name the ones to hide, like “hide the techno card”."];
+        if (all) {
+            NSMutableArray<YTMUCard *> *with = [these mutableCopy];
+            NSString *word = Norm(Without(name, @"^(?:all|every)(?:\\s+of)?(?:\\s+(?:the|my))?\\s*"));
+            for (YTMUCard *c in there) if (![with containsObject:c] && [[NSString stringWithFormat:@" %@ ", Norm(c.name)] rangeOfString:[NSString stringWithFormat:@" %@ ", word]].location != NSNotFound) [with addObject:c];
+            these = with;
+        } else if (these.count > 1) these = @[these.firstObject];
+        if (!these.count) return none(name);
+        NSArray<YTMUCard *> *kept = cards.kept;
+        for (YTMUCard *c in these) if (fewer) [cards lessLike:c]; else [cards hide:c];
+        return [self did:[NSString stringWithFormat:fewer ? @"Fewer cards like %@" : these.count == 1 ? @"%@ isn't shown again" : @"%@ aren't shown again", Called(these)] on:YTMUAskSettings undo:^{
+            for (YTMUCard *c in these) if ([kept containsObject:c]) [cards keep:c]; else [cards bringBack:c];
+        }];
+    }
+    if ((name = after(@"play|make|open"))) {
+        YTMUCard *c = CardsNamed(name, there).firstObject;
+        if (!c) return none(name);
+        if (!c.words.length) return [self say:[NSString stringWithFormat:@"Tap ▶ on “%@” on the start screen.", c.name]];
+        self.answer.make = c.words;
+        return YES;
+    }
+    return NO;
 }
 
 #pragma mark - Forgetting

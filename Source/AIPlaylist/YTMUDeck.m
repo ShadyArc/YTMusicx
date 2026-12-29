@@ -89,6 +89,14 @@ static NSString *Songs(NSUInteger count, NSString *note) {
     return c;
 }
 
++ (YTMUCard *)cardOfList:(NSString *)title asked:(YTMUVibeQuery *)query songs:(NSArray<YTMUTrack *> *)songs among:(NSArray<YTMUTrack *> *)among {
+    BOOL asked = query.said.length || query.summary.length;
+    if (!asked && !songs.count) return nil;
+    YTMUCard *c = [self cardOf:query name:title songs:songs.count];
+    if (!asked) return [c from:[YTMUStart these:songs title:c.name]];
+    return among.count ? [c from:[YTMUStart among:among title:c.name asked:query]] : c;
+}
+
 - (YTMUCard *)from:(YTMUStart *)start {
     YTMUCard *c = [self called:self.name];
     c.start = start; c.settings = nil;
