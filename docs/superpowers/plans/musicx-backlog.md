@@ -301,8 +301,12 @@ the list being sorted A–Z. Track first-seen dates and unlikes across refreshes
 words removed ("Official Video/Audio", "Lyrics", "Visualizer", "Remastered"), plus
 YouTube's song/video link (to check). Keep one per playlist: the most played, else
 the audio version. Plays of merged copies add up. Remix, live, acoustic, sped-up,
-slowed, cover and instrumental versions stay separate (remixes: the owner will
-discuss them separately).
+slowed, cover and instrumental versions stay separate, and may be in one list (owner, 2026-12-28).
+What must never happen is the same recording twice. Until then two uploads counted as one only when their titles
+came down to the same name. Now each title is read for the songs, people, film and version it may name
+(`YTMURecording`), so "Song" by its singer, "Singer - Song | Official Music Video | Label" on the label's channel and
+"Film - Song Video | Singer" are one. A label's upload also counts as the singer's ("songs by …", "without …"), and of a
+new song the audio is used, not its video. The same goes for "never play this", a song's fixed details and the picked copy.
 
 **8.10 A why-line per song.** One short line saying why it was picked.
 
@@ -575,6 +579,16 @@ Similar songs next to each other in a playlist would raise that a lot.
      (977 ms) fits that. Now nothing is concluded until the start shows. Tested in the simulated phone
      with starts that take 10 to 600 ms to show; not yet seen on a phone.
    - The test log stopped after 160 lines about song changes, about two hours of listening. Now 1,500.
+   - **A loud song after a quiet ending (owner's report, 2026-12-28; not yet heard on a phone).** In a short fade
+     the next song came in at full volume however quiet the old one was by then. Over all 182 pairs of 14 real
+     songs, as loud as YouTube plays them, loud into loud differs by 3 dB at most, but out of soft endings the next
+     one was 7 to 20 dB louder. Now both are measured (`mx_loud`, ITU-R BS.1770): the old one's last 3 s before the
+     landing and the next one's first 3 s from it, with YouTube's volumes. The next one lands 1 dB above the old one,
+     12 dB below its own volume at most, and rises evenly, 1.5 dB a second, to its own volume on a bar line of its own.
+     A difference under 3 dB is left alone, so 133 of the 182 pairs change as they did. A mix rises by itself. The log tells both
+     levels and the old song's last 20 s, 5 by 5.
+   - **A slow next song (from the same log).** The next song took about 13 s to start, and the old one was cut off
+     8 s early: silence. Now the old one plays to its own end, however long the next one takes.
 4. Similar songs next to each other in playlists.
 
    - **More hidden cases (owner's wish, 2026-12-26; not yet heard on a phone).** 254 endings (14 real, 240 made
@@ -607,8 +621,14 @@ The owner picked all of this, in this order. Each part is pushed when it's done.
    - A song that breaks the mix makes way for one nearly chosen, worth at most 0.15 of score a change.
    - The test log says how many changes of each playlist can likely be mixes.
    - **Shuffle:** the app shuffles its queue itself, on the phone (`YTQueueShuffleController`). What
-     that class can do isn't known, so Musicx leaves it alone. The test log now lists the methods of
-     the queue's classes, once; the next log decides whether a shuffled queue can be ordered safely.
+     that class can do wasn't known, so Musicx leaves it alone. A log from 9.49.2 (2026-12-28) lists it:
+     `YTQueueShuffleController` holds `_shuffledIndices` (a changeable array) and can say which place an
+     entry has in it (`shuffledIndexForQueueItemAtUnshuffledIndex:` and back) or shuffle anew
+     (`localShuffleWithShuffleMode:nowPlayingIndex:completion:`; also by the server). Nothing sets an order of ours,
+     and nothing says who else keeps those places. `YTQueueItemsController` can move one entry
+     (`moveQueueItemAtIndex:toIndex:`) and writes a shuffle back (`performShuffleWritebackWithShuffledIndices:`).
+     Shuffle was off in that log. **Open:** a log with shuffle on, to see which of these the app itself uses; until
+     then a shuffled queue stays as the app shuffled it. The list of methods is out of the test log again.
 3. **Understanding normal talk, shown as chips (built 2026-12-25, not yet seen on a phone).**
    - `YTMUChips` says what a request was read as, one chip for each thing, with what each can be changed
      to. What's changed on a chip is kept apart from the words (`YTMUByHand`), so typing on doesn't lose

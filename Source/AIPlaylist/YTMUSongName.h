@@ -20,4 +20,8 @@ FOUNDATION_EXPORT NSInteger YTMUTitlesMatch(NSString *a, NSString *b, BOOL sameL
 FOUNDATION_EXPORT NSString *YTMUFoldedName(NSString *text);   // lowercase, no accents, letters and digits only
 FOUNDATION_EXPORT NSString *YTMUBareTitle(NSString *title);   // no brackets, "ft. …", "Official Video"
 FOUNDATION_EXPORT NSString *YTMUVersionWords(NSString *text); // the words in it that mean another recording: "live", "remix"
+FOUNDATION_EXPORT NSString *YTMUSpelledTitle(NSString *title); // folded, and the same for "Kaadhal" and "Kadhal"
+FOUNDATION_EXPORT BOOL YTMUSameArtist(NSString *a, NSString *b); // "Mira Sol" and "MiraSolVEVO", "Sol" or "Mira Soll"
+FOUNDATION_EXPORT NSArray<NSString *> *YTMUSplit(NSString *text, NSRegularExpression *at); // what stands between the matches, the empty pieces too
+FOUNDATION_EXPORT NSArray<NSString *> *YTMUPeopleIn(NSString *names); // "Mira Sol, Ana Reyes & Dex ft. Ray": four
 FOUNDATION_EXPORT BOOL YTMULengthsDiffer(double theirs, double mine); // too far apart for one recording: over max(10 s, 8%)

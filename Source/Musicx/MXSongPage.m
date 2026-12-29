@@ -313,7 +313,7 @@ static NSString *SymbolFor(NSString *what) {
             left.spacing = 12;
             MXRow *row = [[MXRow alloc] initWithPicture:left title:copy.title note:[self noteFor:copy listens:[log statsFor:copy.videoId].attended]];
             if (on) row.noteLabel.superview.accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitSelected;
-            row.onTap = ^{ [weakSelf pick:copy]; };
+            row.onTap = ^{ [weakSelf pick:copy among:copies]; };
             MXTap *play = [MXTap new];
             UIImageView *icon = [[UIImageView alloc] initWithImage:MXSymbol(@"play.fill", 16, UIImageSymbolWeightSemibold)];
             icon.contentMode = UIViewContentModeCenter;
@@ -346,8 +346,8 @@ static NSString *SymbolFor(NSString *what) {
     return [parts componentsJoinedByString:@" · "];
 }
 
-- (void)pick:(YTMUTrack *)copy {
-    [[YTMUFeatureStore shared] pick:copy];
+- (void)pick:(YTMUTrack *)copy among:(NSArray<YTMUTrack *> *)copies {
+    [[YTMUFeatureStore shared] pick:copy among:copies];
     [self rebuild];
     MXShelfRefresh();
 }

@@ -24,17 +24,16 @@ static BOOL AlwaysSkipped(YTMUListenStats *s) {
 
 - (NSArray<YTMUSongToDrop *> *)toCleanUp {
     NSMutableArray<YTMUSongToDrop *> *out = [NSMutableArray array];
-    NSMutableDictionary<NSString *, NSNumber *> *first = [NSMutableDictionary dictionary];
+    YTMURecordings *first = [YTMURecordings new];
     for (NSUInteger i = 0; i < self.songs.count; i++) {
         YTMUTrack *t = self.songs[i];
-        NSString *key = [YTMUSongCopies keyForTitle:t.title artist:t.artist];
-        NSNumber *was = (t.videoId.length ? first[t.videoId] : nil) ?: (key.length ? first[key] : nil);
+        YTMURecording *recording = [YTMURecording of:t];
+        NSNumber *was = [first find:recording];
         if (was) {
             [out addObject:[YTMUSongToDrop place:i song:t repeated:YES why:[NSString stringWithFormat:@"The same song as number %ld", (long)was.integerValue + 1]]];
             continue;
         }
-        if (t.videoId.length) first[t.videoId] = @(i);
-        if (key.length) first[key] = @(i);
+        [first add:recording as:@(i)];
         YTMUListenStats *s = [[YTMUListenLog shared] statsFor:t.videoId];
         if (AlwaysSkipped(s))
             [out addObject:[YTMUSongToDrop place:i song:t repeated:NO why:[NSString stringWithFormat:s.full ? @"Skipped %lu times, played to the end %@" : @"Skipped %lu times, never played to the end",

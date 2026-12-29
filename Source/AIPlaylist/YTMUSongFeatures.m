@@ -506,6 +506,8 @@ static double GenreValencePrior(NSArray<NSString *> *genres) {
             BOOL changed = NO;
             if (!f.duration && t.duration) { f.duration = t.duration; changed = YES; }
             if (YTMULanguageNamed(t.title) && !YTMULanguageNamed(f.title)) { f.title = CleanTitle(t.title); changed = YES; }
+            // An upload of a label's, before its song was known: that says whose it is.
+            if (t.otherCopies.count && t.title.length && ![PrimaryArtist(t.artist) isEqualToString:f.artist ?: @""]) { f.title = CleanTitle(t.title); f.artist = PrimaryArtist(t.artist); changed = YES; }
             if (!f.version) { f.version = [YTMUSongCopies versionOf:t.title artist:f.artist]; if (f.version.length) changed = YES; }
             if (changed) @synchronized (self) { self.dirty = YES; }
         }
@@ -561,11 +563,14 @@ static NSString *RecordingOf(YTMUTrack *t) {
 - (void)fix:(NSString *)what of:(YTMUTrack *)song to:(id)value {
     if (!song.videoId.length || !what.length) return;
     [self baseFeaturesFor:@[song]];
+    NSArray<NSString *> *copies = [@[song.videoId] arrayByAddingObjectsFromArray:song.otherCopies ?: @[]];
     NSString *key = RecordingOf(song);
     @synchronized (self) {
+        // What was said of a copy whose title is written quite differently is kept under that one's name.
+        if (!self.fixes[key]) for (NSString *k in self.fixes) if ([[NSSet setWithArray:copies] intersectsSet:[NSSet setWithArray:self.fixes[k][@"ids"]]]) { key = k; break; }
         NSDictionary *entry = self.fixes[key], *fix = YTMUFixesWith(entry[@"fix"], what, value);
         NSMutableOrderedSet<NSString *> *ids = [NSMutableOrderedSet orderedSetWithArray:entry[@"ids"] ?: @[]];
-        [ids addObject:song.videoId];
+        [ids addObjectsFromArray:copies];
         // Its other copies among the songs met: their names are kept cleaned, which gives the same recording.
         if (!entry) for (NSString *vid in self.features) {
             YTMUSongFeatures *f = self.features[vid];
@@ -582,9 +587,11 @@ static NSString *RecordingOf(YTMUTrack *t) {
     if ([what isEqualToString:YTMUFixLanguage]) [self learnArtistLanguages];
 }
 
-- (void)pick:(YTMUTrack *)copy {
+- (void)pick:(YTMUTrack *)copy among:(NSArray<YTMUTrack *> *)copies {
     if (!copy.videoId.length) return;
     @synchronized (self) {
+        // Copies whose titles are written quite differently are kept under different names.
+        for (YTMUTrack *t in copies) if ([self.picks[RecordingOf(t)] isEqualToString:t.videoId]) [self.picks removeObjectForKey:RecordingOf(t)];
         self.picks[RecordingOf(copy)] = copy.videoId;
         [self saveFixes];
     }

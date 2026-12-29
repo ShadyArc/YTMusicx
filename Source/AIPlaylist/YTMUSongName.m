@@ -180,16 +180,52 @@ static BOOL WordsWithin(NSArray<NSString *> *few, NSArray<NSString *> *many) {
     return NO;
 }
 
+// A name's words, read once: the same few are compared again and again.
+@interface YTMUNameWords : NSObject
+@property (nonatomic, copy) NSArray<NSString *> *words;
+@property (nonatomic, copy) NSString *all, *own, *spelled, *digits; // joined; without "VEVO", "Official"…; spelled one way
+@end
+@implementation YTMUNameWords
+@end
+
+static YTMUNameWords *Words(NSString *name) {
+    static NSMutableDictionary<NSString *, YTMUNameWords *> *known; static NSRegularExpression *channel; static dispatch_once_t once;
+    dispatch_once(&once, ^{ known = [NSMutableDictionary dictionary]; channel = Regex(@"(vevo|official|music|topic|channel|tv)+$"); });
+    NSString *key = name ?: @"";
+    @synchronized (known) {
+        YTMUNameWords *w = known[key];
+        if (w) return w;
+        w = [YTMUNameWords new];
+        w.words = WordsIn(key);
+        w.all = [w.words componentsJoinedByString:@""];
+        w.own = Without(w.all, channel, @"");
+        w.spelled = Spelling(YTMUFoldedName(key));
+        w.digits = Digits(key);
+        if (known.count > 8000) [known removeAllObjects];
+        known[key] = w;
+        return w;
+    }
+}
+
 static BOOL SameArtist(NSString *a, NSString *b) {
-    static NSRegularExpression *channel; static dispatch_once_t once;
-    dispatch_once(&once, ^{ channel = Regex(@"(vevo|official|music|topic|channel|tv)+$"); });
-    NSArray<NSString *> *wordsA = WordsIn(a), *wordsB = WordsIn(b);
-    NSString *allA = [wordsA componentsJoinedByString:@""], *allB = [wordsB componentsJoinedByString:@""];
-    if (!allA.length || !allB.length) return NO;
-    if ([allA isEqualToString:allB] || WordsWithin(wordsA, wordsB) || WordsWithin(wordsB, wordsA)) return YES;
-    // "MiraSolVEVO", "SidMahan" in "Sid Mahan & Band"
-    if ([Without(allA, channel, @"") isEqualToString:Without(allB, channel, @"")]) return YES;
-    return MIN(allA.length, allB.length) >= 6 && ([allA containsString:allB] || [allB containsString:allA]);
+    YTMUNameWords *x = Words(a), *y = Words(b);
+    if (!x.all.length || !y.all.length) return NO;
+    if ([x.all isEqualToString:y.all] || WordsWithin(x.words, y.words) || WordsWithin(y.words, x.words)) return YES;
+    if ([x.own isEqualToString:y.own]) return YES; // "MiraSolVEVO"
+    return MIN(x.all.length, y.all.length) >= 6 && ([x.all containsString:y.all] || [y.all containsString:x.all]); // "SidMahan" in "Sid Mahan & Band"
+}
+
+BOOL YTMUSameArtist(NSString *a, NSString *b) {
+    YTMUNameWords *x = Words(a), *y = Words(b);
+    if (x.digits.length && y.digits.length && ![x.digits isEqualToString:y.digits]) return NO;
+    if (SameArtist(a, b)) return YES;
+    NSUInteger most = MIN(x.spelled.length, y.spelled.length) / 6;
+    return most && LettersApart(x.spelled, y.spelled, most) <= most;
+}
+
+NSString *YTMUSpelledTitle(NSString *title) {
+    NSString *key = Key(title);
+    return key.length < 5 ? key : Spelling(key); // "Bad" isn't "Bat"
 }
 
 #pragma mark -
@@ -210,12 +246,29 @@ static NSArray<NSString *> *Pieces(NSString *text, NSArray<NSString *> *between)
     return out;
 }
 
-static NSArray<NSString *> *People(NSString *text) { return Pieces(text, @[@", ", @" & ", @" feat. ", @" ft. ", @" feat ", @" ft ", @" and ", @" x ", @" • ", @" / "]); }
+NSArray<NSString *> *YTMUSplit(NSString *text, NSRegularExpression *at) {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    NSUInteger from = 0;
+    for (NSTextCheckingResult *m in [at matchesInString:text ?: @"" options:0 range:NSMakeRange(0, text.length)]) {
+        [out addObject:[text substringWithRange:NSMakeRange(from, m.range.location - from)]];
+        from = NSMaxRange(m.range);
+    }
+    [out addObject:[text ?: @"" substringFromIndex:from]];
+    return out;
+}
+
+NSArray<NSString *> *YTMUPeopleIn(NSString *text) {
+    static NSRegularExpression *between; static dispatch_once_t once;
+    dispatch_once(&once, ^{ between = Regex(@", | (?:[&x•/]|feat\\.?|ft\\.?|and|vs\\.?|with)(?= )"); });
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSString *p in YTMUSplit(text, between)) if (Trimmed(p).length) [out addObject:Trimmed(p)];
+    return out;
+}
 
 + (NSArray<YTMUSongName *> *)namesOfTitle:(NSString *)title artist:(NSString *)artist credited:(NSString *)credited {
     NSMutableOrderedSet<NSString *> *artists = [NSMutableOrderedSet orderedSet];
     if (artist.length) [artists addObject:artist];
-    [artists addObjectsFromArray:People([credited componentsSeparatedByString:@" · "].firstObject)];
+    [artists addObjectsFromArray:YTMUPeopleIn([credited componentsSeparatedByString:@" · "].firstObject)];
     NSMutableArray<YTMUSongName *> *names = [NSMutableArray arrayWithObject:[self title:title ?: @"" artists:artists.array split:NO]];
     NSArray<NSString *> *parts = Pieces(title, @[@" - ", @" – ", @" — ", @" | ", @" || ", @" // "]);
     BOOL alone = parts.count < 2; // then a looser mark may stand between them
@@ -228,7 +281,7 @@ static NSArray<NSString *> *People(NSString *text) { return Pieces(text, @[@", "
         NSUInteger at = n.unsignedIntegerValue;
         if (at >= parts.count || !YTMUFoldedName(YTMUBareTitle(parts[at])).length) continue;
         NSMutableOrderedSet<NSString *> *who = [NSMutableOrderedSet orderedSet];
-        for (NSUInteger i = 0; i < parts.count; i++) if (i != at) { [who addObject:parts[i]]; [who addObjectsFromArray:People(parts[i])]; }
+        for (NSUInteger i = 0; i < parts.count; i++) if (i != at) { [who addObject:parts[i]]; [who addObjectsFromArray:YTMUPeopleIn(parts[i])]; }
         // The channel's own artist, unless it's "Film - Song": then the film isn't their song.
         if (!alone && (at || !dashed)) [who addObjectsFromArray:artists.array];
         [names addObject:[self title:parts[at] artists:who.array split:YES]];

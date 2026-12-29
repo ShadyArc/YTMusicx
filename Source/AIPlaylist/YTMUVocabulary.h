@@ -28,6 +28,7 @@
 // The same for styles.
 + (NSArray<YTMUStyle *> *)stylesAskedIn:(NSString *)text rest:(NSString **)rest;
 + (YTMUStyle *)styleNamed:(NSString *)name;
+@property (class, nonatomic, readonly) NSArray<YTMUStyle *> *styles;
 
 // Names people type for languages -> ISO 639-1 code, and code -> name.
 + (NSDictionary<NSString *, NSString *> *)languages;

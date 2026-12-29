@@ -284,6 +284,8 @@ static NSString *const kNotGenres =
     return out;
 }
 
++ (NSArray<YTMUStyle *> *)styles { return Styles(); }
+
 + (YTMUStyle *)styleNamed:(NSString *)name {
     for (YTMUStyle *s in Styles()) if ([s.name isEqualToString:name]) return s;
     return nil;

@@ -162,11 +162,18 @@ static BOOL SameGenre(NSString *a, NSString *b) {
     @synchronized (self) { return [self.rules copy]; }
 }
 
+// The recording a song that's never to be played is; its artist is in the name it was saved under.
+static YTMURecording *RecordingOf(YTMUNever *song) {
+    YTMUTrack *t = [YTMUTrack new];
+    t.videoId = song.videoId; t.title = song.name;
+    t.artist = [song.recording componentsSeparatedByString:@"|"].firstObject;
+    return [YTMURecording of:t];
+}
+
 - (YTMUNever *)neverFor:(YTMUTrack *)song {
-    NSString *recording = [YTMUSongCopies keyForTitle:song.title artist:song.artist];
+    YTMURecording *asked = [YTMURecording of:song];
     @synchronized (self) {
-        for (YTMUNever *r in self.rules)
-            if (r.kind == YTMUNeverSong && ([r.videoId isEqualToString:song.videoId] || (recording.length && [r.recording isEqualToString:recording]))) return r;
+        for (YTMUNever *r in self.rules) if (r.kind == YTMUNeverSong && [RecordingOf(r) isSameAs:asked]) return r;
     }
     return nil;
 }
@@ -303,13 +310,9 @@ static BOOL AsksTerm(YTMUVibeQuery *q, NSString *term) {
     return q;
 }
 
-- (NSSet<NSString *> *)songsLeftOut:(NSString *)prompt {
-    NSMutableSet *out = [NSMutableSet set];
-    for (YTMUNever *r in self.never) {
-        if (r.kind != YTMUNeverSong || Said(r.name, Norm(prompt))) continue;
-        [out addObject:r.videoId];
-        if (r.recording.length) [out addObject:r.recording];
-    }
+- (YTMURecordings *)songsLeftOut:(NSString *)prompt {
+    YTMURecordings *out = [YTMURecordings new];
+    for (YTMUNever *r in self.never) if (r.kind == YTMUNeverSong && !Said(r.name, Norm(prompt))) [out add:RecordingOf(r) as:r];
     return out;
 }
 

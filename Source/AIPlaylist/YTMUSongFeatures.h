@@ -153,10 +153,10 @@ typedef void (*YTMUTimingNote)(NSString *line);
 - (void)save;
 
 // They say this is right about the song (YTMUSongFixes.h), and about every copy of its recording.
-// Saved at once. nil takes it back: what was looked up or heard counts again.
+// Saved at once, for all its copies. nil takes it back: what was looked up or heard counts again.
 - (void)fix:(NSString *)what of:(YTMUTrack *)song to:(id)value;
 // The copy of a recording (the song, its video…) they want in playlists.
-- (void)pick:(YTMUTrack *)copy;
+- (void)pick:(YTMUTrack *)copy among:(NSArray<YTMUTrack *> *)copies;
 - (BOOL)isPicked:(YTMUTrack *)copy;
 
 // Text embedding helpers (on-device sentence embedding, English model).

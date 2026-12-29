@@ -10,6 +10,8 @@
 
 typedef NS_ENUM(NSInteger, YTMULeaning) { YTMULeaningNever = -2, YTMULeaningLess = -1, YTMULeaningNormal = 0, YTMULeaningMore = 1 };
 
+@class YTMURecordings;
+
 // One thing about their listening. Keys: "g:Hip-Hop/Rap" a genre, "l:ta" a language, "f:calm" a feel,
 // "a:mira sol" an artist.
 @interface YTMUTasteFact : NSObject
@@ -69,7 +71,7 @@ typedef NS_ENUM(NSInteger, YTMUNeverKind) { YTMUNeverArtist, YTMUNeverSong, YTMU
 // What `read` rules out, added to `q`, but for what was asked for by name. Also for the rules they set (YTMURules).
 + (void)rule:(YTMUVibeQuery *)read outOf:(YTMUVibeQuery *)q asked:(YTMUVibeQuery *)query;
 + (NSArray<NSString *> *)checkable:(NSArray<NSString *> *)terms;     // without those that are only a piece of a sentence
-- (NSSet<NSString *> *)songsLeftOut:(NSString *)prompt;             // ids and recordings (YTMUSongCopies)
+- (YTMURecordings *)songsLeftOut:(NSString *)prompt;                 // each recording as its YTMUNever
 - (NSSet<NSString *> *)artistsAt:(YTMULeaning)leaning;              // normalized names
 - (YTMUTasteLean *)leanFor:(YTMUVibeQuery *)query in:(YTMUDayPart)part;
 // Worked out from the listening so far; kept until there's more of it.
