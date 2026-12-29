@@ -87,6 +87,8 @@ static BOOL EachIn(NSMutableString *t, NSInteger *most, NSInteger *least) {
 
 #pragma mark - Shares
 
+static const NSUInteger kMostShares = 8; // read from one request
+
 // "tamil songs", "of it tamil", "should be english" -> "tamil", "english".
 static NSString *Side(NSString *s) {
     NSString *p = Squash(s);
@@ -129,14 +131,24 @@ static NSArray<YTMURequestPart *> *SharesIn(NSMutableString *t, YTMUPhraseSays (
     NSTextCheckingResult *m;
     NSArray *found;
 
-    // "half X half Y", "70% X 30% Y", "a third X, a third Y, a third Z", "80% X and the rest Y"
-    NSString *three = [NSString stringWithFormat:@"\\b%@\\s+(.+?)%@\\b%@\\s+(.+?)%@\\b%@\\s+(.+?)%@", part, next, part, next, part, kStop];
-    if ((m = FirstMatch(three, t)) && (found = checked(m, @[Part(Side(Group(m, 2, t)), amount(Group(m, 1, t))), Part(Side(Group(m, 4, t)), amount(Group(m, 3, t))),
-                                                            Part(Side(Group(m, 6, t)), amount(Group(m, 5, t)))]))) return found;
-    NSString *two = [NSString stringWithFormat:@"\\b%@\\s+(.+?)%@\\b(?:%@|(?:the\\s+)?rest)\\s+(.+?)%@", part, next, part, kStop];
-    if ((m = FirstMatch(two, t))) {
-        double a = amount(Group(m, 1, t)), b = Group(m, 3, t) ? amount(Group(m, 3, t)) : 1 - a;
-        if ((found = checked(m, @[Part(Side(Group(m, 2, t)), a), Part(Side(Group(m, 4, t)), b)]))) return found;
+    // "half X half Y", "70% X 30% Y", "a quarter W, a quarter X, a quarter Y, a quarter Z", "80% X and the rest Y"
+    NSString *rest = [NSString stringWithFormat:@"(?:%@|(?:the\\s+)?rest)", part];
+    for (NSUInteger n = MIN(kMostShares, AllMatches([@"\\b" stringByAppendingString:rest], t).count); n >= 2; n--) {
+        NSMutableString *all = [NSMutableString stringWithString:@"\\b"];
+        for (NSUInteger i = 0; i < n; i++) {
+            if (i) [all appendFormat:@"%@\\b", next];
+            [all appendFormat:@"%@\\s+(.+?)", i + 1 < n ? part : rest];
+        }
+        if (!(m = FirstMatch([all stringByAppendingString:kStop], t))) continue;
+        NSMutableArray<YTMURequestPart *> *parts = [NSMutableArray array];
+        double left = 1;
+        for (NSUInteger i = 0; i < n; i++) {
+            NSString *said = Group(m, 2 * i + 1, t);
+            double share = said ? amount(said) : left;
+            left -= share;
+            [parts addObject:Part(Side(Group(m, 2 * i + 2, t)), share)];
+        }
+        if ((found = checked(m, parts))) return found;
     }
     // "60/40 X and Y"
     m = FirstMatch([NSString stringWithFormat:@"\\b(\\d{2})\\s*[/:-]\\s*(\\d{2})\\s+(?:split\\s+|mix\\s+)?(?:of\\s+|between\\s+)?(.+?)\\s*(?:\\band\\b|&|/|,)\\s*(.+?)%@", kStop], t);

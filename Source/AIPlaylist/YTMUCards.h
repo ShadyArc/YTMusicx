@@ -1,0 +1,33 @@
+#import <Foundation/Foundation.h>
+#import "YTMUAccount.h"
+#import "YTMUDeck.h"
+
+// The start screen's cards of one account (cards.json): the last ones worked out, so they're there at
+// once, and what was said about them: kept, renamed, never shown again, fewer like it.
+@interface YTMUCards : NSObject <YTMUPersonal>
++ (instancetype)shared; // of the account signed in
+
+@property (nonatomic, copy, readonly) NSArray<YTMUCardRow *> *rows; // those they kept first; nil before the first time
+// Worth working out again: `state`, all that they come from in a few words, is another one, or the day or its part is.
+- (BOOL)isDue:(NSString *)state at:(NSTimeInterval)now;
+// `make` gets what was said about cards (hidden, less, taps, showings, before) and gives the rows; `fits` counts
+// for those they kept. Takes a while: not on the main thread.
+- (void)workOut:(NSString *)state at:(NSTimeInterval)now from:(NSArray<YTMUCardRow *> *(^)(YTMUDeckFacts *said))make fits:(YTMUFitting *(^)(YTMUVibeQuery *query))fits;
+- (void)newOnes:(NSTimeInterval)now; // the next time: others than those there now
+
+@property (nonatomic, copy, readonly) NSArray<YTMUCard *> *kept; // the last one first
+- (YTMUCard *)keep:(YTMUCard *)card;                // as it is among them; one with the same key makes way
+- (void)letGo:(YTMUCard *)card;
+- (YTMUCard *)rename:(YTMUCard *)card to:(NSString *)name; // which keeps it
+- (YTMUCard *)change:(YTMUCard *)card to:(YTMUVibeQuery *)query songs:(NSUInteger)count; // in its place, under its name
+
+@property (nonatomic, copy, readonly) NSArray<YTMUCard *> *hidden, *less; // the last one first
+- (void)hide:(YTMUCard *)card;     // never shown again
+- (void)lessLike:(YTMUCard *)card; // gone for now, and fewer of its kind
+- (void)bringBack:(YTMUCard *)card;
+- (void)bringAllBack;
+
+// What they do with cards moves them up or down. Not kept while they listen privately, or when Musicx isn't to learn.
+- (void)tapped:(YTMUCard *)card;
+- (void)shown:(NSArray<YTMUCard *> *)cards;
+@end

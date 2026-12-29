@@ -36,6 +36,10 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 @property (nonatomic, copy, readonly) YTMUVibeQuery *(^reads)(NSUInteger sources, BOOL *usedAI);
 @property (nonatomic) BOOL asks; // once it's there they say what to change
 
+// To keep one: certain songs, the forgotten ones, or songs like an artist's. nil for the others.
+- (NSDictionary *)dictionaryValue;
++ (YTMUStart *)startWithDictionary:(NSDictionary *)dict; // nil when it isn't one
+
 // The tiles of the Listening page: only those with enough songs to make a playlist of.
 + (NSArray<YTMUStart *> *)startsFrom:(YTMUListening *)listening library:(NSArray<YTMUTrack *> *)library now:(NSTimeInterval)now;
 + (YTMUStart *)repeatOf:(NSArray<YTMUTrack *> *)songs; // nil when there are too few

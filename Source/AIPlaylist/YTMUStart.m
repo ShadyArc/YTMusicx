@@ -194,6 +194,33 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
     return [text stringByReplacingCharactersInRange:at withString:like];
 }
 
+- (NSDictionary *)dictionaryValue {
+    NSString *kind = self.kind == YTMUStartForgotten ? @"forgotten" : self.kind == YTMUStartAlike ? @"alike" : self.songs && self.act == YTMUFromOpen && self.kind < YTMUStartPlaylist ? @"these" : nil;
+    if (!kind) return nil;
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObject:kind forKey:@"kind"];
+    d[@"name"] = self.name; d[@"note"] = self.note; d[@"title"] = self.title;
+    if (self.kind == YTMUStartAlike) d[@"artist"] = self.artists.firstObject;
+    if (self.songs) d[@"songs"] = [self.songs valueForKey:@"dictionaryValue"];
+    return d;
+}
+
++ (YTMUStart *)startWithDictionary:(NSDictionary *)d {
+    if (![d isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *(^text)(NSString *) = ^NSString *(NSString *key) { return [d[key] isKindOfClass:[NSString class]] && [d[key] length] ? d[key] : nil; };
+    NSString *kind = text(@"kind");
+    if ([kind isEqualToString:@"alike"]) return text(@"artist") ? [self alike:text(@"artist")] : nil;
+    if ([kind isEqualToString:@"forgotten"]) return [self kind:YTMUStartForgotten name:text(@"name") note:text(@"note") title:text(@"title")];
+    if (![kind isEqualToString:@"these"] || ![d[@"songs"] isKindOfClass:[NSArray class]]) return nil;
+    NSMutableArray<YTMUTrack *> *songs = [NSMutableArray array];
+    for (NSDictionary *s in d[@"songs"]) {
+        if (![s isKindOfClass:[NSDictionary class]]) continue;
+        BOOL ok = [s[@"videoId"] isKindOfClass:[NSString class]] && [s[@"videoId"] length];
+        for (NSString *k in @[@"title", @"artist", @"source"]) if (s[k] && ![s[k] isKindOfClass:[NSString class]]) ok = NO;
+        if (ok && [s[@"plays"] isKindOfClass:[NSNumber class]]) [songs addObject:[YTMUTrack trackWithDictionary:s]];
+    }
+    return [self these:songs title:text(@"title")];
+}
+
 - (YTMUVibeQuery *)query {
     if (self.asked && !self.likeThem) return [self.asked copy];
     YTMUVibeQuery *q = [YTMUVibeQuery defaultQuery];
