@@ -26,7 +26,7 @@ static const GenreRow kGenres[] = {
     {"phonk", "", "rap|hip hop|hip-hop|dance|electro", "phonk", "/ trap|crunk|screw|gangsta|miami bass|horrorcore|g-funk|cloud rap|bass music"},
     {"drill", "", "rap|hip hop|hip-hop", "drill", "/ trap|grime|gangsta|thug rap|hardcore hip-hop|horrorcore"},
     {"trap", "", "rap|hip hop|hip-hop", "/ trap", "cloud rap|gangsta|crunk|thug rap|pop rap|grime|bounce|horrorcore"},
-    {"rap", "", "", "^hip hop /|grime|/ hip hop$", "trip hop|hip-house"},
+    {"rap", "", "", "^hip hop / (?!rnb/swing|trip hop)|grime|/ hip hop$", "rnb/swing|trip hop|hip-house"},
     {"rock", "", "alternative", "^rock / (?!acoustic|lounge|lo-fi)", "rock"},
     {"grunge", "", "alternative|rock", "grunge", "alternative rock|hard rock|/ punk|stoner"},
     {"metal", "", "rock", "metal|deathcore|thrash|grindcore|goregrind|pornogrind|noisecore", "hard rock|hardcore|stoner|rock / industrial"},

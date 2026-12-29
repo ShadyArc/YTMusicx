@@ -86,7 +86,7 @@ static const NSUInteger kHandful = 6;
 
 - (YTMUStart *)start {
     if (_card && !_picker.changed) return [_deck startOf:_card];
-    YTMUStart *start = [_picker startNamed:_card.name];
+    YTMUStart *start = [_picker startNamed:_card.name fitting:_counting ? nil : _fitting];
     start.card = [self now].key; // other songs each time
     return start;
 }

@@ -3,6 +3,7 @@
 #import "YTMUGenreEvidence.h"
 #import "YTMUPlaylistEngine.h"
 #import "YTMUSongChecks.h"
+#import "YTMUSongCopies.h"
 #import "YTMUSongFixes.h"
 #import "YTMUSongLanguage.h"
 #import "YTMUTaste.h"
@@ -348,6 +349,7 @@ static NSString *DecadeName(NSInteger decade) { return decade < 2000 ? [NSString
 @property (nonatomic, copy) NSArray<YTMUDeckTheme *> *styles;
 @property (nonatomic, strong) NSMutableArray<NSSet<NSString *> *> *taken; // songs of the cards so far
 @property (nonatomic, strong) NSMutableSet<NSString *> *names, *keys;
+@property (nonatomic, strong) YTMURecordings *playable;          // see mayPlay:
 @property (nonatomic) double all;
 @property (nonatomic) NSUInteger least; // songs of a kind, for it to be one of theirs
 @end
@@ -385,6 +387,19 @@ static NSString *DecadeName(NSInteger decade) { return decade < 2000 ? [NSString
     }
     add(@"doing", @"What are you doing?", [d doing]);
     return rows;
+}
+
+// Whether a list would have it at all: nothing about it is set to Never, by its artist or its kind too, no
+// rule of theirs is against it, and it isn't resting after a skip. The engine's word, so the cards count right.
+- (BOOL)mayPlay:(YTMUTrack *)song {
+    if (!self.playable) {
+        YTMUVibeQuery *any = [YTMUVibeQuery defaultQuery];
+        any.prompt = any.vibeText = @"";
+        any.perArtist = YTMUMostSongs; // how many by one artist is for lists that are picked
+        YTMUFitting *f = self.fits(any);
+        self.playable = [YTMURecordings with:[f.sure ?: @[] arrayByAddingObjectsFromArray:f.unheard ?: @[]]];
+    }
+    return [self.playable find:[YTMURecording of:song]] != nil;
 }
 
 #pragma mark What they have
@@ -645,7 +660,7 @@ static BOOL AsOneOf(NSArray<NSSet<NSString *> *> *others, NSSet<NSString *> *ids
         NSMutableIndexSet *at = [NSMutableIndexSet indexSet];
         for (YTMUTrack *t in [self.facts.listening songsMostlyIn:part limit:50]) {
             YTMUShelfSong *s = [self.facts.shelf songFor:t.videoId];
-            if (!s || [self.facts.taste neverFor:s.track]) continue;
+            if (!s || ![self mayPlay:s.track]) continue;
             [songs addObject:s.track]; [at addIndex:place[s.track.videoId].unsignedIntegerValue];
         }
         if (songs.count < kLeast) continue;
@@ -796,12 +811,11 @@ static BOOL AsOneOf(NSArray<NSSet<NSString *> *> *others, NSSet<NSString *> *ids
 
 - (NSArray<YTMUCard *> *)lookingBack {
     NSMutableArray<YTMUCard *> *cards = [NSMutableArray array];
-    YTMUTaste *taste = self.facts.taste;
     NSArray<YTMUTrack *> *(^theirs)(NSArray<YTMUTrack *> *) = ^NSArray *(NSArray<YTMUTrack *> *songs) { // as they have them, without those never to be played
         NSMutableArray *out = [NSMutableArray array];
         for (YTMUTrack *t in songs) {
             YTMUTrack *own = [self.facts.shelf songFor:t.videoId].track;
-            if (own && ![out containsObject:own] && ![taste neverFor:own]) [out addObject:own];
+            if (own && ![out containsObject:own] && [self mayPlay:own]) [out addObject:own];
         }
         return out;
     };
@@ -883,7 +897,7 @@ static BOOL AsOneOf(NSArray<NSSet<NSString *> *> *others, NSSet<NSString *> *ids
     const double *w = self.weights.bytes;
     [self.songs enumerateObjectsUsingBlock:^(YTMUShelfSong *s, NSUInteger i, BOOL *stop) {
         NSString *by = [s.track.artist componentsSeparatedByString:@" · "].firstObject;
-        if (!by.length || w[i] <= 0 || [self.facts.taste neverFor:s.track]) return;
+        if (!by.length || w[i] <= 0 || ![self mayPlay:s.track]) return;
         plays[by] = @(plays[by].doubleValue + w[i]); songs[by] = @(songs[by].intValue + 1);
     }];
     NSArray<NSString *> *artists = [plays.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {

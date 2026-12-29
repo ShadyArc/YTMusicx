@@ -47,6 +47,7 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 + (YTMUStart *)these:(NSArray<YTMUTrack *> *)songs title:(NSString *)title; // however few; nil without any
 + (YTMUStart *)played:(NSArray<YTMUTrack *> *)songs title:(NSString *)title asked:(YTMUVibeQuery *)query; // these, in the order they're playing in; query nil: nothing was asked for
 @property (nonatomic, readonly) BOOL inOrder;
+@property (nonatomic) BOOL sure; // only songs that surely fit, however few: nothing that only comes close to fill it up
 @property (nonatomic, copy) NSString *card; // the card it comes from (YTMUCard's key): other songs than the last times
 + (YTMUStart *)among:(NSArray<YTMUTrack *> *)songs title:(NSString *)title asked:(YTMUVibeQuery *)query; // picked for the request, from only these
 + (YTMUStart *)bestOf:(NSString *)artist;

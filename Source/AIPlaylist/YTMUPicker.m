@@ -1293,13 +1293,19 @@ static YTMUPick *Listed(NSString *kind, NSString *text, NSArray<NSString *> *on,
 
 - (NSString *)nameFor:(NSString *)name { return Squash(name ?: @"").length ? Squash(name) : self.says ?: @"My mix"; }
 
-- (YTMUStart *)startNamed:(NSString *)name {
+- (YTMUStart *)startNamed:(NSString *)name { return [self startNamed:name fitting:nil]; }
+
+- (YTMUStart *)startNamed:(NSString *)name fitting:(YTMUFitting *)f {
     YTMUVibeQuery *q = [self.query copy];
-    if (self.songs) return self.changed ? [YTMUStart among:self.songs title:[self nameFor:name] asked:q] : [YTMUStart these:self.songs title:[self nameFor:name]];
-    return [YTMUStart made:[self nameFor:name] reads:^YTMUVibeQuery *(NSUInteger sources, BOOL *usedAI) {
+    if (self.songs && !self.changed) return [YTMUStart these:self.songs title:[self nameFor:name]];
+    BOOL short_ = f.most && [self isShort:f];
+    if (short_) { q.count = f.most; q.countSaid = YES; q.minutes = 0; }
+    YTMUStart *s = self.songs ? [YTMUStart among:self.songs title:[self nameFor:name] asked:q] : [YTMUStart made:[self nameFor:name] reads:^YTMUVibeQuery *(NSUInteger sources, BOOL *usedAI) {
         if (usedAI) *usedAI = NO;
         return [q copy];
     }];
+    s.sure = short_;
+    return s;
 }
 
 - (YTMUCard *)cardNamed:(NSString *)name songs:(NSUInteger)count {

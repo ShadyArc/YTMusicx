@@ -233,13 +233,13 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
 }
 
 // A list being picked.
-@interface YTMUPick : NSObject
+@interface YTMUPicked : NSObject
 @property (nonatomic, strong) NSArray<NSMutableArray<YTMUPlaylistItem *> *> *songs; // for each part
 @property (nonatomic, strong) NSMutableSet<NSString *> *ids;
 @property (nonatomic, strong) NSCountedSet<NSString *> *byArtist;
 @property (nonatomic) NSUInteger asked; // songs the whole list is to have
 @end
-@implementation YTMUPick
+@implementation YTMUPicked
 - (NSUInteger)count {
     NSUInteger n = 0;
     for (NSArray *part in self.songs) n += part.count;
@@ -346,6 +346,7 @@ static const YTMUResult *ResultIn(YTMUListPart *part, YTMUPlaylistItem *it) {
 @property (nonatomic, readwrite) BOOL changed;
 @property (atomic) BOOL cancelled;
 @property (nonatomic) BOOL atOnce;                 // to play now: only what surely fits, and not what was just heard
+@property (nonatomic) BOOL surely;                 // only what surely fits, however few (YTMUStart sure)
 @property (nonatomic) BOOL nowCounts;              // the time of day it is counts as if it was asked for
 @property (nonatomic) BOOL sparing;                // more can still be looked for: not many by one artist yet, though the list is short
 @property (nonatomic, strong) YTMUPlaylistEngine *counter; // says what fits and what to play at once: the same songs, a list of its own
@@ -2256,7 +2257,13 @@ static BOOL SoundsClassic(NSString *prompt) {
     self.basisRecordings = nil;
     BOOL again = start.kind == YTMUStartAgain, another = start.kind == YTMUStartAnother;
     self.only = start.among;
-    if (!start.playlist && !again && !another) return start.songs && start.inOrder ? [self as:start.songs for:query progress:progress] : start.songs ? [self listOf:start.songs for:query progress:progress] : [self buildFor:query progress:progress];
+    if (!start.playlist && !again && !another) {
+        if (start.songs) return start.inOrder ? [self as:start.songs for:query progress:progress] : [self listOf:start.songs for:query progress:progress];
+        self.surely = start.sure;
+        NSArray *made = [self buildFor:query progress:progress];
+        self.surely = NO; // what's changed in it afterwards may come close
+        return made;
+    }
     YTMULibrary *library = [YTMULibrary shared];
     [library beginForegroundWork];
     NSArray<YTMUPlaylistItem *> *out = nil;
@@ -2467,11 +2474,11 @@ static BOOL Doubtful(NSString *off) {
     return lacking;
 }
 
-- (BOOL)pick:(YTMUPick *)pick has:(YTMUPlaylistItem *)it {
+- (BOOL)pick:(YTMUPicked *)pick has:(YTMUPlaylistItem *)it {
     return [pick.ids containsObject:it.track.videoId ?: @""];
 }
 
-- (void)add:(YTMUPlaylistItem *)it to:(YTMUPick *)pick part:(YTMUListPart *)part {
+- (void)add:(YTMUPlaylistItem *)it to:(YTMUPicked *)pick part:(YTMUListPart *)part {
     [self take:it as:part];
     it.part = part.number;
     [pick.songs[part.number] addObject:it];
@@ -2480,7 +2487,7 @@ static BOOL Doubtful(NSString *off) {
     if (a.length) [pick.byArtist addObject:a];
 }
 
-- (void)remove:(YTMUPlaylistItem *)it from:(YTMUPick *)pick {
+- (void)remove:(YTMUPlaylistItem *)it from:(YTMUPicked *)pick {
     [pick.songs[it.part] removeObjectIdenticalTo:it];
     [pick.ids removeObject:it.track.videoId ?: @""];
     NSString *a = [self artistKeyOf:it];
@@ -2490,7 +2497,7 @@ static BOOL Doubtful(NSString *off) {
 // The songs for the list, each part with its own share of it, those with the least to choose from
 // first. `kept` stay in, in the part they fit best, while there's room.
 - (NSArray<YTMUPlaylistItem *> *)pickKeeping:(NSArray<YTMUPlaylistItem *> *)kept {
-    YTMUPick *pick = [YTMUPick new];
+    YTMUPicked *pick = [YTMUPicked new];
     NSMutableArray *songs = [NSMutableArray array];
     for (NSUInteger i = 0; i < self.parts.count; i++) [songs addObject:[NSMutableArray array]];
     pick.songs = songs; pick.ids = [NSMutableSet set]; pick.byArtist = [NSCountedSet set]; pick.asked = [self wantedSongs];
@@ -2547,7 +2554,7 @@ typedef struct { YTMUFit fit; NSUInteger most; } YTMUStep;
 // artist, then what's close to what was asked, then as many by one artist as it takes, and only last what's
 // somewhat off. With Everywhere,
 // keeps the share of new finds while both kinds last.
-- (void)fill:(YTMUListPart *)part in:(YTMUPick *)pick {
+- (void)fill:(YTMUListPart *)part in:(YTMUPicked *)pick {
     [self enter:part];
     [self settle:[pick all]];
     YTMUVibeQuery *q = self.asked;
@@ -2595,10 +2602,11 @@ typedef struct { YTMUFit fit; NSUInteger most; } YTMUStep;
     for (YTMUPlaylistItem *it in mine) if ([last containsObject:it.track.videoId ?: @""]) { again++; if ([earlier containsObject:it.track.videoId ?: @""]) always++; }
     // A share asked for goes before a perfect fit, not before one that's off.
     int rounds = asked ? 2 : 1;
-    for (int round = 0; round < rounds; round++) for (int turn = fresh ? -1 : 0; turn < count && mine.count < songs; turn++) {
-        int s = MAX(0, turn);
+    for (int round = 0; round < rounds; round++) for (int turn = 0; turn < (fresh ? 2 * count : count) && mine.count < songs; turn++) {
+        int s = fresh ? turn / 2 : turn;
+        BOOL others = fresh && turn % 2 == 0; // each step first without them: with few artists it's a later one that fills the list
         if (AllThatFit(q) && steps[s].fit > YTMUFitUnchecked) continue; // every one that fits, and none that doesn't
-        if (self.atOnce && steps[s].fit > YTMUFitYes) steps[s].fit = YTMUFitYes; // only what surely fits
+        if ((self.atOnce || self.surely) && steps[s].fit > YTMUFitYes) steps[s].fit = YTMUFitYes; // only what surely fits
         for (int pass = asked ? round : 0; pass < (asked ? round + 1 : 2) && mine.count < songs; pass++) {
             if (asked && round == 0 && steps[s].fit > YTMUFitClose) continue;
             for (YTMUPlaylistItem *it in ranked) {
@@ -2606,8 +2614,8 @@ typedef struct { YTMUFit fit; NSUInteger most; } YTMUStep;
                 const YTMUResult *r = ResultIn(part, it);
                 if (!r || r->fit > steps[s].fit || [self pick:pick has:it] || ![self canJoin:it hear:hear]) continue;
                 if (r->fit >= counts && (loose >= MIN(songs / 5, (mine.count - loose + 1) / 4) || (self.query.onlyThat && r->fit > YTMUFitClose))) continue;
-                BOOL gave = turn < 0 && [last containsObject:it.track.videoId ?: @""], twice = gave && [earlier containsObject:it.track.videoId ?: @""];
-                if (turn < 0 && self.atOnce && StatsOf(it.track).lastFull > heard) continue;
+                BOOL gave = others && [last containsObject:it.track.videoId ?: @""], twice = gave && [earlier containsObject:it.track.videoId ?: @""];
+                if (others && self.atOnce && StatsOf(it.track).lastFull > heard) continue;
                 if (gave && (again >= songs * 2 / 5 || (twice && always >= songs / 5))) continue;
                 BOOL unsure = doubt(it, r);
                 if (unsure && doubtful >= MAX((NSUInteger)3, (mine.count - doubtful) / 4)) continue;
@@ -2639,7 +2647,7 @@ typedef struct { YTMUFit fit; NSUInteger most; } YTMUStep;
 
 // A length was asked for: adds, drops or swaps songs until the list is as long as that, give or take
 // half a minute, going for the best matches.
-- (void)fitLengthOf:(YTMUPick *)pick keeping:(NSArray<YTMUPlaylistItem *> *)kept {
+- (void)fitLengthOf:(YTMUPicked *)pick keeping:(NSArray<YTMUPlaylistItem *> *)kept {
     double target = self.query.minutes * 60.0, total = 0;
     NSArray<YTMUPlaylistItem *> *all = [pick all];
     for (YTMUPlaylistItem *it in all) total += [self secondsOf:it];

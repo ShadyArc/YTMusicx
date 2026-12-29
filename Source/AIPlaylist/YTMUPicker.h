@@ -98,5 +98,7 @@
 - (NSArray<YTMUPickWay *> *)waysFrom:(YTMUFitting *)now fits:(YTMUFitting *(^)(YTMUVibeQuery *query))fits;
 
 - (YTMUStart *)startNamed:(NSString *)name;          // to make it
+// ...with too few that fit: as many as there are and only those, as it says. nil: not counted yet.
+- (YTMUStart *)startNamed:(NSString *)name fitting:(YTMUFitting *)fitting;
 - (YTMUCard *)cardNamed:(NSString *)name songs:(NSUInteger)count; // to keep it
 @end
