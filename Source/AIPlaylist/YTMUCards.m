@@ -51,6 +51,7 @@ static NSDictionary<NSString *, NSNumber *> *ByKey(NSArray<NSArray *> *counts) {
 static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTimeZone] secondsFromGMTForDate:[NSDate dateWithTimeIntervalSince1970:at]]) / 86400); }
 
 @implementation YTMUCards {
+    BOOL _onScreen;
     NSArray<YTMUCardRow *> *_worked;               // the last ones worked out, all of them
     NSString *_state;                              // what they were worked out from; nil: again
     NSTimeInterval _at;
@@ -58,6 +59,9 @@ static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTime
     NSMutableArray<NSArray *> *_taps, *_showings;  // @[key, number]
     NSMutableArray<NSDictionary *> *_turns;        // each "new ones": when, and the cards there were
     NSMutableSet<NSString *> *_gone;               // fewer like those: not shown until worked out again
+    NSArray<YTMUCardRow *> *_newer;                // worked out while the others are on the screen
+    NSMutableSet<NSString *> *_newerGone;          // of `_gone`, those said since then
+    BOOL _asked;                                   // they asked for new ones: those come at once
     NSMutableArray<NSDictionary *> *_given;        // key and lists, the one used last at the end
     NSDictionary *_halfway;                        // key, at, query
 }
@@ -80,7 +84,7 @@ static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTime
         }
         _kept = CardsIn(d[@"kept"]); _hidden = CardsIn(d[@"hidden"]); _less = CardsIn(d[@"less"]);
         _taps = CountsIn(d[@"taps"]); _showings = CountsIn(d[@"showings"]);
-        _turns = [NSMutableArray array]; _gone = [NSMutableSet set];
+        _turns = [NSMutableArray array]; _gone = [NSMutableSet set]; _newerGone = [NSMutableSet set];
         for (NSDictionary *t in ArrayIn(d[@"turns"])) {
             if (![t isKindOfClass:[NSDictionary class]] || ![t[@"at"] isKindOfClass:[NSNumber class]]) continue;
             NSMutableArray *keys = [NSMutableArray array];
@@ -119,9 +123,9 @@ static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTime
     NSString *path = [self path];
     if (!path) return; // signed out
     NSMutableArray *rows = [NSMutableArray array];
-    for (YTMUCardRow *r in _worked) [rows addObject:@{@"key": r.key, @"name": r.name, @"cards": [r.cards valueForKey:@"dictionaryValue"]}];
+    for (YTMUCardRow *r in _newer ?: _worked) [rows addObject:@{@"key": r.key, @"name": r.name, @"cards": [r.cards valueForKey:@"dictionaryValue"]}];
     NSMutableDictionary *d = [@{@"rows": rows, @"kept": [_kept valueForKey:@"dictionaryValue"], @"hidden": [_hidden valueForKey:@"dictionaryValue"],
-                                @"less": [_less valueForKey:@"dictionaryValue"], @"taps": _taps, @"showings": _showings, @"turns": _turns, @"gone": _gone.allObjects, @"given": _given} mutableCopy];
+                                @"less": [_less valueForKey:@"dictionaryValue"], @"taps": _taps, @"showings": _showings, @"turns": _turns, @"gone": (_newer ? _newerGone : _gone).allObjects, @"given": _given} mutableCopy];
     if (_halfway) d[@"halfway"] = _halfway;
     if (_state) { d[@"state"] = _state; d[@"at"] = @(_at); }
     [[NSJSONSerialization dataWithJSONObject:d options:0 error:nil] writeToFile:path options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
@@ -176,8 +180,10 @@ static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTime
         today[c.key] = [c counted:q.shares.count > 1 || q.stages.count > 1 ? f.most : f.sure.count];
     }
     @synchronized (self) {
-        _worked = rows;
-        [_gone removeAllObjects];
+        _newer = rows;
+        [_newerGone removeAllObjects];
+        if (!_onScreen || !_worked || _asked) [self takeNewer];
+        _asked = NO;
         for (NSUInteger i = 0; i < _kept.count; i++) {
             YTMUCard *new = today[_kept[i].key];
             if (new) _kept[i] = [new called:_kept[i].name];
@@ -186,8 +192,21 @@ static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTime
     }
 }
 
+- (void)takeNewer {
+    if (!_newer) return;
+    _worked = _newer; _newer = nil;
+    [_gone setSet:_newerGone];
+}
+
+- (BOOL)onScreen { @synchronized (self) { return _onScreen; } }
+- (void)setOnScreen:(BOOL)on { @synchronized (self) { _onScreen = on; if (!on) [self takeNewer]; } }
+- (BOOL)newerWait { @synchronized (self) { return _newer != nil; } }
+- (void)showNewer { @synchronized (self) { [self takeNewer]; } }
+
 - (void)newOnes:(NSTimeInterval)now {
     @synchronized (self) {
+        if (_newer) { [self takeNewer]; return; }
+        _asked = YES;
         NSMutableArray<NSString *> *keys = [NSMutableArray array];
         for (YTMUCardRow *r in _worked) [keys addObjectsFromArray:[r.cards valueForKey:@"key"]];
         [_turns addObject:@{@"at": @(now), @"keys": keys}];
@@ -271,7 +290,7 @@ static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTime
     @synchronized (self) {
         Out(card, _kept); Out(card, _less);
         [_less insertObject:card atIndex:0];
-        [_gone addObject:card.key];
+        [_gone addObject:card.key]; [_newerGone addObject:card.key];
         [self save];
     }
 }
@@ -280,7 +299,7 @@ static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTime
     if (!card) return;
     @synchronized (self) {
         Out(card, _hidden); Out(card, _less);
-        [_gone removeObject:card.key];
+        [_gone removeObject:card.key]; [_newerGone removeObject:card.key];
         _state = nil;
         [self save];
     }
@@ -288,7 +307,7 @@ static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTime
 
 - (void)bringAllBack {
     @synchronized (self) {
-        [_hidden removeAllObjects]; [_less removeAllObjects]; [_gone removeAllObjects];
+        [_hidden removeAllObjects]; [_less removeAllObjects]; [_gone removeAllObjects]; [_newerGone removeAllObjects];
         _state = nil;
         [self save];
     }

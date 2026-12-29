@@ -212,6 +212,12 @@ static BOOL sOffScreen; // the app is
     return self.cached ? [self withListens:self.cached] : nil;
 }
 
++ (BOOL)allLikesIn:(NSArray<YTMUTrack *> *)tracks {
+    NSUInteger liked = 0;
+    for (YTMUTrack *t in tracks) liked += [t.source isEqualToString:@"liked"];
+    return liked && liked < kMaxLibraryTracks;
+}
+
 - (BOOL)knows:(NSString *)videoId {
     NSArray<YTMUTrack *> *read = self.cached;
     if (!read || !videoId) return NO;

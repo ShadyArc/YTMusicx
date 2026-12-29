@@ -13,7 +13,11 @@
 // `make` gets what was said about cards (hidden, less, taps, showings, before) and gives the rows; `fits` counts
 // for those they kept. Takes a while: not on the main thread.
 - (void)workOut:(NSString *)state at:(NSTimeInterval)now from:(NSArray<YTMUCardRow *> *(^)(YTMUDeckFacts *said))make fits:(YTMUFitting *(^)(YTMUVibeQuery *query))fits;
-- (void)newOnes:(NSTimeInterval)now; // the next time: others than those there now
+- (void)newOnes:(NSTimeInterval)now; // those that wait; else, the next time they're worked out, others than those there now
+// While they're looked at, others worked out meanwhile wait, so that none changes under a finger.
+@property (nonatomic) BOOL onScreen;
+@property (nonatomic, readonly) BOOL newerWait;
+- (void)showNewer;
 
 @property (nonatomic, copy, readonly) NSArray<YTMUCard *> *kept; // the last one first
 - (YTMUCard *)keep:(YTMUCard *)card;                // as it is among them; one with the same key makes way

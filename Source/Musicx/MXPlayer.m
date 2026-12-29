@@ -35,6 +35,7 @@ static const NSTimeInterval kListTimeout = 4;     // for YouTube's temporary lis
 static NSString *sWanted;                          // the song the player should be on
 static NSString *sNow;   // the song the player is on
 static BOOL sStarted;
+static BOOL sOffline;    // there's no connection: only a downloaded song can start
 static NSUInteger sPlayToken;
 static __weak id sPlayer;       // the app's player
 static CFTimeInterval sTickAt;  // when it last moved on
@@ -115,7 +116,7 @@ static BOOL OpenLink(NSURL *link) {
 
 // YouTube answers a set of songs with a temporary list that isn't saved anywhere (background
 // thread). The list's id, or nil.
-static NSString *TemporaryList(NSArray<NSString *> *ids, NSString **why) {
+static NSString *TemporaryList(NSArray<NSString *> *ids, NSString **why, BOOL *offline) {
     NSURL *url = YTMUTemporaryListURL(ids);
     if (!url) { *why = @"no songs"; return nil; }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
@@ -138,6 +139,7 @@ static NSString *TemporaryList(NSArray<NSString *> *ids, NSString **why) {
     dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((kListTimeout + 1) * NSEC_PER_SEC)));
     [session finishTasksAndInvalidate];
     NSString *listId = YTMUTemporaryListId(location);
+    *offline = [failure.domain isEqualToString:NSURLErrorDomain] && (failure.code == NSURLErrorNotConnectedToInternet || failure.code == NSURLErrorDataNotAllowed);
     if (!listId) *why = failure ? @"no answer" : [NSString stringWithFormat:@"answer %ld without a list", (long)status];
     return listId;
 }
@@ -151,6 +153,12 @@ static NSString *TemporaryList(NSArray<NSString *> *ids, NSString **why) {
     while (vc.presentedViewController && !IsMusicx(vc.presentedViewController)) vc = vc.presentedViewController;
     if (!vc.presentedViewController) { if (done) done(); return; }
     [vc dismissViewControllerAnimated:YES completion:done];
+}
+
++ (UIViewController *)topScreen {
+    UIViewController *vc = KeyWindow().rootViewController;
+    while (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed) vc = vc.presentedViewController;
+    return vc;
 }
 
 + (void)playerTick:(id)player {
@@ -221,7 +229,7 @@ static void Interrupt(BOOL begins) {
     [self removeOldPreview];
     NSUInteger token = ++sPlayToken;
     sWanted = order.firstObject;
-    sStarted = NO;
+    sStarted = sOffline = NO;
     if (savedPlaylist.length) {
         [self tryRoute:MXRouteCommand song:order.firstObject list:savedPlaylist index:start queue:@"the saved playlist" token:token done:done];
         return;
@@ -233,9 +241,11 @@ static void Interrupt(BOOL begins) {
     [MXToast show:@"Starting your playlist…" in:KeyWindow()];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *why = nil;
-        NSString *listId = TemporaryList(order, &why);
+        BOOL offline = NO;
+        NSString *listId = TemporaryList(order, &why, &offline);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (token != sPlayToken) return;
+            sOffline = offline;
             NSString *queue = listId ? [NSString stringWithFormat:@"a temporary list of %lu songs", (unsigned long)order.count]
                                      : [NSString stringWithFormat:@"the song alone (no temporary list: %@)", why];
             [self tryRoute:MXRouteCommand song:order.firstObject list:listId index:0 queue:queue token:token done:done];
@@ -255,14 +265,14 @@ static void Interrupt(BOOL begins) {
         sWanted = nil;
         MXProbeNote([NSString stringWithFormat:@"Studio play: didn't start (tried the command, the link%@; queue was %@)",
                      list.length ? @" and the song alone" : @"", queue]);
-        [MXToast show:@"Couldn't start playing. Try again in a moment." in:KeyWindow()];
+        [MXToast show:sOffline ? @"You're offline. Music needs a connection." : @"Couldn't start playing. Try again in a moment." in:KeyWindow()];
         if (done) done(NO);
         return;
     }
     BOOL sent = route == MXRouteCommand ? SendCommand(song, list, index)
               : route == MXRouteLink ? OpenLink(YTMUWatchLink(song, list))
               : SendCommand(song, nil, 0);
-    MXRoute next = route == MXRouteCommand ? MXRouteLink : route == MXRouteLink && list.length ? MXRouteSongAlone : MXRouteNone;
+    MXRoute next = sOffline ? MXRouteNone : route == MXRouteCommand ? MXRouteLink : route == MXRouteLink && list.length ? MXRouteSongAlone : MXRouteNone;
     if (!sent) { [self tryRoute:next song:song list:list index:index queue:queue token:token done:done]; return; }
     NSDate *until = [NSDate dateWithTimeIntervalSinceNow:kWaitPerTry];
     [self waitUntil:until check:^{

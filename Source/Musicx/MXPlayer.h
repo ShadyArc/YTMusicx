@@ -29,6 +29,9 @@ static NSString *const MXPlayingChangedNotification = @"MusicxPlayingChanged";
 // Plays on where hold stopped it.
 + (void)goOn;
 
+// What's on top of everything in the app now, to open a page from.
++ (UIViewController *)topScreen;
+
 // Closes Musicx's screens (and only those), then calls done.
 + (void)closeMusicxScreens:(void (^)(void))done;
 

@@ -24,6 +24,7 @@ extern NSString *const YTMULibraryProgressNotification;
 - (NSArray<YTMUTrack *> *)load:(NSError **)error progress:(void (^)(NSString *text))progress;
 - (NSArray<YTMUTrack *> *)load:(NSError **)error;
 - (NSArray<YTMUTrack *> *)knownTracks; // the same songs as last read, never going online; nil until read once. Off the main thread
++ (BOOL)allLikesIn:(NSArray<YTMUTrack *> *)tracks; // every like was read, back to the first
 - (BOOL)hasSavedCopy;       // read before, in this run or an earlier one
 // Their own playlists, name -> video ids, as last read (with the library, in the background); nil until read once.
 - (NSDictionary<NSString *, NSArray<NSString *> *> *)playlistLabels;
