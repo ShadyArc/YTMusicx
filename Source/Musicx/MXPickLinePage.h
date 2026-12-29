@@ -7,6 +7,7 @@
 @property (nonatomic, copy) void (^onChange)(void), (^onSongs)(void);
 @end
 
-// Chips to pick from, with how many of their songs each is. again: something was picked, or what it says changed.
-UIView *MXPickChips(MXPicking *work, NSArray<YTMUPick *> *picks, NSArray<UIView *> *more, void (^tapped)(YTMUPick *pick));
-void MXPickNumbers(MXPicking *work, UIView *in); // fills in the numbers of all chips in a view
+// Chips to pick from; MXPickNumbers fills in how many of their songs each is, for all chips in a view.
+UIView *MXPickChips(NSArray<YTMUPick *> *picks, void (^tapped)(YTMUPick *pick));
+void MXPickNumbers(MXPicking *work, UIView *in);
+void MXPickFocus(UIView *in, YTMUPick *pick); // VoiceOver stays on the chip that was tapped, once they were made anew

@@ -131,11 +131,16 @@ static const NSUInteger kHandful = 6;
 
 #pragma mark - The bar
 
+BOOL MXNarrow(void) { return [UIScreen mainScreen].bounds.size.width < 350; }
+
 @implementation MXPickBar {
-    UIStackView *_all;
+    UIStackView *_all, *_in, *_ways;
+    UIView *_box;
+    MXScrollView *_shelf;
     MXTap *_line;
     UILabel *_title, *_note;
     UIImageView *_arrow;
+    NSArray<YTMUPickWay *> *_shown;
     NSLayoutConstraint *_low;
     __weak UIViewController *_page;
     __weak UIScrollView *_scroll;
@@ -145,11 +150,11 @@ static const NSUInteger kHandful = 6;
 - (instancetype)initWithButtons:(NSArray<UIView *> *)buttons {
     if ((self = [super initWithFrame:CGRectZero])) {
         _title = MXLabel(nil, 16.5, UIFontWeightBold, MXDream.text);
-        _note = MXLabel(nil, 13.5, UIFontWeightRegular, MXDream.secondaryText);
+        _note = MXLabel(nil, 14, UIFontWeightRegular, MXDream.secondaryText);
         _title.numberOfLines = _note.numberOfLines = 2;
         UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_title, _note]];
         texts.axis = UILayoutConstraintAxisVertical;
-        texts.spacing = 1;
+        texts.spacing = 2;
         _arrow = [[UIImageView alloc] initWithImage:MXSymbol(@"chevron.right", 13, UIImageSymbolWeightSemibold)];
         _arrow.tintColor = MXDream.secondaryText;
         [_arrow setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -158,10 +163,35 @@ static const NSUInteger kHandful = 6;
         line.spacing = 12;
         line.alignment = UIStackViewAlignmentCenter;
         _line = [MXTap new];
-        [_line hold:line top:8 side:4 bottom:8];
+        [_line hold:line top:11 side:16 bottom:11];
         [_line.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
         __weak typeof(self) weakSelf = self;
         _line.onTap = ^{ if (weakSelf.onSongs) weakSelf.onSongs(); };
+
+        _ways = [UIStackView new];
+        _ways.spacing = 8;
+        _ways.translatesAutoresizingMaskIntoConstraints = NO;
+        _shelf = [MXScrollView new];
+        _shelf.showsHorizontalScrollIndicator = NO;
+        _shelf.contentInset = UIEdgeInsetsMake(0, 16, 0, 16);
+        _shelf.hidden = YES;
+        [_shelf addSubview:_ways];
+        [NSLayoutConstraint activateConstraints:@[
+            [_ways.topAnchor constraintEqualToAnchor:_shelf.contentLayoutGuide.topAnchor],
+            [_ways.bottomAnchor constraintEqualToAnchor:_shelf.contentLayoutGuide.bottomAnchor constant:-14],
+            [_ways.leadingAnchor constraintEqualToAnchor:_shelf.contentLayoutGuide.leadingAnchor],
+            [_ways.trailingAnchor constraintEqualToAnchor:_shelf.contentLayoutGuide.trailingAnchor],
+            [_ways.heightAnchor constraintEqualToAnchor:_shelf.frameLayoutGuide.heightAnchor constant:-14],
+        ]];
+        _in = [[UIStackView alloc] initWithArrangedSubviews:@[_line, _shelf]];
+        _in.axis = UILayoutConstraintAxisVertical;
+        _box = [UIView new];
+        _box.backgroundColor = MXDream.dusk; // what scrolls under it doesn't show through
+        _box.layer.cornerRadius = 16;
+        _box.layer.cornerCurve = kCACornerCurveContinuous;
+        _box.clipsToBounds = YES;
+        MXFill(_in, _box, 0, 0, 0);
+
         UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:buttons];
         row.spacing = 8; // all of them fit on the narrowest phone
         row.alignment = UIStackViewAlignmentCenter;
@@ -171,9 +201,9 @@ static const NSUInteger kHandful = 6;
             snug.priority = UILayoutPriorityDefaultLow;
             snug.active = YES;
         }
-        _all = [[UIStackView alloc] initWithArrangedSubviews:@[_line, row]];
+        _all = [[UIStackView alloc] initWithArrangedSubviews:@[_box, row]];
         _all.axis = UILayoutConstraintAxisVertical;
-        _all.spacing = 6;
+        _all.spacing = 10;
         MXShade *shade = [MXShade new];
         shade.userInteractionEnabled = NO;
         for (UIView *v in @[shade, _all]) { v.translatesAutoresizingMaskIntoConstraints = NO; [self addSubview:v]; }
@@ -237,21 +267,51 @@ static const NSUInteger kHandful = 6;
 - (void)show:(MXPicking *)work {
     MXDeck *deck = [MXDeck shared];
     YTMUFitting *f = work.fitting;
-    BOOL unread = !f && ![[YTMULibrary shared] hasSavedCopy];
+    BOOL unread = !f && ![[YTMULibrary shared] hasSavedCopy], few = !work.counting && [work.picker isShort:f];
+    [self showWays:work.counting || (few && !work.ways) ? nil : few ? work.ways : @[]];
     NSString *title = f ? [work.picker titleFor:f] : unread ? deck.problem ?: @"Reading your music…" : @"Counting your songs…";
     NSString *note = f ? [work.picker noteFor:f] : unread ? @"You can go on choosing meanwhile." : work.picker.says;
+    if (_shown.count) note = note.length ? [note stringByAppendingString:@" You could:"] : @"You could:";
     BOOL news = ![_title.text isEqualToString:title] && f && !work.counting;
     _title.text = title;
     _note.text = note;
-    _note.hidden = !note.length;
+    if (_note.hidden != !note.length) _note.hidden = !note.length;
     _title.alpha = work.counting && f ? 0.55 : 1;
-    BOOL more = f.sure.count + f.unheard.count > 0 && self.onSongs;
+    BOOL more = f.sure.count + f.unheard.count > 0 && self.onSongs, hide = self.quiet && !few && !(work.counting && !_box.hidden);
+    if (_box.hidden != hide) _box.hidden = hide;
     _arrow.hidden = !more;
     _line.userInteractionEnabled = more;
     _line.accessibilityLabel = note.length ? [NSString stringWithFormat:@"%@. %@", title, note] : title;
     _line.accessibilityTraits = more ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
     _line.accessibilityHint = more ? @"Shows them, to leave some out" : nil;
+    [self setNeedsLayout];
     if (news && UIAccessibilityIsVoiceOverRunning()) UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, title);
+}
+
+// nil: not known yet. Those there stay until then, so nothing jumps, but can't be tapped: they'd go back to what was.
+- (void)showWays:(NSArray<YTMUPickWay *> *)ways {
+    _shelf.userInteractionEnabled = ways != nil;
+    _shelf.alpha = ways ? 1 : 0.5;
+    if (!ways || ways == _shown) return;
+    _shown = ways;
+    for (UIView *v in [_ways.arrangedSubviews copy]) [v removeFromSuperview];
+    __weak typeof(self) weakSelf = self;
+    for (YTMUPickWay *w in ways) {
+        UILabel *text = MXLabel(w.text, 14.5, UIFontWeightMedium, MXDream.text), *brings = MXLabel(w.brings, 14.5, UIFontWeightBold, MXDream.text);
+        text.numberOfLines = brings.numberOfLines = 1;
+        brings.hidden = !w.brings.length;
+        UIStackView *in = [[UIStackView alloc] initWithArrangedSubviews:@[text, brings]];
+        in.spacing = 12;
+        MXTap *chip = [MXTap new];
+        chip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+        chip.layer.cornerRadius = 10;
+        [chip hold:in top:12 side:14 bottom:12];
+        chip.accessibilityLabel = w.brings.length ? [NSString stringWithFormat:@"%@, %@", w.text, w.brings] : w.text;
+        chip.onTap = ^{ if (weakSelf.onWay) weakSelf.onWay(w); };
+        [_ways addArrangedSubview:chip];
+    }
+    _shelf.contentOffset = CGPointMake(-_shelf.contentInset.left, 0);
+    if (_shelf.hidden != !ways.count) _shelf.hidden = !ways.count;
 }
 
 @end

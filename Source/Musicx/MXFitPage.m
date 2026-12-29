@@ -17,8 +17,8 @@ static const NSUInteger kClosest = 200; // “songs like …”: every song is, 
     MXTableView *_table;
     MXPickBar *_bar;
     MXTap *_play;
-    UIView *_back;
-    UILabel *_text;
+    UIControl *_back;
+    UILabel *_title, *_text;
     UITextField *_field;
     UIView *_head;
 }
@@ -50,25 +50,27 @@ static const NSUInteger kClosest = 200; // “songs like …”: every song is, 
     [_table registerClass:[MXListCell class] forCellReuseIdentifier:@"song"];
     MXFill(_table, self.view, 0, 0, 0);
 
-    _text = MXLabel(@"Looking through your songs…", 15, UIFontWeightRegular, MXDream.secondaryText);
+    _title = MXLabel(@"Looking through your songs…", 19, UIFontWeightBold, MXDream.text);
+    _title.accessibilityTraits = UIAccessibilityTraitHeader;
+    _text = MXLabel(nil, 15, UIFontWeightRegular, MXDream.secondaryText);
     _field = MXSearchField(@"Find a song or an artist");
     _field.delegate = self;
     _field.hidden = YES;
     [_field addTarget:self action:@selector(filter) forControlEvents:UIControlEventEditingChanged];
-    __weak typeof(self) weakSelf = self;
-    _back = MXSmallButton(@"All back", ^{ [weakSelf allBack]; });
-    UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:@[_text, _back]];
-    line.spacing = 12;
-    line.alignment = UIStackViewAlignmentCenter;
-    UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[line, _field]];
+    UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[_title, _text, _field]];
     head.axis = UILayoutConstraintAxisVertical;
-    head.spacing = 12;
-    _head = MXInset(head, 8, 16, 8);
+    head.spacing = 3;
+    [head setCustomSpacing:14 afterView:_text];
+    _head = MXInset(head, 8, 20, 10);
     _table.tableHeaderView = _head;
 
-    _play = MXPlayDisc(54, nil, ^{ if (weakSelf.onPlay) weakSelf.onPlay(); });
-    UIControl *make = MXButton(@"Make it", @"sparkles", YES, 54, ^{ if (weakSelf.onMake) weakSelf.onMake(); });
-    _bar = [[MXPickBar alloc] initWithButtons:@[_play, make]];
+    __weak typeof(self) weakSelf = self;
+    _back = MXButton(@"All back", nil, NO, 54, ^{ [weakSelf allBack]; });
+    _play = MXPlayDisc(54, @"these now", ^{ if (weakSelf.onPlay) weakSelf.onPlay(); });
+    UIControl *make = MXButton(@"Make it", MXNarrow() ? nil : @"sparkles", YES, 54, ^{ if (weakSelf.onMake) weakSelf.onMake(); });
+    _bar = [[MXPickBar alloc] initWithButtons:@[_back, _play, make]];
+    _bar.quiet = YES;
+    _bar.onWay = ^(YTMUPickWay *w) { [weakSelf take:w]; };
     [_bar addTo:self scroll:_table];
     MXStyleBar(self);
     [self showButtons];
@@ -96,11 +98,18 @@ static const NSUInteger kClosest = 200; // “songs like …”: every song is, 
     MXTurn(_play, turning);
 }
 
-- (void)counted { [_bar show:_work]; }
+- (void)counted {
+    [_bar show:_work];
+    YTMUFitting *f = _work.fitting;
+    if (!f || !_sure) return;
+    _title.text = [_work.picker titleFor:f];
+    _title.alpha = _work.counting ? 0.55 : 1;
+    [self.view setNeedsLayout];
+}
 
 - (void)showButtons {
-    _back.hidden = !_work.picker.query.leftOut.count;
-    [self.view setNeedsLayout]; // the words over the list get another width
+    _back.enabled = _work.picker.query.leftOut.count > 0;
+    _back.alpha = _back.enabled ? 1 : 0.4;
 }
 
 // All that fit when none is left out, so that one tapped away stays where it was.
@@ -119,6 +128,7 @@ static const NSUInteger kClosest = 200; // “songs like …”: every song is, 
         : _counted ? @"A list is picked from these. Tap one to leave it out." : @"The closest ones first. Tap one to leave it out.";
     _field.hidden = _sure.count + _unheard.count < 15;
     [self filter];
+    [self counted];
     [self.view setNeedsLayout];
 }
 
@@ -139,6 +149,12 @@ static const NSUInteger kClosest = 200; // “songs like …”: every song is, 
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field { [field resignFirstResponder]; return NO; }
+
+- (void)take:(YTMUPickWay *)way {
+    [_work.picker take:way];
+    [self changed];
+    [self look]; // others fit now
+}
 
 - (void)allBack {
     [_work.picker allBack];
@@ -185,11 +201,21 @@ static const NSUInteger kClosest = 200; // “songs like …”: every song is, 
 - (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
     if (!section || !_unheardShown.count) return nil;
     NSUInteger n = _unheard.count;
-    return MXInset(MXLabel([NSString stringWithFormat:@"%lu more might fit. Musicx hasn't listened to %@ yet, and does before it uses %@.", (unsigned long)n, n == 1 ? @"it" : @"them", n == 1 ? @"it" : @"them"],
-                           14.5, UIFontWeightMedium, MXDream.secondaryText), 18, 16, 8);
+    UILabel *title = MXLabel([NSString stringWithFormat:@"%lu more might fit", (unsigned long)n], 16, UIFontWeightBold, MXDream.text);
+    UILabel *text = MXLabel(n == 1 ? @"Musicx hasn't listened to it yet. It will, before it uses it." : @"Musicx hasn't listened to them yet. It will, before it uses them.", 14.5, UIFontWeightRegular, MXDream.secondaryText);
+    title.accessibilityTraits = UIAccessibilityTraitHeader;
+    UIStackView *words = [[UIStackView alloc] initWithArrangedSubviews:@[title, text]];
+    words.axis = UILayoutConstraintAxisVertical;
+    words.spacing = 4;
+    UIView *box = [UIView new];
+    box.backgroundColor = [UIColor colorWithWhite:1 alpha:0.09];
+    box.layer.cornerRadius = 14;
+    box.layer.cornerCurve = kCACornerCurveContinuous;
+    MXFill(words, box, 14, 16, 14);
+    return MXInset(box, 18, 16, 8);
 }
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section { return section && _unheardShown.count ? UITableViewAutomaticDimension : CGFLOAT_MIN; }
-- (CGFloat)tableView:(UITableView *)table estimatedHeightForHeaderInSection:(NSInteger)section { return section && _unheardShown.count ? 60 : 1; }
+- (CGFloat)tableView:(UITableView *)table estimatedHeightForHeaderInSection:(NSInteger)section { return section && _unheardShown.count ? 100 : 1; }
 - (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section { return nil; }
 - (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section { return CGFLOAT_MIN; }
 

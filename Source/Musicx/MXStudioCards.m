@@ -161,8 +161,12 @@ static NSString *SignatureOf(NSArray<YTMUCardRow *> *rows) {
     [MXStartNav open:page from:self];
 }
 
-// What's in front now: the page over this screen, or this one.
-- (UIView *)seen { return self.pickerPage.view.window ? self.pickerPage.view : self.cardsPage.view.window ? self.cardsPage.view : self.view; }
+// What's in front now: a page over this screen, or this one.
+- (UIView *)seen {
+    UIViewController *over = self.presentedViewController;
+    if ([over isKindOfClass:[UINavigationController class]]) over = ((UINavigationController *)over).topViewController;
+    return over.view.window && !over.isBeingDismissed ? over.view : self.view;
+}
 
 #pragma mark - ▶
 
@@ -213,6 +217,7 @@ static NSString *SignatureOf(NSArray<YTMUCardRow *> *rows) {
         [MXDream warning];
         if (!card) { [MXToast show:@"There's nothing to play yet. Like a few songs, or say what you want to hear." in:[s seen]]; return; }
         if (s.pickerPage.view.window) { [MXToast show:@"None of your songs fit this. Below is what would bring some." in:[s seen]]; return; }
+        if (s.pickerPage.navigationController) { [MXToast show:@"No songs are left to play. Put some back first." in:[s seen]]; return; }
         [s change:card songs:NO from:s.cardsPage.view.window ? s.cardsPage : s];
         [MXToast show:@"None of your songs fit this one now. You can loosen it here." in:[s seen]];
     }];

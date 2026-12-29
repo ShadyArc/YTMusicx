@@ -24,10 +24,15 @@
 - (void)numbersOf:(NSArray<YTMUPick *> *)picks each:(void (^)(YTMUPick *pick, NSUInteger songs))each;
 @end
 
-// What's at the bottom of those pages, over the keyboard: how many fit, and the buttons.
+// What's at the bottom of those pages, over the keyboard: how many fit, what would bring more when they're
+// too few, and the buttons.
 @interface MXPickBar : UIView
 - (instancetype)initWithButtons:(NSArray<UIView *> *)buttons; // the last one takes the room there is
+@property (nonatomic) BOOL quiet;                             // the page says it itself: only there when they're too few
 @property (nonatomic, copy) void (^onSongs)(void);            // the line was tapped; nil: only a line
+@property (nonatomic, copy) void (^onWay)(YTMUPickWay *way);
 - (void)addTo:(UIViewController *)page scroll:(UIScrollView *)scroll;
 - (void)show:(MXPicking *)work;
 @end
+
+BOOL MXNarrow(void); // the narrowest phones: buttons side by side go without their icons there

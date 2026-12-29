@@ -3,6 +3,7 @@
 #import "MXKeyFlow.h"
 #import "MXPrefs.h"
 #import "MXPlayer.h"
+#import "MXProbe.h"
 #import "MXTalkCard.h"
 #import "MXStartPages.h"
 #import "../AIPlaylist/YTMUPlayLinks.h"
@@ -1123,7 +1124,10 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
         };
         NSArray *items = [engine make:start for:query progress:step];
         engine.soFar = nil;
-        if (items.count && cards) [cards gave:[items valueForKeyPath:@"track.videoId"] for:start.card];
+        if (cards) {
+            if (items.count) [cards gave:[items valueForKeyPath:@"track.videoId"] for:start.card];
+            MXProbeNote([NSString stringWithFormat:@"Cards: made %@ into a list of %lu songs", [YTMUListenLog isRecording] ? [NSString stringWithFormat:@"“%@”", start.title] : @"one", (unsigned long)items.count]);
+        }
         NSDictionary *name = nil;
         UIImage *cover = nil;
         if (items.count && weakSelf.generation == token) {
