@@ -268,9 +268,10 @@ BOOL MXNarrow(void) { return [UIScreen mainScreen].bounds.size.width < 350; }
     MXDeck *deck = [MXDeck shared];
     YTMUFitting *f = work.fitting;
     BOOL unread = !f && ![[YTMULibrary shared] hasSavedCopy], few = !work.counting && [work.picker isShort:f];
+    BOOL none = !f && !unread && deck.noMusic; // nothing to count: a new account
     [self showWays:work.counting || (few && !work.ways) ? nil : few ? work.ways : @[]];
-    NSString *title = f ? [work.picker titleFor:f] : unread ? deck.problem ?: @"Reading your music…" : @"Counting your songs…";
-    NSString *note = f ? [work.picker noteFor:f] : unread ? @"You can go on choosing meanwhile." : work.picker.says;
+    NSString *title = f ? [work.picker titleFor:f] : unread ? deck.problem ?: @"Reading your music…" : none ? @"You don't have songs yet" : @"Counting your songs…";
+    NSString *note = f ? [work.picker noteFor:f] : unread ? @"You can go on choosing meanwhile." : none ? @"Like a few, or ask for new ones under “Which songs?”." : work.picker.says;
     if (_shown.count) note = note.length ? [note stringByAppendingString:@" You could:"] : @"You could:";
     BOOL news = ![_title.text isEqualToString:title] && f && !work.counting;
     _title.text = title;

@@ -63,7 +63,6 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 @property (nonatomic, strong) UIStackView *bubbleStack; // setup steps still missing
 @property (nonatomic, strong) UIView *pillFace;         // on the empty prompt: "Or say what you want…"
 @property (nonatomic, copy) NSArray<NSLayoutConstraint *> *micByCreate, *micInPill;
-@property (nonatomic, readonly) BOOL pill;            // nothing typed, nothing going on: only a line high
 // Play now and the cards (MXStudioCards)
 @property (nonatomic, strong) MXTap *playNow, *playDisc;
 @property (nonatomic, strong) UILabel *playNote;
@@ -181,6 +180,7 @@ UILabel *MXStartHead(NSString *text); // over a section of the start screen
 @end
 
 @interface MXStudioViewController (Chips) <UITextViewDelegate>
+@property (nonatomic, readonly) BOOL pill; // nothing typed, nothing going on: only a line high
 - (UIView *)buildChips;       // under the prompt
 - (void)buildCreatePill;
 - (void)readSoon;             // the words changed
