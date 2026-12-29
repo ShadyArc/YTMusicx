@@ -264,7 +264,7 @@ YTMUFit YTMUCheckGenre(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL found, NSStri
         fit = store == YTMUSaysNo || (store == YTMUSaysNothing && !found) ? YTMUFitUnchecked : YTMUFitYes;
         other = maybe;
     } else if (sound == YTMUSaysLikely) {
-        if (store == YTMUSaysNo) fit = found ? YTMUFitLoosened : YTMUFitNo;
+        if (store == YTMUSaysNo) { fit = found ? YTMUFitLoosened : YTMUFitNo; if (found) other = maybe; } // a search finds others too: it fills no list
         else if (found || store == YTMUSaysLikely) fit = YTMUFitYes;
         else { fit = store == YTMUSaysMaybe ? YTMUFitUnchecked : YTMUFitIfChecked; other = maybe; }
     } else if (sound == YTMUSaysNo) { // it was heard, and sounds like something else
@@ -272,7 +272,7 @@ YTMUFit YTMUCheckGenre(YTMUSongFeatures *f, YTMUVibeQuery *q, BOOL found, NSStri
         else if (store == YTMUSaysNo) fit = YTMUFitNo;
         else if (found) { fit = far ? YTMUFitLoosened : between ? YTMUFitUnchecked : YTMUFitClose; if (far || between) other = maybe; }
         else fit = store == YTMUSaysMaybe ? YTMUFitNo : YTMUFitIfChecked;
-    } else if (store == YTMUSaysNo) fit = found ? YTMUFitLoosened : YTMUFitNo;
+    } else if (store == YTMUSaysNo) { fit = found ? YTMUFitLoosened : YTMUFitNo; if (found) other = maybe; }
     else if (found) fit = YTMUFitYes; // by a search for it, and nothing against it
     else {
         // Only something that says it's of that genre will do: guessing would fill the list with others.

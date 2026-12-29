@@ -261,7 +261,8 @@ static YTMUDeckTheme *ThemeFor(NSString *mark) {
                 @"soundtrack": @[@"Film music", @"film music", @"soundtracks", @0.12], @"house": @[@"House", @"house", @"house music", @0.72], @"techno": @[@"Techno", @"techno", @"techno", @0.76], @"trance": @[@"Trance", @"trance", @"trance", @0.64],
                 @"country": @[@"Country", @"country", @"country music", @0.1], @"trap": @[@"Trap", @"trap", @"trap music", @0.02], @"drill": @[@"Drill", @"drill", @"drill music", @0.99], @"electronic": @[@"Electronic", @"electronic", @"electronic music", @0.68],
                 @"rock": @[@"Rock", @"rock", @"rock", @0.01], @"pop": @[@"Pop", @"pop", @"pop", @0.9], @"soul": @[@"Soul", @"soul", @"soul music", @0.05], @"latin": @[@"Latin", @"Latin", @"latin music", @0.04], @"bollywood": @[@"Bollywood", @"Bollywood", @"bollywood", @0.95],
-                @"punjabi": @[@"Punjabi", @"Punjabi", @"bhangra", @0.13], @"classical": @[@"Classical", @"classical", @"classical music", @0.14], @"ambient": @[@"Ambient", @"ambient", @"ambient music", @0.52], @"lofi": @[@"Lo-fi", @"lo-fi", @"lofi", @0.58]};
+                @"punjabi": @[@"Bhangra", @"bhangra", @"bhangra", @0.13], @"dub": @[@"Dub", @"dub", @"dub music", @0.36], @"swing": @[@"Swing", @"swing", @"swing music", @0.1], @"jungle": @[@"Jungle", @"jungle", @"jungle music", @0.34],
+                @"gothic": @[@"Goth", @"goth", @"gothic rock", @0.78], @"hardcore techno": @[@"Hardcore techno", @"hardcore techno", @"gabber", @0.98], @"classical": @[@"Classical", @"classical", @"classical music", @0.14], @"ambient": @[@"Ambient", @"ambient", @"ambient music", @0.52], @"lofi": @[@"Lo-fi", @"lo-fi", @"lofi", @0.58]};
     });
     YTMUDeckTheme *t = [YTMUDeckTheme new];
     t.mark = mark;
@@ -286,7 +287,7 @@ static YTMUDeckTheme *ThemeFor(NSString *mark) {
     t.name = o[0]; t.inside = o[1]; t.bare = t.asked = o[2]; t.hue = [o[3] doubleValue];
     t.icon = t.club ? @"waveform.path" : [kind isEqualToString:@"soundtrack"] ? @"film" : [kind isEqualToString:@"rap"] ? @"mic" : @"music.note";
     if (lang) {
-        t.name = t.inside = [NSString stringWithFormat:@"%@ %@", lang.capitalizedString, [kind isEqualToString:@"soundtrack"] ? @"film" : t.inside];
+        if (!YTMUSceneLanguages(kind)) t.name = t.inside = [NSString stringWithFormat:@"%@ %@", lang.capitalizedString, [kind isEqualToString:@"soundtrack"] ? @"film" : t.inside]; // "K-pop" says it all
         t.bare = t.asked = [NSString stringWithFormat:@"%@ %@", lang.lowercaseString, t.asked];
         t.hue = fmod(t.hue + Hue(lang), 1);
     }

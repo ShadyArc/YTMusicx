@@ -884,6 +884,7 @@ static NSArray<NSString *> *ExtractSeeds(NSString *text, NSDictionary<NSString *
 static BOOL MeansClassic(YTMUVibeQuery *q, NSString *t) {
     if (!HasWord(t, @"classical")) return NO;
     if (Matches(t, @"\\b(?:orchestras?|orchestral|symphon\\w*|concertos?|sonatas?|operas?|baroque|mozart|beethoven|bach|chopin|vivaldi|debussy|tchaikovsky|composers?|piano|violin|cello|carnatic|hindustani|ragas?|instrumentals?)\\b")) return NO;
+    if (Matches(t, @"\\bclassical\\s+(?:music|pieces?|works?|compositions?)\\b")) return NO; // that's its name, whatever the years
     if (q.yearFrom >= 1950 || q.yearTo >= 1960) return YES;
     return [q.languages containsObject:@"en"] && Matches(t, @"\\bclassical\\s+(?:[\\p{L}'’-]+\\s+){0,2}(?:songs?|hits|bangers|anthems|tracks)\\b");
 }

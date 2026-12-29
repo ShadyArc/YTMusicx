@@ -2762,8 +2762,9 @@ static NSString *Lasting(double seconds) {
                              : [NSString stringWithFormat:@"Nothing in %@ fits this. Pick Everywhere to look on all of YouTube Music.", where];
     }
     NSMutableArray<NSString *> *notes = [NSMutableArray array];
-    BOOL exact = YES;
-    for (YTMUPlaylistItem *it in items) if (it.fit >= YTMUFitClose) exact = NO;
+    BOOL exact = YES, sure = YES;
+    for (YTMUPlaylistItem *it in items) { if (it.fit >= YTMUFitClose) exact = NO; else if (it.fit == YTMUFitUnchecked && Doubtful(it.off)) sure = NO; }
+    NSString *do_ = !exact ? (got == 1 ? @"comes close" : @"fit or come close") : !sure ? (got == 1 ? @"may fit" : @"fit or may fit") : got == 1 ? @"fits everything you asked for" : @"fit everything you asked for";
     if (whole && got >= asked) {
         NSUInteger fit = [self songsThatFit];
         if (fit > got) [notes addObject:[NSString stringWithFormat:@"%lu of your songs fit. A list holds %lu at most: these fit best.", (unsigned long)fit, (unsigned long)got]];
@@ -2779,8 +2780,8 @@ static NSString *Lasting(double seconds) {
         if (lacking.count) [notes addObject:[NSString stringWithFormat:@"Found only %@ for this mix.%@", [lacking componentsJoinedByString:@" and "], look]];
         else if ([self artistLimit] > 0) [notes addObject:[NSString stringWithFormat:@"Only %@: that's %@ from every artist that fits%@.%@", Songs(got), [self artistLimit] == 1 ? @"one" : [NSString stringWithFormat:@"%ld", (long)[self artistLimit]],
                                                            q.perArtist > 0 ? @"" : [self.rules.usual perArtist] == [self artistLimit] ? @", the most you set for new playlists" : @", the most you told it to always remember", look]];
-        else if (q.minutes > 0) [notes addObject:[NSString stringWithFormat:@"Only %@ (%@) %@.%@", Songs(got), Lasting(seconds), !exact ? (got == 1 ? @"comes close" : @"fit or come close") : got == 1 ? @"fits everything you asked for" : @"fit everything you asked for", look]];
-        else if (everywhere) [notes addObject:[NSString stringWithFormat:@"Only %@ %@.", Songs(got), !exact ? (got == 1 ? @"comes close" : @"fit or come close") : got == 1 ? @"fits everything you asked for" : @"fit everything you asked for"]];
+        else if (q.minutes > 0) [notes addObject:[NSString stringWithFormat:@"Only %@ (%@) %@.%@", Songs(got), Lasting(seconds), do_, look]];
+        else if (everywhere) [notes addObject:[NSString stringWithFormat:@"Only %@ %@.", Songs(got), do_]];
         else [notes addObject:[NSString stringWithFormat:@"Only %@ in %@ %@ this.%@", Songs(got), where, got == 1 ? @"fits" : @"fit", look]];
     }
     // What's a little off, and what couldn't be checked, said as it is.
