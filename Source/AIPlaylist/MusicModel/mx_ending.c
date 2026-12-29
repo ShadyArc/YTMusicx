@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "mx_loud.h"
 #include "mx_sweep.h"
 
 #define REACH 32            // frames read each side of a point between two frames
@@ -86,6 +87,12 @@ int mx_ending_add(mx_ending *e, const float *pcm, int frames) {
 }
 
 double mx_ending_loaded(const mx_ending *e) { return e ? e->start + (double)e->frames / e->rate : NAN; }
+
+double mx_ending_loudness(const mx_ending *e, double from, double to) {
+    if (!e || !isfinite(from) || !isfinite(to)) return NAN;
+    double first = fmax(0, floor((from - e->start) * e->rate)), last = fmin((double)e->frames, floor((to - e->start) * e->rate));
+    return last > first ? mx_loudness(e->pcm + (long long)first * e->channels, (long)(last - first), e->channels, e->rate) : NAN;
+}
 
 // The song itself at its eased speed, frames first ... first + n - 1.
 static void read_song(const mx_ending *e, const mx_change *c, long long first, float *out, long long n) {

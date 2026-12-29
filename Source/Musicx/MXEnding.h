@@ -34,6 +34,10 @@
 - (BOOL)nextSoundsFrom:(double)sound;                         // YES when that moved where it comes in
 - (void)nextArrivedAt:(double)at;
 - (void)nextIsOther:(const mx_song_beats *)beats;
+// How loud it is from where it comes in, `enter`, as it's heard (mx_loud.h): after a much quieter ending it
+// lands lower and rises (mx_change_match). `done`, on a queue of ours: how loud the old song is before it, NAN when that can't be told,
+// and in words how loud every 5 of its last 20 seconds are, for the test log.
+- (void)nextIsAsLoudAs:(double)level from:(double)enter done:(void (^)(double old, NSString *before, mx_change change))done;
 - (void)nextStartIsOff;                                       // ...and it won't be there then, after all
 - (void)settle;                                               // it runs: nothing moves any more
 @end

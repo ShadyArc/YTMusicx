@@ -6,6 +6,8 @@
 //   apart (mx_sweep.h). It ends on the last bar line before the old song's music ends.
 // - The short fade, for everything else: the next song's first bar lands on that bar line. The
 //   old one eases down a little before it, loses its bass just before it, and trails off under it.
+//   When the old one is much quieter by then, the next song lands about as loud as that and rises
+//   to its own volume over a few bars, so it doesn't come in all of a sudden.
 // - Beat to beat, when the old song's beat stops and a long echo is all that's left: the next song's
 //   first bar lands on the bar line where the beat stops, and the echo fades away under it. When the
 //   two can't do that, it's a short fade soon after: the next song never waits until the echo is gone.
@@ -42,6 +44,11 @@ extern "C" {
 #define MX_ECHO_PLAYED 4.0       // ...or this long, without a beat; what's left of it after that is next to silence
 #define MX_ECHO_PICKUP 0.1       // ...with only this much heard before its first bar: the old song's beat still plays there
 #define MX_PICKUP_SECONDS 1.5    // short: this much of the next song before its first bar is heard, rising
+#define MX_MATCH_SECONDS 3.0     // short: how loud the two are is judged by this much of the old song before it, and of the next from there
+#define MX_MATCH_ABOVE_DB 1.0    // ...the next song lands this much louder than the old one at most...
+#define MX_MATCH_LEAST_DB 2.0    // ...unless that takes less than this: then it's left as it is
+#define MX_MATCH_MOST_DB 12.0    // ...and never lower than this, so it isn't empty
+#define MX_MATCH_DB_A_SECOND 1.5 // ...and gets back up to its own volume about this fast, in whole bars
 #define MX_SKIP_FROM 3.0         // a point further into the next song than this is reached by a seek
 #define MX_MOST_SKIPPED 13.0     // of music at the next song's start; with more of it before its full sound, it plays from its first bar
 #define MX_MOST_CUT 15.0         // of the old song's quiet end; a longer quiet end is played, unless it's an echo
@@ -101,6 +108,7 @@ typedef struct {
     double from;                // nothing before this is heard
     double skip;                // it's started here, by a seek; 0: from its start
     double next_beat;           // 0: not known
+    double match, rise;         // short: it lands at this many dB (0 or less), and is at its own volume this much later
 } mx_change;
 
 // What to do, asked again and again as the song nears its end.
@@ -128,6 +136,11 @@ int mx_change_sound(mx_change *c, double sound);
 // The next song plays already, at `at` on its clock, and its start couldn't be set: the change
 // is made to fit it.
 void mx_change_arrived(mx_change *c, double now, double made, double at);
+
+// How loud (mx_loud.h) the old song is in the MX_MATCH_SECONDS before the next one lands, without
+// what the change does to it, and how loud the next one is from there on. When the next one is clearly
+// louder it lands lower and rises. 1 when it does; 0 when it doesn't, or when it's too late at `clock`.
+int mx_change_match(mx_change *c, double clock, double old, double next);
 
 // Before YouTube is told to go on: another song is next now, or more is known about it. Plans the
 // change again, as far as what's made of the old song allows. `f->taken` is set.

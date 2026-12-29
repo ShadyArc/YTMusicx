@@ -19,6 +19,7 @@ void mx_ending_free(mx_ending *e);
 // More of the song's sound, in order, interleaved. 0, or negative when there's no memory for it.
 int mx_ending_add(mx_ending *e, const float *pcm, int frames);
 double mx_ending_loaded(const mx_ending *e); // song time up to which it has sound
+double mx_ending_loudness(const mx_ending *e, double from, double to); // of the song itself (mx_loud.h), song time; NAN: no sound there
 
 // Makes `frames` frames from frame `first` on. One stretch after the other: the filters carry on.
 // Silent where it has no sound.

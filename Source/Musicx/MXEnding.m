@@ -251,6 +251,26 @@ static double Seconds(CMTime t) { return CMTIME_IS_NUMERIC(t) ? CMTimeGetSeconds
     }
 }
 
+- (void)nextIsAsLoudAs:(double)level from:(double)enter done:(void (^)(double old, NSString *before, mx_change change))done {
+    dispatch_async(_queue, ^{
+        mx_change change = self.change;
+        double at = mx_change_song_time(&change, change.land), theirs = 20 * log10(MAX(self->_volume, 1e-4)), old;
+        while (self->_sound && !self.trouble && self->_next < self->_buffers.count && mx_ending_loaded(self->_sound) < at) [self decodeMore];
+        old = mx_ending_loudness(self->_sound, at - MX_MATCH_SECONDS, at) + theirs;
+        NSMutableArray<NSString *> *before = [NSMutableArray array];
+        for (double from = at - 20; from < at - 1; from += 5) {
+            double level = mx_ending_loudness(self->_sound, from, from + 5) + theirs;
+            [before addObject:isfinite(level) ? [NSString stringWithFormat:@"%.1f", level] : @"?"];
+        }
+        @synchronized (self) {
+            // Not when it comes in somewhere else by now: that gets its own level.
+            if (fabs(self->_change.enter - enter) < MX_START_SOON) mx_change_match(&self->_change, self.now, old, level);
+            change = self->_change;
+        }
+        done(old, [before componentsJoinedByString:@", "], change);
+    });
+}
+
 - (void)nextStartIsOff { @synchronized (self) { _startSet = NO; } }
 
 - (void)settle { @synchronized (self) { _startSet = _settled = YES; } }

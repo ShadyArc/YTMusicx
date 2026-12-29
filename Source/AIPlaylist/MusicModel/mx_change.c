@@ -31,6 +31,7 @@ static double speed_for(const mx_song_beats *old, const mx_song_beats *next) {
 // Where a short fade comes into the next song, and what's heard before that.
 static void short_entry(mx_change *c, const mx_song_beats *next, int may_skip) {
     c->skip = 0;
+    c->match = c->rise = 0;
     c->next_beat = has_beat(next) ? next->period : 0;
     c->enter = has_beat(next) ? fmax(0, next->first_bar) : NAN;
     double loud = !may_skip || !has_beat(next) ? NAN : next->early_bar >= 0 ? next->early_bar : next->loud_bar;
@@ -41,8 +42,8 @@ static void short_entry(mx_change *c, const mx_song_beats *next, int may_skip) {
         if (may_skip && c->enter > MX_SKIP_FROM) c->skip = fmax(0, c->from - 0.5);
         return;
     }
-    double pickup = c->echo ? MX_ECHO_PICKUP : MX_PICKUP_SECONDS;
-    c->from = c->enter > pickup ? c->enter - pickup : c->enter >= 0 ? 0 : NAN;
+    double most = c->echo ? MX_ECHO_PICKUP : MX_PICKUP_SECONDS;
+    c->from = c->enter > most ? c->enter - most : c->enter >= 0 ? 0 : NAN;
     if (may_skip && c->enter > MX_SKIP_FROM) c->skip = fmax(0, c->from - 0.5);
 }
 
@@ -280,6 +281,21 @@ void mx_change_arrived(mx_change *c, double now, double made, double at) {
     c->land = heard;
 }
 
+// What's heard of the next song before it lands, in seconds.
+static double pickup(const mx_change *c) { return isfinite(c->enter) && c->from < c->enter ? c->enter - c->from : 0; }
+
+int mx_change_match(mx_change *c, double clock, double old, double next) {
+    if (!c || c->kind != MX_CHANGE_SHORT || !isfinite(old) || !isfinite(next)) return 0;
+    if (!(clock < c->land - 0.75 * pickup(c))) return 0; // it's being heard already
+    double lower = fmin(next - old - MX_MATCH_ABOVE_DB, MX_MATCH_MOST_DB), bar = 4 * c->next_beat;
+    c->match = c->rise = 0;
+    if (lower < MX_MATCH_LEAST_DB) return 0;
+    c->match = -lower;
+    c->rise = lower / MX_MATCH_DB_A_SECOND;
+    if (bar > 0) c->rise = fmax(1, round(c->rise / bar)) * bar;
+    return 1;
+}
+
 void mx_change_again(mx_change *c, const mx_change_facts *f) {
     if (!c || !f || c->kind < MX_CHANGE_SHORT) return;
     // What's made may be on its way into the change already.
@@ -336,8 +352,10 @@ double mx_change_next_gain(const mx_change *c, double clock) {
         double t = clamp01((clock - c->land) / c->length);
         return t < 1 ? sin(t * M_PI_2) : 1;
     }
-    double pickup = isfinite(c->enter) && c->from < c->enter ? c->enter - c->from : 0;
-    return clamp01((clock - c->land + pickup + 0.01) / (pickup + 0.01));
+    double heard = pickup(c) + 0.01, up = clamp01((clock - c->land + heard) / heard);
+    if (!(c->match < 0)) return up;
+    double risen = c->rise > 0 ? clamp01((clock - c->land) / c->rise) : 1;
+    return risen < 1 ? up * pow(10, c->match * (1 - risen) / 20) : 1;
 }
 
 int mx_change_old_over(const mx_change *c, double clock) { return c->kind >= MX_CHANGE_SHORT && clock >= c->land + c->length; }
