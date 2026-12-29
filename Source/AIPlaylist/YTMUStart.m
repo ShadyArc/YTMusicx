@@ -8,7 +8,7 @@ static const NSUInteger kLeast = 5, kMost = 30; // songs of one
 @interface YTMUStart ()
 @property (nonatomic, readwrite) YTMUStartKind kind;
 @property (nonatomic, copy, readwrite) NSString *name, *note, *words;
-@property (nonatomic, copy, readwrite) NSArray<YTMUTrack *> *songs;
+@property (nonatomic, copy, readwrite) NSArray<YTMUTrack *> *songs, *among;
 @property (nonatomic, readwrite) YTMUDayPart dayPart;
 @property (nonatomic, readwrite) YTMUFromAct act;
 @property (nonatomic, readwrite) NSUInteger more;
@@ -132,6 +132,12 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
     @"|what(?:'?s|\\s+is|\\s+i'?m|\\s+i\\s+am)\\s+(?:(?:right\\s+)?now\\s+|currently\\s+)?(?:playing|listening\\s+to|on)(?!\\s+(?:a\\s+lot|lately|recently|most))(?:\\s+(?:right\\s+)?now|\\s+at\\s+the\\s+moment)?"
     @"|the\\s+current\\s+(?:song|track|one))(?!\\w)(?!\\s*:)";
 
++ (YTMUStart *)among:(NSArray<YTMUTrack *> *)songs title:(NSString *)title asked:(YTMUVibeQuery *)query {
+    if (!songs.count || !query) return nil;
+    YTMUStart *s = [self kind:YTMUStartMade name:title note:nil title:title];
+    s.among = songs; s.asked = query;
+    return s;
+}
 + (YTMUStart *)made:(NSString *)title reads:(YTMUVibeQuery *(^)(NSUInteger, BOOL *))reads {
     YTMUStart *s = [self kind:YTMUStartMade name:title note:nil title:title];
     s.reads = reads;
@@ -195,12 +201,13 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
 }
 
 - (NSDictionary *)dictionaryValue {
-    NSString *kind = self.kind == YTMUStartForgotten ? @"forgotten" : self.kind == YTMUStartAlike ? @"alike" : self.songs && self.act == YTMUFromOpen && self.kind < YTMUStartPlaylist ? @"these" : nil;
+    NSString *kind = self.among ? @"among" : self.kind == YTMUStartForgotten ? @"forgotten" : self.kind == YTMUStartAlike ? @"alike" : self.songs && self.act == YTMUFromOpen && self.kind < YTMUStartPlaylist ? @"these" : nil;
     if (!kind) return nil;
     NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObject:kind forKey:@"kind"];
     d[@"name"] = self.name; d[@"note"] = self.note; d[@"title"] = self.title;
     if (self.kind == YTMUStartAlike) d[@"artist"] = self.artists.firstObject;
-    if (self.songs) d[@"songs"] = [self.songs valueForKey:@"dictionaryValue"];
+    if (self.songs ?: self.among) d[@"songs"] = [self.songs ?: self.among valueForKey:@"dictionaryValue"];
+    if (self.among) d[@"asked"] = [self.asked dictionaryValue];
     return d;
 }
 
@@ -210,7 +217,9 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
     NSString *kind = text(@"kind");
     if ([kind isEqualToString:@"alike"]) return text(@"artist") ? [self alike:text(@"artist")] : nil;
     if ([kind isEqualToString:@"forgotten"]) return [self kind:YTMUStartForgotten name:text(@"name") note:text(@"note") title:text(@"title")];
-    if (![kind isEqualToString:@"these"] || ![d[@"songs"] isKindOfClass:[NSArray class]]) return nil;
+    BOOL among = [kind isEqualToString:@"among"];
+    if (among && ![d[@"asked"] isKindOfClass:[NSDictionary class]]) return nil;
+    if ((!among && ![kind isEqualToString:@"these"]) || ![d[@"songs"] isKindOfClass:[NSArray class]]) return nil;
     NSMutableArray<YTMUTrack *> *songs = [NSMutableArray array];
     for (NSDictionary *s in d[@"songs"]) {
         if (![s isKindOfClass:[NSDictionary class]]) continue;
@@ -218,7 +227,7 @@ static NSString *const kLikeIt = @"(?:\\bthat\\s+(?=goes?\\s))?\\b(?:like|simila
         for (NSString *k in @[@"title", @"artist", @"source"]) if (s[k] && ![s[k] isKindOfClass:[NSString class]]) ok = NO;
         if (ok && [s[@"plays"] isKindOfClass:[NSNumber class]]) [songs addObject:[YTMUTrack trackWithDictionary:s]];
     }
-    return [self these:songs title:text(@"title")];
+    return among ? [self among:songs title:text(@"title") asked:[YTMUVibeQuery queryWithDictionary:d[@"asked"]]] : [self these:songs title:text(@"title")];
 }
 
 - (YTMUVibeQuery *)query {

@@ -515,6 +515,7 @@ static NSString *YearsName(YTMUVibeQuery *q) {
 // Their own songs count when they're in the sources picked: liked songs, and
 // history (YouTube Music's, plus songs this tweak saw them really listen to).
 - (BOOL)inSources:(YTMUTrack *)t {
+    if (self.only) return YES; // chosen one by one
     NSUInteger s = self.asked.sources & YTMULibrarySourceBoth;
     if (!s) s = YTMULibrarySourceBoth; // "Everywhere" on its own still includes their songs
     if ((s & YTMULibrarySourceLiked) && [t.source isEqualToString:@"liked"]) return YES;
@@ -1332,7 +1333,7 @@ static NSString *NameOfShare(NSDictionary *share) {
 - (void)addLibraryPool:(YTMUProgress)progress from:(double)a to:(double)b {
     NSMutableArray<YTMUTrack *> *pool = [NSMutableArray array];
     NSUInteger total = 0;
-    for (YTMUTrack *t in self.library) {
+    for (YTMUTrack *t in self.only ?: self.library) {
         if (![self inSources:t]) continue;
         total++;
         YTMUPlaylistItem *known = [self itemFor:t]; // or a search found another copy of it
@@ -1992,6 +1993,7 @@ static BOOL SoundsClassic(NSString *prompt) {
     @synchronized(c) {
         c.playlistLabels = self.playlistLabels;
         c.givenBefore = self.givenBefore;
+        c.only = self.only;
     }
     return c;
 }
@@ -2227,6 +2229,7 @@ static BOOL SoundsClassic(NSString *prompt) {
     self.basisName = start.playlist ?: start.basis ?: (start.likeThem ? start.name : nil); self.basis = self.basisName ? start.songs ?: start.without : nil;
     self.basisRecordings = nil;
     BOOL again = start.kind == YTMUStartAgain, another = start.kind == YTMUStartAnother;
+    self.only = start.among;
     if (!start.playlist && !again && !another) return start.songs ? [self listOf:start.songs for:query progress:progress] : [self buildFor:query progress:progress];
     YTMULibrary *library = [YTMULibrary shared];
     [library beginForegroundWork];

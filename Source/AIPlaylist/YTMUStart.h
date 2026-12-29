@@ -26,6 +26,7 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 @property (nonatomic, copy, readonly) NSString *name, *note;       // on its tile: "Forgotten", "23 you loved"
 @property (nonatomic, copy) NSString *title;                       // the playlist's: "Forgotten favourites"
 @property (nonatomic, copy, readonly) NSArray<YTMUTrack *> *songs; // exactly these; nil: picked for the request
+@property (nonatomic, copy, readonly) NSArray<YTMUTrack *> *among; // picked from only these; nil: from all
 @property (nonatomic, readonly) YTMUDayPart dayPart;               // of YTMUStartDayPart
 // A new one each time. With an AI, similar artists are worth asking it for (`words`), nil otherwise.
 - (YTMUVibeQuery *)query;
@@ -44,6 +45,7 @@ typedef NS_ENUM(NSInteger, YTMUFromAct) { YTMUFromOpen, YTMUFromGrow, YTMUFromTw
 + (NSArray<YTMUStart *> *)startsFrom:(YTMUListening *)listening library:(NSArray<YTMUTrack *> *)library now:(NSTimeInterval)now;
 + (YTMUStart *)repeatOf:(NSArray<YTMUTrack *> *)songs; // nil when there are too few
 + (YTMUStart *)these:(NSArray<YTMUTrack *> *)songs title:(NSString *)title; // however few; nil without any
++ (YTMUStart *)among:(NSArray<YTMUTrack *> *)songs title:(NSString *)title asked:(YTMUVibeQuery *)query; // picked for the request, from only these
 + (YTMUStart *)bestOf:(NSString *)artist;
 + (YTMUStart *)alike:(NSString *)artist;
 + (YTMUStart *)likeSong:(YTMUTrack *)song;

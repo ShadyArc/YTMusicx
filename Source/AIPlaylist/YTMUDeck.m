@@ -57,6 +57,7 @@ static NSString *Songs(NSUInteger count, NSString *note) {
     NSUInteger sources = YTMULibrarySourceBoth | (self.fresh ? YTMULibrarySourceEverywhere : 0);
     if (self.start) {
         YTMUVibeQuery *q = [self.start query];
+        if (self.start.among) return q; // theirs, with where its songs come from
         q.sources = sources;
         return q;
     }
@@ -87,6 +88,12 @@ static NSString *Songs(NSUInteger count, NSString *note) {
     return c;
 }
 
+- (YTMUCard *)from:(YTMUStart *)start {
+    YTMUCard *c = [self called:self.name];
+    c.start = start; c.settings = nil;
+    c.key = [self.key stringByAppendingFormat:@":%lu", (unsigned long)[[[start.songs ?: start.among valueForKey:@"videoId"] componentsJoinedByString:@","] hash]];
+    return c;
+}
 - (YTMUCard *)called:(NSString *)name {
     YTMUCard *c = [YTMUCard new];
     c.key = self.key; c.name = name; c.note = self.note; c.words = self.words; c.icon = self.icon; c.hue = self.hue;
@@ -270,6 +277,11 @@ static YTMUDeckTheme *ThemeFor(NSString *mark) {
     return t;
 }
 
+NSString *YTMUKindCalled(NSString *mark, BOOL inside) {
+    YTMUDeckTheme *t = ThemeFor(mark);
+    return inside ? t.inside : t.name;
+}
+
 #pragma mark - The ways to split one
 
 static const char *const kBeat = "%@, mostly beat";
@@ -322,13 +334,23 @@ static NSString *DecadeName(NSInteger decade) { return decade < 2000 ? [NSString
 @property (nonatomic, strong) NSMutableArray<NSSet<NSString *> *> *taken; // songs of the cards so far
 @property (nonatomic, strong) NSMutableSet<NSString *> *names, *keys;
 @property (nonatomic) double all;
+@property (nonatomic) NSUInteger least; // songs of a kind, for it to be one of theirs
 @end
 
 @implementation YTMUDeck
 
++ (NSArray<NSString *> *)kindsOf:(YTMUDeckFacts *)facts {
+    YTMUDeck *d = [YTMUDeck new];
+    d.facts = facts; d.least = 3;
+    [d look];
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (YTMUDeckTheme *t in [d.themes arrayByAddingObjectsFromArray:d.styles]) if (!t.language) [out addObject:t.mark];
+    return out;
+}
+
 + (NSArray<YTMUCardRow *> *)rowsFrom:(YTMUDeckFacts *)facts fits:(YTMUFitting *(^)(YTMUVibeQuery *))fits {
     YTMUDeck *d = [YTMUDeck new];
-    d.facts = facts; d.fits = fits;
+    d.facts = facts; d.fits = fits; d.least = kLeast;
     d.taken = [NSMutableArray array]; d.names = [NSMutableSet set]; d.keys = [NSMutableSet set];
     [d look];
     BOOL some = d.songs.count >= kLeast;
@@ -410,7 +432,7 @@ static NSArray<YTMUDeckTheme *> *MostFirst(NSArray<YTMUDeckTheme *> *themes) {
     NSMutableArray<YTMUDeckTheme *> *themes = [NSMutableArray array], *styles = [NSMutableArray array];
     for (NSString *k in with) {
         if (![k hasPrefix:@"k:"] && ![k hasPrefix:@"l:"] && [k rangeOfString:@"/"].location == NSNotFound) continue;
-        if (with[k].count < kLeast || [k isEqualToString:@"l:none"] || [k hasSuffix:@"~"]) continue;
+        if (with[k].count < self.least || [k isEqualToString:@"l:none"] || [k hasSuffix:@"~"]) continue;
         // Everything's in English for most: only worth saying next to another language.
         if ([k isEqualToString:@"l:en"] && with[k].count > songs.count * 0.6) continue;
         YTMUDeckTheme *t = ThemeFor(k);

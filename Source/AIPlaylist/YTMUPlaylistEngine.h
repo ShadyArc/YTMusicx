@@ -65,6 +65,9 @@ typedef void (^YTMUProgress)(NSString *text, double fraction);
 // other songs come this time, while others fit as well, and another one opens the list.
 @property (nonatomic, copy) NSArray<NSArray<NSString *> *> *givenBefore;
 
+// What's picked from, in place of all their songs: those of a card. Also ones that aren't in the library any more.
+@property (nonatomic, copy) NSArray<YTMUTrack *> *only;
+
 - (instancetype)initWithLibrary:(NSArray<YTMUTrack *> *)library;
 
 @property (nonatomic, strong, readonly) YTMUVibeQuery *query;

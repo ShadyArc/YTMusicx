@@ -181,7 +181,7 @@ static YTMUChip *FeelChip(YTMUVibeQuery *q, BOOL add) {
 
 static YTMUChip *EnergyChip(YTMUVibeQuery *q, BOOL add) {
     static NSArray *levels; static dispatch_once_t once;
-    dispatch_once(&once, ^{ levels = @[@[@"Very calm", @0.1], @[@"Low energy", @0.3], @[@"Medium energy", @0.5], @[@"Upbeat", @0.7], @[@"High energy", @0.9]]; });
+    dispatch_once(&once, ^{ levels = @[@[@"Very calm", @0.1], @[@"Low energy", @0.3], @[@"Medium energy", @0.5], @[@"Lively", @0.7], @[@"High energy", @0.9]]; });
     YTMUVibeQuery *feel = FeelOf(q, q.moods);
     BOOL own = q.energy >= 0 && !q.stages.count && !Near(q.energy, feel.energy);
     if (!add && !own) return nil;
@@ -616,6 +616,26 @@ static NSString *Without(NSString *text, NSDictionary *settings) {
 }
 
 + (NSString *)lengthOf:(NSInteger)minutes { return Long(minutes); }
+
++ (YTMUChip *)chip:(NSString *)kind in:(YTMUVibeQuery *)q usual:(NSUInteger)usual {
+    typedef YTMUChip *(*Make)(YTMUVibeQuery *, BOOL);
+    static const struct { const char *kind; Make make; } all[] = {
+        {"feel", FeelChip}, {"energy", EnergyChip}, {"speed", SpeedChip}, {"shape", ShapeChip}, {"music", MusicChip}, {"language", LanguageChip}, {"years", YearsChip},
+        {"voice", VoiceChip}, {"known", KnownChip}, {"new", NewChip}, {"limit", LimitChip}, {"each", EachChip}, {"version", VersionChip}, {"artist", ArtistChip}, {"like", LikeChip}, {"about", AboutChip},
+    };
+    if ([kind isEqualToString:@"length"]) return LengthChip(q, usual, NO) ?: LengthChip(q, usual, YES);
+    if ([kind isEqualToString:@"parts"]) return PartsChips(q).firstObject;
+    if ([kind isEqualToString:@"no"]) return [self toAddTo:q usual:usual].lastObject;
+    for (NSUInteger i = 0; i < sizeof all / sizeof *all; i++) if ([kind isEqualToString:@(all[i].kind)]) return all[i].make(q, NO) ?: all[i].make(q, YES);
+    return nil;
+}
++ (NSDictionary *)minutes:(NSInteger)minutes { return Minutes(minutes); }
++ (NSDictionary *)songs:(NSUInteger)count { return count ? Songs(count) : AllThatFit(); }
++ (NSDictionary *)kinds:(NSArray<NSString *> *)kinds { return KindsOf(kinds); }
++ (NSArray<NSString *> *)kindsIn:(YTMUVibeQuery *)query { return KindsIn(query); }
++ (NSDictionary *)feelings:(NSArray<NSString *> *)moods in:(YTMUVibeQuery *)query { return Feel(query, moods); }
++ (NSString *)word:(NSString *)mood in:(YTMUVibeQuery *)query { return TheirWord(query, mood); }
++ (NSString *)nameOfPart:(NSDictionary *)part { return PartName(part); }
 + (NSString *)whatChanged:(YTMUVibeQuery *)old to:(YTMUVibeQuery *)now {
     NSArray<YTMUChip *> *a = [self in:old usual:old.count], *b = [self in:now usual:old.count];
     if (old.countSaid || old.everything) a = [self in:old usual:25];

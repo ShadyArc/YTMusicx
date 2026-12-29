@@ -15,12 +15,13 @@ static NSString *const kStop = @"(?=\\s*(?:,|;|:|\\.(?:\\s|$)|!|\\?|\\bbut\\b|\\
 
 #pragma mark - Length
 
-// "45 min", "2 hours", "an hour and a half", "1h 30m", "a couple of hours".
+// "45 min", "2 hours", "an hour and a half", "3 and a half hours", "1h 30m", "a couple of hours".
 static NSInteger MinutesIn(NSString *t, NSMutableArray<NSValue *> *ranges) {
     NSInteger total = 0;
     NSMutableString *left = [t mutableCopy];
     NSString *notLength = @"(?<!last )(?<!past )(?<!previous )(?<!under )(?<!over )(?<!than )(?<!every )(?<!first )(?<!in )";
     NSArray *patterns = @[
+        @[@"\\b(\\d{1,2})\\s+and\\s+an?\\s+(half|quarter)\\s*-?\\s*(?:hours?|hrs?)\\b", @0],
         @[@"\\b(\\d{1,2}(?:\\.\\d+)?|an?)\\s*(?:hours?|hrs?|h)\\s+and\\s+(?:a\\s+)?(half|quarter)\\b", @0],
         @[@"\\b(\\d{1,2})\\s*(?:hours?|hrs?|h)\\s*(?:and\\s+)?(\\d{1,2})\\s*(?:minutes?|mins?|m)?\\b(?!\\s*(?:songs?|tracks?|bpm|to\\b|-))", @1],
         @[@"\\b(half)\\s+(?:an?\\s+)?hour\\b", @2],
@@ -321,7 +322,7 @@ static NSArray<YTMURequestPart *> *StagesIn(NSMutableString *t, YTMUPhraseSays (
     ReplaceAll(s, @"\\b(two|three|four|five|six|seven|eight|nine)\\b", ^NSString *(NSTextCheckingResult *m, NSString *src) {
         return [units[Group(m, 1, src).lowercaseString] stringValue];
     });
-    ReplaceAll(s, @"\\bone\\s+(songs?|tracks?|hours?)\\b", ^NSString *(NSTextCheckingResult *m, NSString *src) {
+    ReplaceAll(s, @"\\bone\\s+(songs?|tracks?|hours?|and\\s+an?\\s+(?:half|quarter)\\s+hours?)\\b", ^NSString *(NSTextCheckingResult *m, NSString *src) {
         return [@"1 " stringByAppendingString:Group(m, 1, src)];
     });
     return s;

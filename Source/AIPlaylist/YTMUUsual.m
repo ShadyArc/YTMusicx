@@ -71,14 +71,15 @@ static const double kNew = 0.4;
 }
 
 - (void)rule:(YTMUVibeQuery *)q asked:(YTMUVibeQuery *)query {
-    if (!q.perArtist && !query.artists.count) q.perArtist = self.perArtist;
-    if (self.clean) {
+    BOOL (^open)(NSString *) = ^BOOL(NSString *key) { return ![query.settled containsObject:key]; }; // not chosen for this one
+    if (!q.perArtist && !query.artists.count && open(@"per_artist")) q.perArtist = self.perArtist;
+    if (self.clean && open(@"allow_explicit")) {
         YTMUVibeQuery *read = [YTMUVibeQuery defaultQuery];
         read.allowExplicit = NO;
         [YTMUTaste rule:read outOf:q asked:query];
     }
-    if (self.anyVersion && !q.versions.count) q.anyVersion = YES;
-    if (self.plainOrder && !Matches([NSString stringWithFormat:@" %@ ", query.prompt ?: @""], @"\\b(?:mix(?:es|ing|able)?\\s+(?:well|together|into)|flow\\w*|transition\\w*|seamless\\w*|dj)\\b")) q.plainOrder = YES;
+    if (self.anyVersion && !q.versions.count && open(@"any_version")) q.anyVersion = YES;
+    if (self.plainOrder && open(@"plain_order") && !Matches([NSString stringWithFormat:@" %@ ", query.prompt ?: @""], @"\\b(?:mix(?:es|ing|able)?\\s+(?:well|together|into)|flow\\w*|transition\\w*|seamless\\w*|dj)\\b")) q.plainOrder = YES;
 }
 
 @end

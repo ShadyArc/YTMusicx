@@ -39,7 +39,7 @@ const NSUInteger YTMUMostSongs = 300;
 }
 
 - (NSDictionary *)dictionaryValue {
-    return @{@"prompt": self.prompt ?: @"", @"vibe_text": self.vibeText ?: @"", @"moods": self.moods ?: @[],
+    NSDictionary *d = @{@"prompt": self.prompt ?: @"", @"vibe_text": self.vibeText ?: @"", @"moods": self.moods ?: @[],
              @"energy": @(self.energy), @"valence": @(self.valence),
              @"min_valence": @(self.minValence), @"max_energy": @(self.maxEnergy),
              @"min_tempo": @(self.minTempo), @"max_tempo": @(self.maxTempo),
@@ -54,6 +54,10 @@ const NSUInteger YTMUMostSongs = 300;
              @"max_seconds": @(self.maxSeconds), @"min_seconds": @(self.minSeconds), @"start_known": @(self.startKnown), @"typed": self.typed ?: @"",
              @"popularity": self.popularity ?: @"", @"themes": self.themes ?: @[], @"forgotten": @(self.forgotten), @"versions": self.versions ?: @[], @"new_asked": @(self.newAsked),
              @"count_said": @(self.countSaid), @"everything": @(self.everything), @"any_version": @(self.anyVersion), @"plain_order": @(self.plainOrder)};
+    if (!self.settled.count) return d;
+    NSMutableDictionary *more = [d mutableCopy];
+    more[@"settled"] = self.settled;
+    return more;
 }
 
 static NSArray *StrArr(id v) {
@@ -150,7 +154,7 @@ static NSArray<NSDictionary *> *Parts(id v) {
     q.styles = StrArr(d[@"styles"]);
     q.excludeGenres = StrArr(d[@"exclude_genres"]);
     q.excludeTerms = StrArr(d[@"exclude_terms"]);
-    q.excludeArtists = StrArr(d[@"exclude_artists"]);
+    q.excludeArtists = Names(d[@"exclude_artists"]);
     q.artists = Names(d[@"artists"]);
     q.languages = StrArr(d[@"languages"]);
     q.excludeLanguages = StrArr(d[@"exclude_languages"]);
@@ -185,6 +189,7 @@ static NSArray<NSDictionary *> *Parts(id v) {
     q.everything = Num(d[@"everything"], 0) > 0;
     q.anyVersion = Num(d[@"any_version"], 0) > 0;
     q.plainOrder = Num(d[@"plain_order"], 0) > 0;
+    q.settled = StrArr(d[@"settled"]);
     NSUInteger sources = (NSUInteger)Num(d[@"sources"], YTMULibrarySourceBoth);
     if (!(sources & YTMULibrarySourceBoth)) sources |= YTMULibrarySourceBoth; // there's always some library to start from
     q.sources = sources;

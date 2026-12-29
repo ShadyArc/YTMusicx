@@ -26,6 +26,7 @@
 + (YTMUCard *)cardOf:(YTMUVibeQuery *)query name:(NSString *)name songs:(NSUInteger)count;
 - (YTMUCard *)counted:(NSUInteger)count; // the same with another number of songs, in its note too
 - (YTMUCard *)called:(NSString *)name;   // the same under another name
+- (YTMUCard *)from:(YTMUStart *)start;   // the same, but of certain songs
 
 - (NSDictionary *)dictionaryValue; // to keep one
 + (YTMUCard *)cardWithDictionary:(NSDictionary *)dict; // nil when it isn't one
@@ -52,7 +53,12 @@
 @property (nonatomic, copy) NSSet<NSString *> *before;                            // keys "New ones" is to replace
 @end
 
+// What a kind is called on the cards: "Sinhala dance", "Techno"; inside a sentence "techno". nil for no kind.
+FOUNDATION_EXPORT NSString *YTMUKindCalled(NSString *mark, BOOL inside);
+
 @interface YTMUDeck : NSObject
 // fits: what the engine counts for a request (YTMUPlaylistEngine whatFits:). Takes a while: not on the main thread.
+// The kinds of music they have songs of, most played first: "k:techno", "si/edm". Ones heard by ear come last.
++ (NSArray<NSString *> *)kindsOf:(YTMUDeckFacts *)facts;
 + (NSArray<YTMUCardRow *> *)rowsFrom:(YTMUDeckFacts *)facts fits:(YTMUFitting *(^)(YTMUVibeQuery *query))fits;
 @end

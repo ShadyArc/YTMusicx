@@ -29,6 +29,16 @@
 // A finished playlist's request with other settings: the words of what's gone go too, so nothing reads it
 // back in. Reads the request once for every word: not on the main thread.
 + (YTMUVibeQuery *)change:(YTMUVibeQuery *)query with:(NSDictionary *)settings;
+// For a page with every setting on it: the chip of one kind, as it is or as it's to be added; and what a length,
+// kinds of music (genres and styles by name) or feelings do to a request.
++ (YTMUChip *)chip:(NSString *)kind in:(YTMUVibeQuery *)query usual:(NSUInteger)usual;
++ (NSDictionary *)minutes:(NSInteger)minutes;
++ (NSDictionary *)songs:(NSUInteger)count; // 0: all that fit
++ (NSDictionary *)kinds:(NSArray<NSString *> *)kinds;
++ (NSArray<NSString *> *)kindsIn:(YTMUVibeQuery *)query; // styles, and the genres that aren't only there for one
++ (NSDictionary *)feelings:(NSArray<NSString *> *)moods in:(YTMUVibeQuery *)query;
++ (NSString *)word:(NSString *)mood in:(YTMUVibeQuery *)query; // the one they used for it, else nil
++ (NSString *)nameOfPart:(NSDictionary *)part;
 + (NSString *)lengthOf:(NSInteger)minutes; // "45 min", "1 hour", "1 h 15 min"
 + (NSString *)whatChanged:(YTMUVibeQuery *)old to:(YTMUVibeQuery *)now; // "1 hour, without “Gym”"; nil when nothing shows
 + (NSString *)alsoSay:(YTMUVibeQuery *)query;                             // "no remixes, only 2020s, female vocals": what it doesn't say; nil when that's nothing
