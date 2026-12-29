@@ -26,6 +26,7 @@
 + (YTMUCard *)cardOf:(YTMUVibeQuery *)query name:(NSString *)name songs:(NSUInteger)count;
 - (YTMUCard *)counted:(NSUInteger)count; // the same with another number of songs, in its note too
 - (YTMUCard *)called:(NSString *)name;   // the same under another name
+- (YTMUCard *)lookingLike:(YTMUCard *)card; // with that one's icon and colour; nil: as it is
 - (YTMUCard *)from:(YTMUStart *)start;   // the same, but of certain songs
 
 - (NSDictionary *)dictionaryValue; // to keep one

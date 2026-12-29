@@ -259,7 +259,7 @@ static double Day(NSTimeInterval at) { return floor((at + [[NSTimeZone localTime
 }
 
 - (YTMUCard *)change:(YTMUCard *)card to:(YTMUVibeQuery *)query songs:(NSUInteger)count {
-    YTMUCard *new = [YTMUCard cardOf:query name:card.name songs:count];
+    YTMUCard *new = [[YTMUCard cardOf:query name:card.name songs:count] lookingLike:card];
     @synchronized (self) {
         YTMUCard *was = Find(card, _kept);
         if (!was) return [self keep:new];

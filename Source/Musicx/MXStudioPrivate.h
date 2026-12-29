@@ -1,8 +1,11 @@
 #import "MXStudioViewController.h"
+#import "MXDeck.h"
+#import "MXDeckView.h"
 #import "MXDreamUI.h"
 #import "MXListViews.h"
 #import "MXMaking.h"
 #import "MXPage.h"
+#import "MXPickerPage.h"
 #import "MXTalk.h"
 #import "MXTalkOver.h"
 #import "../AIPlaylist/YTMUAccount.h"
@@ -10,7 +13,8 @@
 #import "../AIPlaylist/YTMUMadeLists.h"
 #import "../AIPlaylist/YTMUPlaylistEngine.h"
 
-// The studio in four files: MXStudioViewController (the request, making the playlist, playing it),
+// The studio in five files: MXStudioViewController (the request, making the playlist, playing it),
+// MXStudioCards (Play now, and the cards made for them),
 // MXStudioStart (what else to start from), MXStudioChips (what's understood while typing) and MXStudioList (the playlist and every change to it).
 
 typedef NS_ENUM(NSInteger, MXStudioState) {
@@ -57,13 +61,30 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 @property (nonatomic, strong) UIStackView *recentStack;
 @property (nonatomic, strong) UIStackView *composerStack, *headStack, *restStack; // over and under the prompt and its chips
 @property (nonatomic, strong) UIStackView *bubbleStack; // setup steps still missing
-@property (nonatomic, strong) UILabel *bigTitle;
+@property (nonatomic, strong) UIView *pillFace;         // on the empty prompt: "Or say what you want…"
+@property (nonatomic, copy) NSArray<NSLayoutConstraint *> *micByCreate, *micInPill;
+@property (nonatomic, readonly) BOOL pill;            // nothing typed, nothing going on: only a line high
+// Play now and the cards (MXStudioCards)
+@property (nonatomic, strong) MXTap *playNow, *playDisc;
+@property (nonatomic, strong) UILabel *playNote;
+@property (nonatomic, strong) MXRow *mixRow;            // Pick and mix
+@property (nonatomic, strong) MXDeckView *deckView;
+@property (nonatomic, copy) NSString *deckShown, *deckSeen; // what's in it now; what they were last shown
+@property (nonatomic, copy) NSString *deckBefore;       // “New ones” was tapped: what was there
+@property (nonatomic, strong) YTMUCards *cards;       // of the account they're of
+@property (nonatomic) NSUInteger playTurn;            // bumped by every ▶: the last one plays
+@property (nonatomic, copy) void (^whenRead)(void);   // tapped before their songs were read
+@property (nonatomic, copy) NSString *playsWhenMade;  // the list being made plays by itself; what's said then
+@property (nonatomic, weak) MXCardsPage *cardsPage;
+@property (nonatomic, weak) MXPickerPage *pickerPage;
 @property (nonatomic, strong) MXBubble *libraryBubble, *keyBubble;
+@property (nonatomic, strong) UIStackView *sourceTop;                  // the same switches under the chips, once there are words
+@property (nonatomic, strong) UIView *sourceLow;
 @property (nonatomic, strong) UIStackView *sourceHolder, *startHolder, *madeHolder, *ideaHolder; // MXStudioStart fills them
-@property (nonatomic, strong) UILabel *sourceCaption;
+@property (nonatomic, strong) UILabel *sourceCaption, *sourceTopCaption;
 @property (nonatomic, strong) MXTap *createButton, *micButton, *spareButton; // spare: "Surprise me", or "Clear"
-@property (nonatomic, strong) UILabel *createLabel, *spareLabel;
-@property (nonatomic, strong) UIImageView *micIcon, *spareIcon;
+@property (nonatomic, strong) UILabel *createLabel;
+@property (nonatomic, strong) UIImageView *micIcon;
 // What's understood so far (MXStudioChips)
 @property (nonatomic) BOOL typing;                    // only the request and its chips are shown
 @property (nonatomic) BOOL choosing;                  // a chip was opened: that stays without the keyboard
@@ -118,16 +139,32 @@ typedef NSArray<YTMUPlaylistItem *> *(^MXListWork)(YTMUPlaylistEngine *engine, N
 - (void)make:(YTMUStart *)start;    // asks first when there's a playlist that isn't saved
 - (void)playAll;
 - (void)playFrom:(NSUInteger)place;
+- (void)playFrom:(NSUInteger)place saying:(NSString *)what; // under the player, with a way back here
 - (void)talkForChange;
 - (void)showError:(NSError *)error;
 - (void)reloadRecents;
 - (void)createFor:(NSString *)typed start:(YTMUStart *)start;
+- (void)surprise;
 @end
 
 UILabel *MXStartHead(NSString *text); // over a section of the start screen
 
+@interface MXStudioViewController (Cards)
+- (UIView *)buildPlayNow;
+- (UIView *)buildMixRow;
+- (UIView *)buildDeck;
+- (void)showDeck;
+- (void)showPlayNow;           // for this part of the day
+- (void)cardsOnScreen:(BOOL)on;
+- (void)deckChanged:(NSNotification *)note;
+- (void)forgetCards;           // another account, or nobody
+- (void)playCard:(YTMUCard *)card; // nil: Play now
+- (void)stopTurning;
+@end
+
 @interface MXStudioViewController (Start)
 - (UIView *)buildSources;      // Liked, History, New
+- (UIView *)buildSourceTop;
 - (UIView *)buildStarts;       // this song, a playlist, artists, parts
 - (UIView *)buildMade;        // the playlists Musicx saved
 - (UIView *)buildIdeas;
@@ -149,6 +186,7 @@ UILabel *MXStartHead(NSString *text); // over a section of the start screen
 - (void)startTyping;
 - (void)stopTyping;
 - (void)fitPrompt;
+- (void)layPrompt;
 @end
 
 @interface MXStudioViewController (List) <UITableViewDataSource, UITableViewDelegate>

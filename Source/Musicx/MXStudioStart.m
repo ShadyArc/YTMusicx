@@ -34,13 +34,32 @@ static UIColor *RGB(int hex) { return [UIColor colorWithRed:(hex >> 16) / 255.0 
     UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[self.sourceHolder, MXInset(self.sourceCaption, 0, 4, 0)]];
     all.axis = UILayoutConstraintAxisVertical;
     all.spacing = 9;
+    self.sourceLow = all;
     [self showSources];
     return all;
 }
 
+- (UIView *)buildSourceTop {
+    self.sourceTopCaption = MXLabel(nil, 13.5, UIFontWeightRegular, MXDream.secondaryText);
+    self.sourceTop = [[UIStackView alloc] initWithArrangedSubviews:@[[UIView new], MXInset(self.sourceTopCaption, 0, 4, 0)]];
+    self.sourceTop.axis = UILayoutConstraintAxisVertical;
+    self.sourceTop.spacing = 9;
+    self.sourceTop.hidden = YES;
+    return self.sourceTop;
+}
+
 - (void)showSources {
+    [self.sourceHolder.arrangedSubviews.firstObject removeFromSuperview];
+    [self.sourceHolder addArrangedSubview:[self sourceChips]];
+    [self.sourceTop.arrangedSubviews.firstObject removeFromSuperview];
+    [self.sourceTop insertArrangedSubview:[self sourceChips] atIndex:0];
+    [self sayOfSources:[YTMUStart captionFor:[self selectedSources] newShare:[YTMUUsual shared].newShare]];
+}
+
+- (void)sayOfSources:(NSString *)text { self.sourceCaption.text = self.sourceTopCaption.text = text; }
+
+- (UIView *)sourceChips {
     NSUInteger on = [self selectedSources];
-    for (UIView *v in [self.sourceHolder.arrangedSubviews copy]) [v removeFromSuperview];
     __weak typeof(self) weakSelf = self;
     NSMutableArray<UIView *> *chips = [NSMutableArray array];
     for (NSArray *s in @[@[@"Liked", @"heart", @(YTMULibrarySourceLiked)], @[@"History", @"clock.arrow.circlepath", @(YTMULibrarySourceHistory)], @[@"New", @"sparkles", @(YTMULibrarySourceEverywhere)]]) {
@@ -49,15 +68,14 @@ static UIColor *RGB(int hex) { return [UIColor colorWithRed:(hex >> 16) / 255.0 
         if (on & bit) chip.accessibilityTraits |= UIAccessibilityTraitSelected;
         [chips addObject:chip];
     }
-    [self.sourceHolder addArrangedSubview:[[MXFlow alloc] initWithViews:chips]];
-    self.sourceCaption.text = [YTMUStart captionFor:on newShare:[YTMUUsual shared].newShare];
+    return [[MXFlow alloc] initWithViews:chips];
 }
 
 - (void)switchSource:(NSUInteger)bit {
     NSUInteger now = [self selectedSources] ^ bit;
     if (!now) { // songs have to come from somewhere
         [MXDream warning];
-        self.sourceCaption.text = [YTMUStart captionFor:0 newShare:0];
+        [self sayOfSources:[YTMUStart captionFor:0 newShare:0]];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self.sourceCaption.text);
         return;
     }

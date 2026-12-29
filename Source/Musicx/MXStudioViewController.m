@@ -219,6 +219,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     [nc addObserver:self selector:@selector(playingChanged) name:MXPlayingChangedNotification object:nil];
     [nc addObserver:self selector:@selector(themeChanged) name:MXThemeDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(accountChanged) name:YTMUAccountDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(deckChanged:) name:MXDeckDidChangeNotification object:nil];
     self.place = [YTMUAccount shared].place;
 
     if (self.initialPrompt.length) self.promptView.text = self.initialPrompt;
@@ -240,7 +241,9 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     [self showStarts];
     [self refreshMade];
     [self showIdeas];
-    [self showTitle];
+    [self showPlayNow];
+    if (self.isBeingPresented) [[MXDeck shared].cards showNewer]; // nobody has seen the others yet
+    [self showDeck];
     [[YTMULibrary shared] refreshCounts]; // the bubble's percentage; it posts progress when counted
     [self setupChanged];
     [self startPlaceholderTimer];
@@ -248,6 +251,9 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    [self cardsOnScreen:self.state == MXStudioStateCompose];
+    [self showDeck]; // seen from now on
+    [[MXDeck shared] refresh];
     // Gets to know songs not looked up yet while you type, so the playlist is quicker.
     YTMULibrary *library = [YTMULibrary shared];
     if ([library hasSavedCopy]) [library analyzeInBackground];
@@ -257,6 +263,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     [super viewDidDisappear:animated];
     [self endTalk];
     [self keepLook];
+    if (!self.presentedViewController) { [self cardsOnScreen:NO]; self.deckSeen = nil; [self stopTurning]; }
     [self.placeholderTimer invalidate];
     self.placeholderTimer = nil;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [[YTMUFeatureStore shared] save]; });
@@ -345,13 +352,6 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 
 #pragma mark - Building: compose
 
-- (NSString *)whenText {
-    NSInteger h = [[NSCalendar currentCalendar] component:NSCalendarUnitHour fromDate:[NSDate date]];
-    return h >= 5 && h < 12 ? @"this morning?" : h >= 12 && h < 18 ? @"today?" : @"tonight?";
-}
-
-- (void)showTitle { self.bigTitle.text = [@"What's the vibe " stringByAppendingString:[self whenText]]; }
-
 - (void)buildComposer {
     UIScrollView *scroll = [MXScrollView new];
     scroll.alwaysBounceVertical = YES;
@@ -359,10 +359,6 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     self.composer = scroll;
     [self fill:scroll];
-
-    self.bigTitle = MXLabel(nil, 32, UIFontWeightHeavy, MXDream.text);
-    self.bigTitle.accessibilityTraits = UIAccessibilityTraitHeader;
-    [self showTitle];
 
     // The prompt: a glass card.
     self.promptGlow = [UIView new];
@@ -391,18 +387,37 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     self.placeholderLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [self.promptCard.contentView addSubview:self.placeholderLabel];
 
-    // Under the words: something to start with or a way to start over, talking, and off it goes.
+    // With nothing typed it's one line high, and a tap anywhere on it starts typing.
+    UIImageView *glass = [[UIImageView alloc] initWithImage:MXSymbol(@"magnifyingglass", 17, UIImageSymbolWeightMedium)];
+    glass.tintColor = MXDream.secondaryText;
+    [glass setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [glass setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel *orSay = MXLabel(@"Or say what you want…", 17, UIFontWeightRegular, [UIColor colorWithWhite:1 alpha:0.62]);
+    orSay.numberOfLines = 1;
+    orSay.adjustsFontSizeToFitWidth = YES;
+    orSay.minimumScaleFactor = 0.7;
+    orSay.isAccessibilityElement = NO;
+    UIStackView *face = [[UIStackView alloc] initWithArrangedSubviews:@[glass, orSay]];
+    face.spacing = 12;
+    face.alignment = UIStackViewAlignmentCenter;
+    face.userInteractionEnabled = NO;
+    face.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.promptCard.contentView addSubview:face];
+    self.pillFace = face;
+
+    // Under the words: a way to start over, talking, and off it goes.
     __weak typeof(self) weakSelf = self;
-    self.spareIcon = [UIImageView new];
-    self.spareIcon.tintColor = MXDream.secondaryText;
-    self.spareLabel = MXLabel(nil, 15, UIFontWeightSemibold, MXDream.secondaryText);
-    self.spareLabel.numberOfLines = 1;
-    UIStackView *spare = [[UIStackView alloc] initWithArrangedSubviews:@[self.spareIcon, self.spareLabel]];
+    UIImageView *cross = [[UIImageView alloc] initWithImage:MXSymbol(@"xmark", 15, UIImageSymbolWeightSemibold)];
+    cross.tintColor = MXDream.secondaryText;
+    UILabel *clear = MXLabel(@"Clear", 15, UIFontWeightSemibold, MXDream.secondaryText);
+    clear.numberOfLines = 1;
+    UIStackView *spare = [[UIStackView alloc] initWithArrangedSubviews:@[cross, clear]];
     spare.spacing = 8;
     spare.alignment = UIStackViewAlignmentCenter;
     self.spareButton = [MXTap new];
     [self.spareButton hold:spare top:12 side:6 bottom:12];
-    self.spareButton.onTap = ^{ [weakSelf spareTapped]; };
+    self.spareButton.accessibilityLabel = @"Clear";
+    self.spareButton.onTap = ^{ [weakSelf clearPrompt]; };
     self.micIcon = [[UIImageView alloc] initWithImage:MXSymbol(@"mic", 17, UIImageSymbolWeightSemibold)];
     self.micIcon.contentMode = UIViewContentModeCenter;
     self.micButton = [MXTap new];
@@ -446,14 +461,22 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
         [self.spareButton.trailingAnchor constraintLessThanOrEqualToAnchor:self.micButton.leadingAnchor constant:-6],
         [self.micButton.widthAnchor constraintEqualToConstant:42],
         [self.micButton.heightAnchor constraintEqualToConstant:42],
-        [self.micButton.trailingAnchor constraintEqualToAnchor:self.createButton.leadingAnchor constant:-8],
-        [self.micButton.centerYAnchor constraintEqualToAnchor:self.createButton.centerYAnchor],
+        [face.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:18],
+        [face.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-60],
+        [face.centerYAnchor constraintEqualToAnchor:content.topAnchor constant:27],
         [self.createButton.heightAnchor constraintEqualToConstant:42],
         [self.createButton.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-14],
         [self.createButton.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-14],
     ]];
 
-    UIView *sources = [self buildSources], *starts = [self buildStarts], *made = [self buildMade], *ideas = [self buildIdeas];
+    self.micByCreate = @[[self.micButton.trailingAnchor constraintEqualToAnchor:self.createButton.leadingAnchor constant:-8],
+                         [self.micButton.centerYAnchor constraintEqualToAnchor:self.createButton.centerYAnchor]];
+    self.micInPill = @[[self.micButton.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-6],
+                       [self.micButton.centerYAnchor constraintEqualToAnchor:content.topAnchor constant:27]];
+    [NSLayoutConstraint activateConstraints:self.micByCreate];
+
+    UIView *sourceTop = [self buildSourceTop], *sources = [self buildSources], *starts = [self buildStarts], *made = [self buildMade], *ideas = [self buildIdeas];
+    UIView *playNow = [self buildPlayNow], *mix = [self buildMixRow], *deck = [self buildDeck];
     UILabel *fromHeader = MXStartHead(@"Start from");
     self.recentHeader = MXStartHead(@"Recent");
     self.recentStack = [UIStackView new];
@@ -464,7 +487,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     self.footerLabel.numberOfLines = 0;
     self.footerLabel.textAlignment = NSTextAlignmentCenter;
 
-    // Small bubbles for the setup steps still missing, under the title.
+    // Small bubbles for the setup steps still missing, over the cards.
     self.libraryBubble = [[MXBubble alloc] initWithDot:MXDream.sky];
     [self.libraryBubble addTarget:self action:@selector(libraryBubbleTapped) forControlEvents:UIControlEventTouchUpInside];
     self.keyBubble = [[MXBubble alloc] initWithDot:MXDream.pink];
@@ -474,19 +497,21 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     self.bubbleStack.alignment = UIStackViewAlignmentLeading;
     self.bubbleStack.spacing = 8;
 
-    UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[self.bigTitle, self.bubbleStack]];
-    head.spacing = 14;
-    UIStackView *rest = [[UIStackView alloc] initWithArrangedSubviews:@[sources, fromHeader, starts, made, self.recentHeader, self.recentStack, ideas, self.footerLabel]];
+    UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[playNow]];
+    UIStackView *rest = [[UIStackView alloc] initWithArrangedSubviews:@[mix, self.bubbleStack, deck, ideas, fromHeader, starts, sources, made, self.recentHeader, self.recentStack, self.footerLabel]];
     rest.spacing = 12;
-    for (UIView *v in @[sources, starts, made, self.recentStack, ideas]) [rest setCustomSpacing:28 afterView:v];
+    for (UIView *v in @[deck, sources, made, self.recentStack, ideas]) [rest setCustomSpacing:28 afterView:v];
+    [rest setCustomSpacing:22 afterView:mix];
+    [rest setCustomSpacing:22 afterView:self.bubbleStack];
     self.headStack = head;
     self.restStack = rest;
     UIView *chips = [self buildChips];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[head, self.promptGlow, chips, rest]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[head, self.promptGlow, chips, sourceTop, rest]];
     head.axis = rest.axis = stack.axis = UILayoutConstraintAxisVertical;
-    [stack setCustomSpacing:18 afterView:head];
-    [stack setCustomSpacing:14 afterView:self.promptGlow];
-    [stack setCustomSpacing:28 afterView:chips];
+    [stack setCustomSpacing:10 afterView:head];
+    [stack setCustomSpacing:10 afterView:self.promptGlow];
+    [stack setCustomSpacing:18 afterView:chips];
+    [stack setCustomSpacing:22 afterView:sourceTop];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:stack];
     self.composerStack = stack;
@@ -590,6 +615,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     [me endTalk];
     [me closeListPages]; // about that playlist, or what was typed
     me.loadingLibrary = NO;
+    [me forgetCards];
     if (me.state != MXStudioStateCompose || me.busy) [me startOver];
     else { [me reloadRecents]; [me setupChanged]; }
     [me readNow]; // other artists, and rules of its own
@@ -716,6 +742,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
             views[i].transform = CGAffineTransformIdentity;
         }
         if (state != MXStudioStateMaking) [self.making end];
+        if (self.view.window) { [self cardsOnScreen:state == MXStudioStateCompose]; [self showDeck]; }
         UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification,
             state == MXStudioStateMaking ? self.making.status : state == MXStudioStateResult ? self.tableView.tableHeaderView : nil);
     };
@@ -746,6 +773,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 
 - (void)promptChanged {
     self.placeholderLabel.hidden = self.promptView.text.length > 0;
+    [self layPrompt];
     BOOL empty = !Trimmed(self.promptView.text).length && !self.hand.any;
     // With nothing typed talking is what stands out; then making the playlist.
     UIColor *quiet = [UIColor colorWithWhite:1 alpha:0.13];
@@ -753,14 +781,11 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     self.micIcon.tintColor = empty ? MXDream.night : MXDream.text;
     self.createButton.backgroundColor = empty ? quiet : [UIColor whiteColor];
     self.createLabel.textColor = empty ? [UIColor colorWithWhite:1 alpha:0.5] : MXDream.night;
-    self.spareIcon.image = MXSymbol(!empty ? @"xmark" : [UIImage systemImageNamed:@"dice"] ? @"dice" : @"shuffle", 15, UIImageSymbolWeightSemibold);
-    self.spareLabel.text = self.spareButton.accessibilityLabel = empty ? @"Surprise me" : @"Clear";
     self.createPill.enabled = !empty;
     [self fitPrompt];
 }
 
-- (void)spareTapped {
-    if (!self.promptView.text.length && !self.hand.any) { [self surprise]; return; }
+- (void)clearPrompt {
     self.promptView.text = nil;
     [self.hand clear];
     [self promptChanged];
@@ -876,6 +901,8 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     card.onForget = ^{ [weakSelf endTalk]; };
     card.onDone = ^{ [weakCard showEnding]; [weakSelf.talk stop]; };
     self.talkView = card;
+    [self fitPrompt]; // room for what they say
+    [self layPrompt];
     [self.promptGlow addSubview:card];
     UILabel *hint = MXLabel(@"Changed your mind? Just say so: “no wait, make it 30”.", 14, UIFontWeightRegular, MXDream.secondaryText);
     hint.translatesAutoresizingMaskIntoConstraints = NO;
@@ -903,7 +930,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 - (void)composerSteppedBack:(BOOL)back {
     self.promptCard.alpha = back ? 0 : 1;
     self.headStack.alpha = back ? 0.3 : 1;
-    self.bubbleStack.alpha = self.chipStack.alpha = self.restStack.alpha = back ? 0 : 1;
+    self.chipStack.alpha = self.sourceTop.alpha = self.restStack.alpha = back ? 0 : 1;
 }
 
 // Over: done, forgotten, or the page goes elsewhere. What was said is taken in onEnd.
@@ -916,11 +943,14 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     if (!view) return;
     self.talkView = nil;
     self.talkHint = nil;
+    [self fitPrompt];
     view.userInteractionEnabled = NO;
     self.composer.scrollEnabled = YES;
     [UIView animateWithDuration:0.2 animations:^{
         view.alpha = hint.alpha = 0;
         [self composerSteppedBack:NO];
+        [self layPrompt];
+        [self.composer layoutIfNeeded];
     } completion:^(BOOL done) { [view removeFromSuperview]; [hint removeFromSuperview]; }];
 }
 
@@ -1084,6 +1114,8 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
         weakSelf.buildingEngine = engine;
         if (weakSelf.generation != token) return; // cancelled just now
         engine.title = start.title;
+        YTMUCards *cards = start.card ? [[YTMUAccount shared].place personal:[YTMUCards class]] : nil;
+        engine.givenBefore = cards ? [cards given:start.card] : nil; // a card gives other songs each time
         void (^step)(NSString *, double) = ^(NSString *text, double fraction) { report(text, 0.12 + 0.8 * MAX(0, MIN(1, fraction))); };
         engine.soFar = ^(NSArray<YTMUPlaylistItem *> *songs) {
             NSArray<MXMadeSong *> *made = [MXMadeSong of:songs];
@@ -1091,6 +1123,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
         };
         NSArray *items = [engine make:start for:query progress:step];
         engine.soFar = nil;
+        if (items.count && cards) [cards gave:[items valueForKeyPath:@"track.videoId"] for:start.card];
         NSDictionary *name = nil;
         UIImage *cover = nil;
         if (items.count && weakSelf.generation == token) {
@@ -1107,6 +1140,8 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
             if (!s || s.generation != token) return;
             s.busy = NO;
             if (s.buildingEngine == engine) s.buildingEngine = nil;
+            NSString *plays = s.playsWhenMade;
+            s.playsWhenMade = nil;
             if (!items.count) {
                 [s setState:MXStudioStateCompose animated:YES];
                 [MXDream warning];
@@ -1131,6 +1166,8 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
             [MXDream success];
             if (whyNot) [MXToast show:whyNot in:s.view];
             if (start.asks) [s.changeField startTyping];
+            if (plays && s.view.window && !s.presentedViewController)
+                [s playFrom:0 saying:[NSString stringWithFormat:@"%@ from “%@”", items.count == 1 ? @"1 song" : [NSString stringWithFormat:@"%lu songs", (unsigned long)items.count], plays]];
             [[YTMULibrary shared] analyzeInBackground]; // the rest of the library, for next time
         });
     });
@@ -1138,6 +1175,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 
 - (void)cancelMaking {
     self.generation++;
+    self.playsWhenMade = nil;
     [self.buildingEngine cancel];
     self.buildingEngine = nil;
     self.busy = NO;
@@ -1149,6 +1187,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 }
 
 - (void)failWith:(NSError *)error {
+    self.playsWhenMade = nil;
     self.busy = NO;
     self.loadingLibrary = NO;
     [self reloadRecents];
@@ -1185,6 +1224,7 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 - (void)startOver {
     [self keepLook];
     self.generation++;
+    self.playsWhenMade = nil;
     [self.buildingEngine cancel];
     self.buildingEngine = nil;
     [self.engine cancel]; // a change still being made
@@ -1213,7 +1253,9 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
 // Nothing is saved: a saved playlist is played as it is, an unsaved one through a temporary
 // YouTube list. This screen closes so the player can take over, and is kept, so ✨ brings
 // the playlist back.
-- (void)playFrom:(NSUInteger)row {
+- (void)playFrom:(NSUInteger)row { [self playFrom:row saying:nil]; }
+
+- (void)playFrom:(NSUInteger)row saying:(NSString *)what {
     NSMutableArray<NSString *> *ids = [NSMutableArray array];
     NSUInteger start = NSNotFound;
     for (NSUInteger i = 0; i < self.items.count; i++) {
@@ -1227,7 +1269,13 @@ static void InStudio(UIViewController *page, void (^then)(MXStudioViewController
     NSString *saved = self.saved ? self.origin.playlistId : nil;
     sKept = self;
     [MXPlayer closeMusicxScreens:^{
-        [MXPlayer playIds:ids from:start savedPlaylist:saved done:nil];
+        [MXPlayer playIds:ids from:start savedPlaylist:saved done:!what ? nil : ^(BOOL started) {
+            if (started) MXSayPlaying(what, ^{
+                MXStudioViewController *studio = [MXStudioViewController studio];
+                studio.modalPresentationStyle = UIModalPresentationFullScreen;
+                [[MXPlayer topScreen] presentViewController:studio animated:YES completion:nil];
+            });
+        }];
     }];
 }
 

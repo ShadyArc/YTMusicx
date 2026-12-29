@@ -96,18 +96,34 @@ static NSUInteger Usual(void) { return [YTMUUsual shared].songs ?: 25; }
             v.alpha = on ? 0 : 1;
         }
         self.createPill.alpha = on ? 1 : 0;
-        for (UIView *v in @[self.createButton, self.micButton, self.spareButton]) v.alpha = on ? 0 : 1;
+        [self layPrompt];
         self.promptCard.layer.borderColor = [UIColor colorWithWhite:1 alpha:on ? 0.24 : 0.13].CGColor;
         [self.view layoutIfNeeded];
         if (on) self.composer.contentOffset = CGPointMake(0, -self.composer.adjustedContentInset.top);
     } completion:nil];
 }
 
+- (BOOL)pill { return !self.typing && !self.talkView && !self.hand.any && !self.promptView.text.length; }
+
+// What's on the prompt: only its line, the words while typing, or the words with the buttons under them.
+- (void)layPrompt {
+    BOOL pill = self.pill, words = !pill && !self.typing;
+    self.pillFace.alpha = pill ? 1 : 0;
+    self.placeholderLabel.alpha = pill ? 0 : 1;
+    self.createButton.alpha = self.spareButton.alpha = words ? 1 : 0;
+    self.micButton.alpha = self.typing ? 0 : 1;
+    if (self.micInPill.firstObject.active != pill) {
+        [NSLayoutConstraint deactivateConstraints:pill ? self.micByCreate : self.micInPill];
+        [NSLayoutConstraint activateConstraints:pill ? self.micInPill : self.micByCreate];
+    }
+    self.promptCard.layer.cornerRadius = pill ? 27 : 12;
+}
+
 // As high as the words while typing; else with room for the buttons under them.
 - (void)fitPrompt {
-    CGFloat wide = self.promptView.bounds.size.width, high = 164;
+    CGFloat wide = self.promptView.bounds.size.width, high = self.pill ? 54 : 164;
     if (self.typing && wide > 0) high = MAX(88, MIN(210, ceil([self.promptView sizeThatFits:CGSizeMake(wide, CGFLOAT_MAX)].height) + 12));
-    CGFloat low = self.typing ? -4 : -60;
+    CGFloat low = self.pill ? 0 : self.typing ? -4 : -60;
     if (fabs(self.promptHigh.constant - high) > 0.5) self.promptHigh.constant = high;
     if (fabs(self.promptLow.constant - low) > 0.5) self.promptLow.constant = low;
 }
@@ -164,6 +180,8 @@ static NSUInteger Usual(void) { return [YTMUUsual shared].songs ?: 25; }
     NSArray<YTMUChip *> *chips = q && (words || self.hand.any) ? [YTMUChips in:q usual:Usual()] : @[];
     BOOL shown = q && (self.typing || words || self.hand.any);
     if (self.chipStack.hidden != !shown) self.chipStack.hidden = !shown;
+    if (self.sourceTop.hidden != !shown) self.sourceTop.hidden = !shown;
+    if (self.sourceLow.hidden != shown) self.sourceLow.hidden = shown; // once is enough
     if (!shown) { self.chipsShown = nil; return; }
     self.chipHead.text = chips.count ? @"What I got from that" : words ? @"Tell me more, or pick something" : @"Say it your way, or pick something";
     NSString *also = [YTMUChips alsoSay:q];

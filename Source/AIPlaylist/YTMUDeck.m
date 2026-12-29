@@ -85,6 +85,7 @@ static NSString *Songs(NSUInteger count, NSString *note) {
     c.key = [NSString stringWithFormat:@"own:%016llx", h];
     c.icon = @"slider.horizontal.3"; c.hue = Hue(says.length ? says : c.name); c.about = @[];
     c.count = count; c.note = Songs(count, says);
+    c.fresh = query.newAsked && (query.sources & YTMULibrarySourceEverywhere);
     return c;
 }
 
@@ -92,6 +93,12 @@ static NSString *Songs(NSUInteger count, NSString *note) {
     YTMUCard *c = [self called:self.name];
     c.start = start; c.settings = nil;
     c.key = [self.key stringByAppendingFormat:@":%lu", (unsigned long)[[[start.songs ?: start.among valueForKey:@"videoId"] componentsJoinedByString:@","] hash]];
+    return c;
+}
+- (YTMUCard *)lookingLike:(YTMUCard *)card {
+    if (!card) return self;
+    YTMUCard *c = [self called:self.name];
+    c.icon = card.icon; c.hue = card.hue;
     return c;
 }
 - (YTMUCard *)called:(NSString *)name {
