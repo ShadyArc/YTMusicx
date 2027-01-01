@@ -433,6 +433,8 @@ add the checks back (a song counts once two phones agree; a limit per phone).
 
 ## 12. Beat-matched song changes (agreed 2026-12-22, being built)
 
+Changing the song yourself has its own plan: [a smooth change in about a second](2027-01-01-changing-the-song-yourself.md) (not started).
+
 The quiet overlap (`docs/research/apple-music-transitions.md`, section 7) was tried on a
 phone: still too much overlap. The cause was measured: the next song came in almost half
 a beat off, close to the worst spot. Samples made from real songs led to this, picked by ear.
